@@ -72,6 +72,7 @@ const channels = {
 };
 
 const commands = new CommandEngine({ helix, auth, logs, settings, state, channels });
+commands.setBroadcaster(broadcaster, helixBc); // «Вход как стример» — для !модеры (список модераторов канала)
 const processor = new EventProcessor({ helix, auth, logs, settings, state, channels });
 commands.setChannels(channels);
 processor.setChannels(channels);

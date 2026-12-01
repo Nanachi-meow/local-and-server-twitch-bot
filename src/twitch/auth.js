@@ -6,6 +6,7 @@ import { TOKENS_FILE, loadJson, saveJson } from '../store.js';
  *  user:read/write:chat — читать и писать чат через официальный Chat Bot API.
  *  user:manage:chat_color — смена цвета ника бота (PUT /chat/color; старые токены не содержат скоуп — нужен перелогин).
  *  moderator:* — фоллоу-ивенты, шатауты, анонсы, закрепы (бот должен быть модератором канала).
+ *  moderator:read:moderators — список модов канала (!модеры, фолбэк когда бот сам мод).
  *  channel:*:vips — чтение/снятие VIP (модули: api.helix.get('/channels/vips') и т.п.).
  */
 export const SCOPES = [
@@ -16,6 +17,7 @@ export const SCOPES = [
   'moderator:manage:shoutouts',
   'moderator:manage:announcements',
   'moderator:manage:chat_messages',
+  'moderator:read:moderators',
   'channel:read:vips',
   'channel:manage:vips',
 ];

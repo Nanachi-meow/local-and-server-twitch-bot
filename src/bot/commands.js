@@ -10,7 +10,7 @@ export const RESERVED = new Set([
   'commands', 'help', 'so', 'pin', 'unpin', 'announce', 'uptime', 'game', 'title',
   'followage', 'addcmd', 'editcmd', 'delcmd', 'bot',
   'колесо', 'мем', 'цитата', 'сказать', 'сцена', 'сцены',
-  'ср', 'песня', 'очередь', 'скип', 'музыка',
+  'ср', 'песня', 'очередь', 'скип', 'музыка', 'модеры',
 ]);
 
 const NAME_RE = /^!?[A-Za-zА-Яа-яЁё0-9_\-]{1,32}$/;
@@ -58,6 +58,7 @@ export class CommandEngine {
     this.custom = (loadJson(COMMANDS_FILE, null) ?? defaultCommands()).map((c) => this.normalizeCommand(c));
     this._cool = new Map();
     this._dirty = false;
+    this._moderatorsCache = new Map(); // broadcasterId → { at, list }: моды меняются редко, кеш 60с
   }
 
   setContext(ctx) {
@@ -82,6 +83,12 @@ export class CommandEngine {
 
   setSongs(songs) {
     this.songs = songs;
+  }
+
+  /** «Вход как стример»: токен+клиент для эндпоинтов, доступных только владельцу канала (!модеры). */
+  setBroadcaster(broadcasterAuth, broadcasterHelix) {
+    this.broadcasterAuth = broadcasterAuth;
+    this.broadcasterHelix = broadcasterHelix;
   }
 
   // ---------------- хранилище ----------------
@@ -380,6 +387,62 @@ export class CommandEngine {
       return `Twitch ответил: ${e.message}`;
     }
     return `Ошибка: ${e.message}`;
+  }
+
+  // ---------------- модераторы канала (!модеры) ----------------
+
+  /** Список логинов модов канала с кешем 60с. {@return {list: string[], error: string|null}} */
+  async channelModerators(broadcasterId) {
+    const key = String(broadcasterId || '');
+    const cached = this._moderatorsCache.get(key);
+    if (cached && Date.now() - cached.at < 60_000) return { list: cached.list, error: null };
+    const res = await this._fetchModerators(key);
+    // ошибки не кешируем: после перевхода/выдачи мода список должен подхватиться сразу
+    if (!res.error) this._moderatorsCache.set(key, { at: Date.now(), list: res.list });
+    return res;
+  }
+
+  /** Helix GET /moderation/moderators (все страницы по 100). */
+  async _listModerators(helixClient, broadcasterId) {
+    const all = [];
+    let after = null;
+    for (let page = 0; page < 5; page += 1) {
+      const json = await helixClient.call('GET', '/moderation/moderators', {
+        query: { broadcaster_id: broadcasterId, first: 100, ...(after ? { after } : {}) },
+      });
+      all.push(...(json?.data ?? []));
+      after = json?.pagination?.cursor ?? null;
+      if (!after) break;
+    }
+    return all.map((m) => String(m.user_login || '')).filter(Boolean);
+  }
+
+  /** Путь 1 — токен стримера («Вход как стример»): сам владелец всегда видит модов своего канала.
+   *  Путь 2 — токен бота: работает, если бот сам модератор канала (нужен скоуп в его входе). */
+  async _fetchModerators(broadcasterId) {
+    if (!broadcasterId) return { list: [], error: 'Канал не определён — где искать модов?' };
+    const bcTokens = this.broadcasterAuth?.tokens;
+    if (bcTokens?.userId && String(bcTokens.userId) === broadcasterId) {
+      const scopes = Array.isArray(bcTokens.scopes) ? bcTokens.scopes : [];
+      if (!scopes.includes('moderator:read:moderators')) {
+        return { list: [], error: 'Список модов скрыт: нужен повторный «Вход как стример» в панели (добавлен доступ к модераторам канала)' };
+      }
+      try {
+        return { list: await this._listModerators(this.broadcasterHelix, broadcasterId), error: null };
+      } catch { /* токен неожиданно не прошёл — пробуем путь бота ниже */ }
+    }
+    const botScopes = Array.isArray(this.auth?.tokens?.scopes) ? this.auth.tokens.scopes : [];
+    if (!botScopes.includes('moderator:read:moderators')) {
+      return { list: [], error: 'Список модов скрыт: нужен повторный «Вход как стример» либо повторный вход бота (нет доступа к модераторам канала)' };
+    }
+    try {
+      return { list: await this._listModerators(this.helix, broadcasterId), error: null };
+    } catch (e) {
+      if (e?.status === 401 || e?.status === 403) {
+        return { list: [], error: 'Не вышло: стример не залогинен, а бот не модератор этого канала' };
+      }
+      return { list: [], error: `Twitch не отдал список модов: ${e?.message ?? 'неизвестная ошибка'}` };
+    }
   }
 
   // ---------------- кручение колеса (общая логика для команды и награды) ----------------
@@ -928,6 +991,16 @@ export class CommandEngine {
         level: 'everyone', label: 'кто я', desc: 'кто такой бот',
         async run(session) {
           await engine.say(session, 'Я локальный бот, работаю с ПК стримера. Ссылка на проект — https://github.com/Nanachi-meow/local-and-server-twitch-bot');
+        },
+      },
+      модеры: {
+        level: 'mod', label: 'пинг всех модов: !модеры (мод+)', desc: 'список модераторов канала',
+        async run(session) {
+          const res = await engine.channelModerators(session.broadcasterId);
+          if (res.error) { await engine.say(session, res.error); return; }
+          if (!res.list.length) { await engine.say(session, 'На канале нет модераторов'); return; }
+          const names = res.list.map((l) => `@${l}`).join(' ');
+          await engine.say(session, `Моды канала: ${names}`.slice(0, 480));
         },
       },
     };

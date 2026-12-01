@@ -5,11 +5,13 @@ import { BROADCASTER_TOKENS_FILE, loadJson, saveJson } from '../store.js';
 /** Скоупы второго входа — «Вход как стример».
  *  channel:read:redemptions — видеть списания наград канала (EventSub channel points).
  *  user:read:chat — читать чат (базовый скоуп чтения от имени зрителя).
+ *  moderator:read:moderators — список модераторов канала для !модеры.
  */
 export const BROADCASTER_SCOPES = [
   'channel:read:redemptions',
   'channel:manage:redemptions', // отмена списания — возврат баллов зрителю при отказе заказа
   'user:read:chat',
+  'moderator:read:moderators',
 ];
 
 const ID_URL = 'https://id.twitch.tv';

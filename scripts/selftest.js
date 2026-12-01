@@ -135,6 +135,57 @@ settings.builtins.access = {}; // откат — дефолтные права �
 const soModBack = await engine.handleChatMessage({ userId: '56', login: 'modguy2', displayName: 'ModGuy2', text: '!so @target', badges: [{ set_id: 'moderator' }] });
 ok('доступ: после отката мод снова может', soModBack === true);
 
+// ---------- встроенная !модеры: пинг всех модов канала (мод+, кеш 60с) ----------
+{
+  const modsCalls = [];
+  const fakeModsHelix = {
+    call: async (method, p, { query } = {}) => {
+      modsCalls.push({ method, p, bId: String(query?.broadcaster_id) });
+      if (String(query?.broadcaster_id) === '100') {
+        return { data: [{ user_id: '7', user_login: 'krolik_nya' }, { user_id: '8', user_login: 'cumsya' }], pagination: {} };
+      }
+      if (String(query?.broadcaster_id) === '500') {
+        return { data: [{ user_id: '3', user_login: 'testmod' }], pagination: {} };
+      }
+      return { data: [], pagination: {} }; // прочие каналы — модов нет
+    },
+  };
+  const bcAuth = (userId, scopes) => ({ tokens: { userId, login: 'krolik_nya', scopes } });
+  const MOD_SCOPE = ['moderator:read:moderators'];
+
+  // путь 1: токен стримера («Вход как стример») — владелец канала видит своих модов
+  engine.setBroadcaster(bcAuth('100', MOD_SCOPE), fakeModsHelix);
+  await engine.handleChatMessage({ userId: '9', login: 'modguy', displayName: 'ModGuy', text: '!модеры', badges: [{ set_id: 'moderator' }] });
+  ok('модеры: список модов с @ через токен стримера', sent.at(-1) === 'Моды канала: @krolik_nya @cumsya');
+  await engine.handleChatMessage({ userId: '10', login: 'modgirl', displayName: 'ModGirl', text: '!модеры', badges: [{ set_id: 'moderator' }] });
+  ok('модеры: кеш 60с — повторный вызов не дёргает API', sent.at(-1) === 'Моды канала: @krolik_nya @cumsya' && modsCalls.filter((c) => c.bId === '100').length === 1);
+  ok('модеры: запрос — GET /moderation/moderators', modsCalls.some((c) => c.method === 'GET' && c.p === '/moderation/moderators'));
+  const beforeMods = sent.length;
+  await engine.handleChatMessage({ userId: '11', login: 'viewerx', displayName: 'VX', text: '!модеры', badges: [] });
+  ok('модеры: зрителю нельзя (мод+)', sent.length === beforeMods);
+
+  // пустой список — понятное сообщение, не сырой error
+  engine.setBroadcaster(bcAuth('300', MOD_SCOPE), fakeModsHelix);
+  await engine.handleChatMessage({ broadcasterId: '300', userId: '9', login: 'modguy', displayName: 'ModGuy', text: '!модеры', badges: [{ set_id: 'moderator' }] });
+  ok('модеры: пустой список — «нет модераторов»', sent.at(-1) === 'На канале нет модераторов');
+
+  // скоуп не выдан — подсказка про повторный вход, API не дёргается
+  engine.setBroadcaster(bcAuth('400', ['user:read:chat']), fakeModsHelix);
+  await engine.handleChatMessage({ broadcasterId: '400', userId: '9', login: 'modguy', displayName: 'ModGuy', text: '!модеры', badges: [{ set_id: 'moderator' }] });
+  ok('модеры: без скоупа — подсказка про повторный вход', sent.at(-1).includes('повторный «Вход как стример»') && !modsCalls.some((c) => c.bId === '400'));
+
+  // путь 2: стример не залогинен — фолбэк токеном бота (бот сам модератор канала)
+  engine.setBroadcaster(null, null);
+  fakeAuth.tokens.scopes = MOD_SCOPE;
+  fakeHelix.call = fakeModsHelix.call;
+  await engine.handleChatMessage({ broadcasterId: '500', userId: '9', login: 'modguy', displayName: 'ModGuy', text: '!модеры', badges: [{ set_id: 'moderator' }] });
+  ok('модеры: фолбэк токеном бота', sent.at(-1) === 'Моды канала: @testmod');
+  // общие фикстуры дальше по файлу не должны зависеть от моков этой секции
+  delete fakeAuth.tokens.scopes;
+  delete fakeHelix.call;
+  engine.setBroadcaster(null, null);
+}
+
 // ---------- типы команд: РП и рандом ----------
 engine.upsert({ name: 'обнять', type: 'rp', action: '{user} крепко обнимает {target} 🤗', level: 'everyone', cooldown: 0 });
 await engine.handleChatMessage({ userId: '7', login: 'vasya', displayName: 'Vasya', text: '!обнять @petya', badges: [] });
