@@ -1693,6 +1693,14 @@ ok('obs: ошибка переключения подсказывает дост
   });
   ok('Twitch-эмоты: чужой/сабский id другой канал проходит через buildParts не теряясь',
     foreignParts.some((p) => p.type === 'emote' && p.id === 'emoteidv1ebe84185be6a4e68fd4b5e2a9b4c1a' && p.name === 'CustomEmote'));
+  // регрессия: современные id «emotesv2_<32hex» длиной 41 символ — раньше slice(0,40)
+  // откусывал хвост и CDN отдавал 404 (пустота вместо смайла в оверлее)
+  const modernParts = buildParts({
+    text: 'тест',
+    fragments: [{ type: 'text', text: 'тест ' }, { type: 'emote', text: 'FamilyFriendly', emote: { id: 'emotesv2_b146c0188c6d4a5081543938394d2390' } }],
+  });
+  ok('Twitch-эмоты: современный id из 41 символа (emotesv2_*) не обрезается',
+    modernParts.some((p) => p.type === 'emote' && p.id === 'emotesv2_b146c0188c6d4a5081543938394d2390'));
 
   // ---------- бейджи ролей (broadcaster/mod/vip/artist) ----------
   const { pickBadges, pickBadgeUrl, badgeUrlsFor, badgeIcons } = await import('../src/bot/chatwidget.js');

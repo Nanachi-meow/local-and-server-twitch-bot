@@ -257,7 +257,7 @@ export class ChatWidget {
       sub: isSub,
       parts: [
         ...buildParts({ text: String(text).slice(0, 300) }), // 7TV-слова подхватятся, если карта готова
-        ...(emoteId ? [{ type: 'emote', id: String(emoteId).slice(0, 40), name: 'Emote' }] : []),
+        ...(emoteId ? [{ type: 'emote', id: String(emoteId).slice(0, 64), name: 'Emote' }] : []),
       ],
       test: true,
     });
@@ -301,7 +301,7 @@ export function buildParts(message = {}) {
   for (const f of frags) {
     if (!f) continue;
     if (f.type === 'emote' && f.emote?.id) {
-      parts.push({ type: 'emote', id: String(f.emote.id).slice(0, 40), name: String(f.text ?? '').slice(0, 40) });
+      parts.push({ type: 'emote', id: String(f.emote.id).slice(0, 64), name: String(f.text ?? '').slice(0, 40) });
     } else if (f.type === 'text' || f.type === 'mention') {
       const t = String(f.text ?? '');
       if (t) parts.push(...emoteWord(t.slice(0, 500)));
