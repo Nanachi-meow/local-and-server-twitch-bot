@@ -1635,6 +1635,110 @@ ok('obs: ошибка переключения подсказывает дост
   const empty = normalizeTheme({});
   ok('тема: пустой ввод → полный дефолт, декор выключен (чистая база)',
     empty.gem === false && empty.ghost === false && empty.webs === false && empty.msgPaper === false && empty.chipCase === true);
+
+  // ---------- цвет ника юзера из Twitch (useTwitchColor) ----------
+  const { sanitizeHexColor, nickTextColor } = await import('../src/bot/chatwidget.js');
+  ok('цвет ника: валидный #RRGGBB принят и нормализуется в нижний регистр',
+    sanitizeHexColor('#D946EF') === '#d946ef' && sanitizeHexColor('#00ff00') === '#00ff00');
+  ok('цвет ника: мусор/кривой hex/пусто → пустая строка (дефолтный Twitch)',
+    sanitizeHexColor('#12345') === '' && sanitizeHexColor('red') === '' && sanitizeHexColor('#zzzzzz') === ''
+    && sanitizeHexColor('') === '' && sanitizeHexColor(null) === '' && sanitizeHexColor('#000000g') === '');
+  ok('цвет ника: контраст-фолбэк — слишком тёмный на тёмном чипе уходит на цвет темы',
+    nickTextColor('#0a0a0a', '#141414', '#f0e7e5') === '#f0e7e5' && nickTextColor('#141414', '#0a0a0a', '#f0e7e5') === '#f0e7e5');
+  ok('цвет ника: читаемый цвет проходит как есть; кривой/пустой — фолбэк',
+    nickTextColor('#0000ff', '#a6a9d3', '#f0e7e5') === '#0000ff' && nickTextColor('#ffffff', '#141520', '#f0e7e5') === '#ffffff'
+    && nickTextColor('', '#a6a9d3', '#f0e7e5') === '#f0e7e5'
+    && nickTextColor('мусор', '#a6a9d3', '#f0e7e5') === '#f0e7e5'
+    && nickTextColor('#d946ef', '#a6a9d3', '#f0e7e5') === '#f0e7e5'); // сирень-на-лаванде — фолбэк
+  ok('цвет ника: светло-серый на светлом чипе тоже фолбэк (контраст < 2)',
+    nickTextColor('#d0d0d0', '#e8e8e8', '#303030') === '#303030');
+  ok('тема: useTwitchColor есть в дефолтах (включён) и не затирает сохранённые поля',
+    THEME_DEFAULTS.useTwitchColor === true && normalizeTheme({ chipBg: '#123456' }).useTwitchColor === true
+    && normalizeTheme({ chipBg: '#123456' }).chipBg === '#123456');
+  ok('тема: явный useTwitchColor=false уважается (старые темы не сбрасываются)',
+    normalizeTheme({ useTwitchColor: false, gap: 55, animIn: 'fade' }).useTwitchColor === false
+    && normalizeTheme({ useTwitchColor: false, gap: 55, animIn: 'fade' }).gap === 55
+    && normalizeTheme({ useTwitchColor: false, gap: 55, animIn: 'fade' }).animIn === 'fade');
+
+  // ---------- 7TV: токенизация текстовых фрагментов (регистр важен) ----------
+  const { sevenTv } = await import('../src/bot/chatwidget.js');
+  const savedMap = sevenTv.map;
+  sevenTv.map = new Map([['catJAM', 'https://cdn.7tv.app/emote/60ae0d6f6f90abc4a4ee4f39/2x.webp']]);
+  const stvParts = buildParts({ text: 'привет catJAM пока' });
+  ok('7TV: слово в середине текста замещается emote-частью с url (остальное текстом)',
+    stvParts.length === 3 && stvParts[0].type === 'text' && stvParts[0].text === 'привет '
+    && stvParts[1].type === 'emote' && stvParts[1].seven === true && stvParts[1].name === 'catJAM'
+    && stvParts[1].url === 'https://cdn.7tv.app/emote/60ae0d6f6f90abc4a4ee4f39/2x.webp'
+    && stvParts[2].type === 'text' && stvParts[2].text === ' пока');
+  ok('7TV: регистр важен — catJAM матчится, CATJAM/catjam нет',
+    buildParts({ text: 'CATJAM catjam' }).every((p) => p.type === 'text') === true);
+  const stvFrag = buildParts({
+    text: 'го catJAM катка',
+    fragments: [{ type: 'text', text: 'го ' }, { type: 'text', text: 'catJAM катка' }],
+  });
+  ok('7TV: фрагменты EventSub тоже токенизируются (эмот внутри фрагмента)',
+    stvFrag.some((p) => p.type === 'emote' && p.seven === true && p.name === 'catJAM'));
+  sevenTv.map = savedMap;
+  ok('7TV: пустая карта — текст целиком, ничего не ломается',
+    buildParts({ text: 'просто текст' })[0].type === 'text' && buildParts({ text: 'просто текст' })[0].text === 'просто текст');
+
+  // ---------- чужие (сабские с других каналов) Twitch-эмоты проходят насквозь ----------
+  const foreignParts = buildParts({
+    text: 'вот вам смайл с чужого канала',
+    fragments: [
+      { type: 'text', text: 'вот ' },
+      { type: 'emote', text: 'CustomEmote', emote: { id: 'emoteidv1ebe84185be6a4e68fd4b5e2a9b4c1a' } },
+      { type: 'text', text: ' с чужого канала' },
+    ],
+  });
+  ok('Twitch-эмоты: чужой/сабский id другой канал проходит через buildParts не теряясь',
+    foreignParts.some((p) => p.type === 'emote' && p.id === 'emoteidv1ebe84185be6a4e68fd4b5e2a9b4c1a' && p.name === 'CustomEmote'));
+
+  // ---------- бейджи ролей (broadcaster/mod/vip/artist) ----------
+  const { pickBadges, pickBadgeUrl, badgeUrlsFor, badgeIcons } = await import('../src/bot/chatwidget.js');
+  ok('бейджи: топ-2 по приоритету broadcaster > moderator > vip > artist (subscriber не нужен)',
+    JSON.stringify(pickBadges([
+      { set_id: 'subscriber' }, { set_id: 'moderator' }, { set_id: 'artist' }, { set_id: 'vip' }, { set_id: 'broadcaster' },
+    ])) === JSON.stringify([{ id: 'broadcaster' }, { id: 'moderator' }])
+    && JSON.stringify(pickBadges([{ id: 'artist' }, { id: 'vip' }])) === JSON.stringify([{ id: 'vip' }, { id: 'artist' }]));
+  ok('бейджи: без знаемых ролей или пусто → пустой список (не падаем)',
+    pickBadges([]).length === 0 && pickBadges(null).length === 0
+    && JSON.stringify(pickBadges([{ set_id: 'subscriber' }, { set_id: 'premium' }])) === '[]');
+  ok('бейджи: url — версия 1 предпочтительно, внутри svg в приоритете',
+    pickBadgeUrl({
+      3: { image_url_1x: 'https://x/b3.png' },
+      1: { image_url_1x: 'https://x/b1.png', image_url_4x: 'https://x/b1.svg' },
+    }) === 'https://x/b1.svg'
+    && pickBadgeUrl({ 1: { image_url_1x: 'https://x/1.png', image_url_2x: 'https://x/2.png' } }) === 'https://x/2.png'
+    && pickBadgeUrl({}) === null);
+  ok('бейджи: payload-мапа id → url только те, что в кеше',
+    (() => {
+      badgeIcons.set('moderator', 'https://x/mod.svg');
+      badgeIcons.set('vip', 'https://x/vip.svg');
+      const urls = badgeUrlsFor([{ id: 'moderator' }, { id: 'vip' }, { id: 'нет_в_кеше' }]);
+      return urls.moderator === 'https://x/mod.svg' && urls.vip === 'https://x/vip.svg' && !('нет_в_кеше' in urls);
+    })());
+  ok('бейджи: пустой кеш → пустая badgeUrls, сообщение живёт',
+    (() => {
+      const savedIcons = new Map(badgeIcons);
+      badgeIcons.clear();
+      const urls = badgeUrlsFor([{ id: 'broadcaster' }, { id: 'moderator' }]);
+      const okEmpty = Object.keys(urls).length === 0 && pickBadges([{ id: 'vip' }]).length === 1;
+      badgeIcons.clear();
+      for (const [k, v] of savedIcons) badgeIcons.set(k, v);
+      return okEmpty;
+    })());
+
+  // ---------- /emoteimg: голый allowlist хостов ----------
+  const { emoteUrlAllowed, EMOTE_HOSTS } = await import('../src/server.js');
+  ok('emoteimg: jtvnw и cdn.7tv.app в белом списке, сторонний домен/http/мусор — отказ',
+    emoteUrlAllowed('https://static-cdn.jtvnw.net/emoticons/v2/25/default/dark/3.0') === true
+    && emoteUrlAllowed('https://cdn.7tv.app/emote/60ae0d6f6f90abc4a4ee4f39/2x.webp') === true
+    && emoteUrlAllowed('https://evil.example/emoticons/v2/25') === false
+    && emoteUrlAllowed('http://static-cdn.jtvnw.net/emoticons/v2/25/default/dark/3.0') === false
+    && emoteUrlAllowed('не url') === false
+    && emoteUrlAllowed('https://static-cdn.jtvnw.net.evil.com/25') === false
+    && EMOTE_HOSTS.size === 2);
 }
 
 // ---------- 🔌 прокси-ядра: sing-box / Xray-core + юрл-подписки ----------

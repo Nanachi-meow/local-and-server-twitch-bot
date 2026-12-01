@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { PUBLIC_DIR, ROOT } from './store.js';
 import { overlay } from './bot/alerts.js';
+import { httpRequest } from './bot/proxy.js';
 
 const STATIC = {
   '/': { file: 'index.html', type: 'text/html; charset=utf-8' },
@@ -34,6 +35,50 @@ const MEDIA_EXT = {
 };
 
 const ANNOUNCE_COLORS = ['primary', 'blue', 'green', 'orange', 'purple'];
+
+/** Роут /emoteimg: только эти CDN-хосты (Twitch-эмоты + 7TV); всё прочее — отказ. */
+export const EMOTE_HOSTS = new Set(['static-cdn.jtvnw.net', 'cdn.7tv.app']);
+const EMOTE_MAX_BYTES = 1024 * 1024; // 1 МБ на картинку — больше в оверлее не нужно
+
+/** allowlist: https + хост из списка (для самотеста чистой функцией). */
+export function emoteUrlAllowed(raw) {
+  try {
+    const u = new URL(String(raw ?? ''));
+    return u.protocol === 'https:' && EMOTE_HOSTS.has(u.hostname);
+  } catch {
+    return false;
+  }
+}
+
+/** Тип картинки по magic-байтам (upstream-заголовкам не всегда верим). */
+function sniffImageType(buf) {
+  if (buf.length >= 8 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return 'image/png';
+  if (buf.length >= 3 && buf[0] === 0x47 && buf[1] === 0x49 && buf[2] === 0x46) return 'image/gif';
+  if (buf.length >= 12 && buf[0] === 0x52 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x46 && buf[8] === 0x57 && buf[9] === 0x45 && buf[10] === 0x42 && buf[11] === 0x50) return 'image/webp';
+  if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'image/jpeg';
+  const head = buf.subarray(0, 256).toString('latin1').trimStart();
+  if (head.startsWith('<svg') || head.startsWith('<?xml')) return 'image/svg+xml';
+  return null;
+}
+
+/** GET /emoteimg?u=<urlencode> — картинка смайла через httpRequest бота (учитывает прокси юзера).
+ *  Страница /chat грузит CDN напрямую и подменяет src на этот роут только при ошибке. */
+async function handleEmoteImg(u, res, { app }) {
+  const raw = u.searchParams.get('u') || '';
+  if (String(raw).length > 500) { sendJson(res, 400, { error: 'слишком длинный url' }); return; }
+  if (!emoteUrlAllowed(raw)) { sendJson(res, 403, { error: 'хост не в белом списке смайлов' }); return; }
+  try {
+    const r = await httpRequest(raw, { proxy: app.settings?.proxy, timeoutMs: 10_000, binary: true });
+    if (r.status !== 200) { send(res, 502, 'emote upstream error'); return; }
+    const body = Buffer.isBuffer(r.body) ? r.body : Buffer.from(String(r.body ?? ''));
+    if (!body.length || body.length > EMOTE_MAX_BYTES) { send(res, 502, 'emote too large/empty'); return; }
+    const type = sniffImageType(body);
+    if (!type) { send(res, 502, 'emote not an image'); return; }
+    send(res, 200, body, { 'Content-Type': type, 'Cache-Control': 'public, max-age=86400' });
+  } catch {
+    send(res, 502, 'emote fetch failed');
+  }
+}
 
 function send(res, code, body, headers = {}) {
   res.writeHead(code, headers);
@@ -306,6 +351,12 @@ export function createHttpServer({ app }) {
         app.logSystem(`Ошибка подключения YouTube: ${e.message}`, 'error');
         redirect(res, '/#voder:' + encodeURIComponent(e.message));
       }
+      return;
+    }
+
+    // ---------- смайлы: /emoteimg?u=<url> — прокси-фолбэк для страницы /chat ----------
+    if (route === '/emoteimg' && req.method === 'GET') {
+      await handleEmoteImg(u, res, { app });
       return;
     }
 

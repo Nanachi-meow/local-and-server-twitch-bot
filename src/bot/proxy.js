@@ -92,7 +92,7 @@ function socks5Connect({ host, port, user, pass }, target, timeoutMs) {
 }
 
 /** Минимальный HTTP-клиент поверх уже подключённого сокета-туннеля (CONNECT/SOCKS5). */
-function sendOverSocket(socket, targetUrl, { method = 'GET', timeoutMs = 12_000, headers = {}, body } = {}) {
+function sendOverSocket(socket, targetUrl, { method = 'GET', timeoutMs = 12_000, headers = {}, body, binary = false } = {}) {
   const target = new URL(targetUrl);
   const isTls = target.protocol === 'https:';
   const port = Number(target.port) || (isTls ? 443 : 80);
@@ -119,7 +119,11 @@ function sendOverSocket(socket, targetUrl, { method = 'GET', timeoutMs = 12_000,
       }, (resp) => {
         const chunks = [];
         resp.on('data', (c) => chunks.push(c));
-        resp.on('end', () => finish(null, { status: resp.statusCode, body: Buffer.concat(chunks).toString('utf8') }));
+        resp.on('end', () => finish(null, {
+          status: resp.statusCode,
+          headers: resp.headers ?? {},
+          body: binary ? Buffer.concat(chunks) : Buffer.concat(chunks).toString('utf8'),
+        }));
       });
       r.on('timeout', () => { r.destroy(new Error('таймаут запроса')); });
       r.on('error', finish);
@@ -173,18 +177,19 @@ export async function httpGet(url, proxy = null) {
 
 /**
  * Произвольный HTTP-запрос (GET/POST/...) — напрямую или через прокси из настроек.
- * body — строка или Buffer (объекты сериализует сам вызывающий).
- * Возвращает { status, body }. Прокси не настроен/выключен — идём напрямую.
+ * body — строка или Buffer (объекты сериализует сам вызывающий); binary: true —
+ * небезопасный для utf8 ответ (картинки) вернётся Buffer'ом.
+ * Возвращает { status, headers?, body }. Прокси не настроен/выключен — идём напрямую.
  */
-export async function httpRequest(url, { proxy = null, method = 'GET', headers = {}, body, timeoutMs = 12_000 } = {}) {
+export async function httpRequest(url, { proxy = null, method = 'GET', headers = {}, body, timeoutMs = 12_000, binary = false } = {}) {
   const route = resolveRoute(proxy);
   if (route?.kind === 'socks5') {
     const target = new URL(url);
     const sock = await socks5Connect(route, target, timeoutMs);
-    return sendOverSocket(sock, url, { method, timeoutMs, headers, body });
+    return sendOverSocket(sock, url, { method, timeoutMs, headers, body, binary });
   }
   if (route?.kind === 'http') {
-    return requestViaProxy(route.url, url, { method, timeoutMs, headers, body });
+    return requestViaProxy(route.url, url, { method, timeoutMs, headers, body, binary });
   }
   return new Promise((resolve, reject) => {
     const u = new URL(url);
@@ -200,7 +205,11 @@ export async function httpRequest(url, { proxy = null, method = 'GET', headers =
     }, (res) => {
       const chunks = [];
       res.on('data', (c) => chunks.push(c));
-      res.on('end', () => resolve({ status: res.statusCode, body: Buffer.concat(chunks).toString('utf8') }));
+      res.on('end', () => resolve({
+        status: res.statusCode,
+        headers: res.headers ?? {},
+        body: binary ? Buffer.concat(chunks) : Buffer.concat(chunks).toString('utf8'),
+      }));
     });
     req.on('timeout', () => { req.destroy(new Error('таймаут запроса')); });
     req.on('error', reject);

@@ -3933,6 +3933,7 @@ function cwCurrent() {
       chipColor: $('#cw-chiptext').value,
       chipRadius: Math.max(0, Math.min(60, Number($('#cw-chipradius').value) || 0)),
       chipCase: $('#cw-case').checked,
+      useTwitchColor: $('#cw-twitchcolor').checked,
       gem: $('#cw-gem').checked,
       msgBg: $('#cw-msgbg').value,
       msgColor: $('#cw-msgcolor').value,
@@ -3960,7 +3961,7 @@ function cwPreview() {
   const mock = [
     { role: 'broadcaster', sub: true, user: 'Стримерка', text: 'всем привет на стриме!' },
     { role: 'all', sub: false, user: 'зритель', text: 'классный стрим, огонь 🔥' },
-    { role: 'vip', sub: true, user: 'Випушка', text: 'лови лучи добра ✨' },
+    { role: 'vip', sub: true, user: 'Випушка', text: 'лови лучи добра ✨', twitch: '#d946ef' },
   ];
   box.innerHTML = `<div class="cw-p-wrap" style="transform:scale(${(t.scale / 100).toFixed(2)});font-family:${esc(t.fontFamily || `'Segoe UI', Arial, sans-serif`)}"></div>`;
   const wrap = box.firstChild;
@@ -3970,7 +3971,7 @@ function cwPreview() {
     row.className = 'cw-p-row';
     row.innerHTML = `
       <div class="cw-p-name">${t.gem ? CW_SVG_GEM(chipColor) : ''}
-        <div class="cw-p-chip" style="background:${chipColor};color:${t.chipColor};border-radius:${t.chipRadius}px;text-transform:${t.chipCase ? 'uppercase' : 'none'};font-size:${t.fontSize}px">${esc(m.user)}${m.sub && t.subStar ? CW_SVG_STAR : ''}</div>
+        <div class="cw-p-chip" style="background:${chipColor};color:${m.twitch && t.useTwitchColor !== false ? m.twitch : t.chipColor};border-radius:${t.chipRadius}px;text-transform:${t.chipCase ? 'uppercase' : 'none'};font-size:${t.fontSize}px">${esc(m.user)}${m.sub && t.subStar ? CW_SVG_STAR : ''}</div>
         ${m.sub && t.ghost ? CW_SVG_GHOST : ''}
       </div>
       <div class="cw-p-msg" style="background:${t.msgBg};border:${t.msgBorderWidth}px solid ${t.msgBorder};border-radius:${t.msgRadius}px;color:${t.msgColor};font-size:${t.fontSize}px;${t.msgPaper ? '' : '--cw-p-paper:none;'}">
@@ -4007,6 +4008,7 @@ async function cwLoad() {
     $('#cw-chiptext').value = t.chipColor ?? '#f0e7e5';
     $('#cw-chipradius').value = t.chipRadius ?? 20;
     $('#cw-case').checked = t.chipCase !== false;
+    $('#cw-twitchcolor').checked = t.useTwitchColor !== false;
     $('#cw-gem').checked = t.gem === true;
     $('#cw-msgbg').value = t.msgBg ?? '#141520';
     $('#cw-msgcolor').value = t.msgColor ?? '#a6a9d3';
@@ -4029,7 +4031,7 @@ cwLoad().catch(() => {});
 // любое поле меняется → превью перерисовывается мгновенно
 const CW_FIELDS = ['#cw-enabled', '#cw-limit', '#cw-hideafter', '#cw-hidecommands', '#cw-rolecolors', '#cw-pronouns', '#cw-ignored',
   '#cw-name', '#cw-x', '#cw-y', '#cw-maxw', '#cw-gap', '#cw-scale', '#cw-fontsize', '#cw-font',
-  '#cw-chipbg', '#cw-chiptext', '#cw-chipradius', '#cw-case', '#cw-gem',
+  '#cw-chipbg', '#cw-chiptext', '#cw-chipradius', '#cw-case', '#cw-twitchcolor', '#cw-gem',
   '#cw-msgbg', '#cw-msgcolor', '#cw-msgborder', '#cw-msgbw', '#cw-msgradius', '#cw-paper',
   '#cw-cbroad', '#cw-cmod', '#cw-cvip', '#cw-ghost', '#cw-webs', '#cw-substar', '#cw-anim'];
 for (const id of CW_FIELDS) {
@@ -4087,6 +4089,7 @@ $('#cw-import-file').addEventListener('change', async () => {
     if (t.chipColor) $('#cw-chiptext').value = t.chipColor;
     $('#cw-chipradius').value = Number(t.chipRadius) ?? 20;
     $('#cw-case').checked = t.chipCase !== false;
+    $('#cw-twitchcolor').checked = t.useTwitchColor !== false;
     $('#cw-gem').checked = t.gem === true;
     if (t.msgBg) $('#cw-msgbg').value = t.msgBg;
     if (t.msgColor) $('#cw-msgcolor').value = t.msgColor;

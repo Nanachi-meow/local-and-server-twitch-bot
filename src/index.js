@@ -123,7 +123,7 @@ syncProxyCore().catch(() => {});
 process.on('exit', () => { try { coreRunner.proc?.kill(); } catch {} }); // дети Windows не умирают с родителем
 
 // 💬 чат-виджет: сообщения чата на стриме (страница /chat, редактор в Оверлеях)
-const chatWidget = new ChatWidget({ settings });
+const chatWidget = new ChatWidget({ settings, helix, log: (m, l) => logSystem(m, l) });
 
 // 🔌 локальные ядра прокси (sing-box / Xray): поднимаются по настройкам, трафик — только бота
 const coreRunner = new CoreRunner({ logs });
@@ -359,6 +359,8 @@ async function startRuntime() {
     const first = channels.list()[0];
     state.broadcasterId = first.id; // главный канал (по умолчанию для панели)
     state.broadcasterName = first.displayName;
+    // 💬 7TV-смайлы для чат-виджета: карта на основной канал (первый из каналов бота)
+    chatWidget.startSevenTv({ broadcasterId: first.id, log: (msg, lvl) => logSystem(msg, lvl) });
     commands.setChannels(channels);
     processor.setChannels(channels);
 
@@ -441,6 +443,7 @@ async function startRuntime() {
 async function stopRuntime() {
   state.running = false;
   live.stop(); // ссвечка эфира гаснет вместе с рантаймом
+  chatWidget.stopSevenTv(); // 7TV-обновления привязаны к рантайму
   await broadcasterSocket?.stop(); // сокет стримера гасим первым
   await socket.stop();
 }
@@ -1201,6 +1204,7 @@ const app = {
           role: String(body?.role || 'all'),
           user: String(body?.user || 'Тест'),
           text: String(body?.text || ''),
+          color: body?.color, // личный цвет ника (панель не шлёт — берётся дефолт #d946ef)
         });
       }
       case 'botcolor': { // смена цвета ника бота (карточка «Аккаунт бота» в панели)

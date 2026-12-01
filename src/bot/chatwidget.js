@@ -9,6 +9,82 @@
  * текст режется на безопасные куски (text|emote), страница строит DOM без innerHTML.
  */
 import { overlay } from './alerts.js';
+import { httpRequest } from './proxy.js';
+
+/** Санитайз цвета ника из EventSub: Twitch отдаёт #rrggbb или '' (дефолтный). */
+export function sanitizeHexColor(v) {
+  const s = String(v ?? '').trim();
+  return /^#[0-9a-fA-F]{6}$/.test(s) ? s.toLowerCase() : '';
+}
+
+/** Относительная яркость sRGB (WCAG): #rrggbb → 0…1. */
+export function relLum(hex) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(String(hex ?? ''));
+  if (!m) return null;
+  const n = parseInt(m[1], 16);
+  const ch = (v) => {
+    const c = v / 255;
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * ch((n >> 16) & 255) + 0.7152 * ch((n >> 8) & 255) + 0.0722 * ch(n & 255);
+}
+
+/**
+ * Цвет текста ника: личный цвет юзера Twitch, если он читается на фоне чипа
+ * (контраст < 2 — слился с фоном/слишком тёмный на тёмном) — фолбэк на цвет темы.
+ */
+export function nickTextColor(userColor, chipBg, fallback) {
+  if (!sanitizeHexColor(userColor)) return fallback;
+  const a = relLum(userColor);
+  const b = relLum(chipBg);
+  if (a === null || b === null) return fallback;
+  const hi = Math.max(a, b), lo = Math.min(a, b);
+  return (hi + 0.05) / (lo + 0.05) < 2 ? fallback : userColor;
+}
+
+/** Приоритет бейджей ролей для чипа (subscriber не нужен — саб уже отмечен звёздочкой темы). */
+export const BADGE_PRIORITY = ['broadcaster', 'moderator', 'vip', 'artist'];
+
+/** из badges EventSub ([{id}|{set_id}|{setId}]) → топ-2 по приоритету, [{id}]. */
+export function pickBadges(badges = []) {
+  const ids = new Set((Array.isArray(badges) ? badges : [])
+    .map((b) => b?.id || b?.set_id || b?.setId).filter(Boolean));
+  return BADGE_PRIORITY.filter((id) => ids.has(id)).slice(0, 2).map((id) => ({ id }));
+}
+
+/** Кеш иконок глобальных бейджей Twitch (id → url); вынесен на модуль для самотеста. */
+export const badgeIcons = new Map();
+
+/** Ссылки для payload: только те бейджи сообщения, что есть в кеше. */
+export function badgeUrlsFor(ids = []) {
+  const out = {};
+  for (const { id } of ids) {
+    const u = badgeIcons.get(id);
+    if (u) out[id] = u;
+  }
+  return out;
+}
+
+/** Из versions бейджа (Helix) выбрать url: сначала версия «1», внутри — предпочтение svg. */
+export function pickBadgeUrl(versions = {}) {
+  const keys = Object.keys(versions).filter((k) => versions[k]);
+  const ordered = keys.includes('1') ? ['1', ...keys.filter((k) => k !== '1')] : keys;
+  for (const k of ordered) {
+    const v = versions[k] ?? {};
+    const svg = [v.image_url_4x, v.image_url_2x, v.image_url_1x]
+      .find((u) => typeof u === 'string' && u.includes('.svg'));
+    if (svg) return svg;
+  }
+  for (const k of ordered) {
+    const v = versions[k] ?? {};
+    const u = v.image_url_4x || v.image_url_2x || v.image_url_1x;
+    if (typeof u === 'string' && u) return u;
+  }
+  return null;
+}
+
+/** 7TV: имя смайла → url картинки (глобальный набор + набор канала; чувствительно к регистру). */
+export const sevenTv = { map: new Map() };
 
 /** Роль юзера по бейджам EventSub (channel.chat.message): broadcaster → mod → vip → sub → all. */
 export function chatRole(m = {}, broadcasterId = '') {
@@ -22,8 +98,17 @@ export function chatRole(m = {}, broadcasterId = '') {
 }
 
 export class ChatWidget {
-  constructor({ settings } = {}) {
+  constructor({ settings, helix = null, log = () => {} } = {}) {
     this.settings = settings; // живой объект: settings.chatWidget
+    this.helix = helix;      // Helix бота — глобальные бейджи (лениво, раз в 24ч)
+    this.log = log;
+    this._badgesAt = 0;
+    this._badgesBusy = null;
+    this._badgesWarned = false;
+    this._sevenTimer = null;
+    this._sevenRetry = null;
+    this._sevenBc = '';
+    this._sevenFails = 0;
   }
 
   cfg() { return this.settings?.chatWidget ?? {}; }
@@ -45,28 +130,135 @@ export class ChatWidget {
     if (this.ignored().includes(login)) return false;
     const text = String(m?.message?.text ?? '');
     if (cfg.hideCommands !== false && text.startsWith('!')) return false;
+    const badges = pickBadges(m?.badges); // топ-2 ролей в приоритете broadcaster>mod>vip>artist
+    this.ensureBadges().catch(() => {}); // лениво, раз в 24ч; первые сообщения кеша ещё не ждут
     overlay.push({
       kind: 'chat',
       user: String(m?.chatter_user_name ?? m?.chatter_user_login ?? login).slice(0, 40),
       login,
       role: chatRole(m, broadcasterId),
+      color: sanitizeHexColor(m?.color), // личный цвет ника юзера из Twitch ('' = дефолтный)
+      badges,
+      badgeUrls: badgeUrlsFor(badges), // только те, что есть в кеше глобального набора
       sub: (m?.badges ?? []).some((b) => b?.set_id === 'subscriber' || b?.setId === 'subscriber' || b?.id === 'subscriber'),
       parts: buildParts(m?.message),
     });
     return true;
   }
 
+  /** Глобальные бейджи Twitch (Helix GET /chat/badges/global): кеш на 24ч, сбой — живём со старым. */
+  ensureBadges() {
+    if (!this.helix) return Promise.resolve();
+    if (badgeIcons.size && Date.now() - this._badgesAt < 24 * 3600_000) return Promise.resolve();
+    if (this._badgesBusy) return this._badgesBusy;
+    this._badgesBusy = (async () => {
+      try {
+        // Helix отдаёт data: [{ set_id, versions: [{ id, image_url_1x/2x/4x }] }]
+        const r = await this.helix.call('GET', '/chat/badges/global');
+        const sets = Array.isArray(r?.data) ? r.data : [];
+        for (const set of sets) {
+          if (!set?.set_id) continue;
+          const versions = {};
+          for (const v of (Array.isArray(set.versions) ? set.versions : [])) {
+            versions[String(v?.id ?? '')] = {
+              image_url_1x: v?.image_url_1x, image_url_2x: v?.image_url_2x, image_url_4x: v?.image_url_4x,
+            };
+          }
+          const url = pickBadgeUrl(versions);
+          if (url) badgeIcons.set(String(set.set_id), url);
+        }
+        const n = badgeIcons.size;
+        if (n) {
+          this._badgesAt = Date.now();
+          this._badgesWarned = false;
+          this.log(`Значки Twitch: ${n} глобальных бейджей в кеше (значки ролей на чипах)`, 'info');
+        } else {
+          this.log('Значки Twitch: пустой набор от Helix — бейджи не показываем', 'warn');
+          this._badgesWarned = true; // не спамить на каждом сообщении
+        }
+      } catch {
+        // Helix молчит — без бейджей (или со старым кешем), не падаем
+        if (!this._badgesWarned) { this.log('Бейджи Twitch не скачались — значки ролей не показываются, повтор на след. сообщениях', 'warn'); this._badgesWarned = true; }
+      } finally { this._badgesBusy = null; }
+    })();
+    return this._badgesBusy;
+  }
+
+  /**
+   * 7TV: глобальный набор + набор канала → sevenTv.map (имя → url картинки).
+   * При старте, обновление раз в 30 мин; сбой — ретрай с нарастающей паузой (макс 3),
+   * недоступен — пустая карта, остальной чат работает.
+   */
+  startSevenTv({ broadcasterId = '', log = () => {} } = {}) {
+    this.stopSevenTv();
+    this._sevenBc = String(broadcasterId || '');
+    this._sevenLog = log;
+    this._sevenFails = 0;
+    this._sevenTimer = setInterval(() => { void this._refreshSevenTv(); }, 30 * 60_000);
+    this._sevenTimer.unref?.();
+    void this._refreshSevenTv();
+  }
+
+  stopSevenTv() {
+    if (this._sevenTimer) { clearInterval(this._sevenTimer); this._sevenTimer = null; }
+    if (this._sevenRetry) { clearTimeout(this._sevenRetry); this._sevenRetry = null; }
+  }
+
+  async _refreshSevenTv() {
+    const bc = this._sevenBc;
+    const sources = [
+      { url: 'https://7tv.io/v3/emote-sets/global', pick: (j) => j?.emotes },
+      ...(bc ? [{ url: `https://7tv.io/v3/users/twitch/${encodeURIComponent(bc)}`, pick: (j) => j?.emote_set?.emotes }] : []),
+    ];
+    try {
+      const fresh = new Map();
+      for (const s of sources) { // канал перекрывает глобальные имена
+        const r = await httpRequest(s.url, { proxy: this.settings?.proxy, timeoutMs: 10_000 });
+        if (r.status !== 200) throw new Error(`HTTP ${r.status}`);
+        const emotes = s.pick(JSON.parse(r.body));
+        for (const e of (Array.isArray(emotes) ? emotes : [])) {
+          if (e?.name && e?.id) {
+            fresh.set(String(e.name).slice(0, 60), `https://cdn.7tv.app/emote/${encodeURIComponent(String(e.id).slice(0, 40))}/2x.webp`);
+          }
+        }
+      }
+      sevenTv.map = fresh;
+      this._sevenFails = 0;
+      this._sevenLog(`7TV: ${fresh.size} смайликов подключено (канал + глобальный набор)`, 'info');
+    } catch (e) {
+      this._sevenFails += 1;
+      if (this._sevenFails <= 3) {
+        this._sevenLog(`7TV: не скачался (${e.message}) — повтор через минуту×${this._sevenFails}`, 'warn');
+        const delay = 60_000 * 2 ** (this._sevenFails - 1);
+        this._sevenRetry = setTimeout(() => { void this._refreshSevenTv(); }, delay);
+        this._sevenRetry.unref?.();
+      } else {
+        this._sevenLog('7TV недоступен: смайлики 7TV не подставляются, чат работает дальше', 'warn');
+      }
+    }
+  }
+
   /** Тестовое сообщение из панели (кнопки «тест»: all/mod/vip/sub/broadcaster). */
-  test({ role = 'all', user = 'Тест', text = 'привет стриму! 👋', sub = null } = {}) {
+  test({ role = 'all', user = 'Тест', text = 'привет стриму! 👋', sub = null, color = '#d946ef', emoteId = '' } = {}) {
     if (this.cfg().enabled !== true) return { error: 'виджет выключен' };
     const isSub = sub === null ? ['sub', 'broadcaster'].includes(role) : Boolean(sub);
+    const badges = pickBadges(role === 'broadcaster'
+      ? [{ id: 'broadcaster' }, { id: 'vip' }]
+      : [{ id: 'moderator' }, { id: 'vip' }]);
+    this.ensureBadges().catch(() => {}); // кеш глобального набора — для следующего теста
     overlay.push({
       kind: 'chat',
       user: String(user).slice(0, 40) || 'Тест',
       login: String(user).toLowerCase().slice(0, 40) || 'тест',
       role,
+      color: sanitizeHexColor(color),
+      badges,
+      badgeUrls: badgeUrlsFor(badges),
       sub: isSub,
-      parts: [{ type: 'text', text: String(text).slice(0, 300) || 'привет стриму! 👋' }],
+      parts: [
+        ...buildParts({ text: String(text).slice(0, 300) }), // 7TV-слова подхватятся, если карта готова
+        ...(emoteId ? [{ type: 'emote', id: String(emoteId).slice(0, 40), name: 'Emote' }] : []),
+      ],
       test: true,
     });
     return { ok: true };
@@ -80,12 +272,30 @@ export class ChatWidget {
 
 /**
  * message.fragments → части для рендера: текст и эмоты раздельно.
+ * Текстовые куски токенизируются по словам: слово, совпавшее с 7TV-смайлом
+ * (регистр важен: catJAM ≠ catjam), замещается на part {type:'emote', seven:true, url}.
  * Страница строит DOM из textContent и <img> — пользовательский текст не проходит через innerHTML.
  */
 export function buildParts(message = {}) {
   const frags = Array.isArray(message?.fragments) ? message.fragments : null;
+  const stv = sevenTv.map;
+  const emoteWord = (t) => {
+    if (!stv.size) return [{ type: 'text', text: t }];
+    const out = [];
+    let acc = ''; // текст между эмотами копится целиком (пробелы сохраняются)
+    for (const w of String(t).split(/(\s+)/)) {
+      if (!w) continue;
+      const url = stv.get(w); // только точное совпадение с сохранением регистра
+      if (url) {
+        if (acc) { out.push({ type: 'text', text: acc }); acc = ''; }
+        out.push({ type: 'emote', seven: true, name: w, url });
+      } else acc += w;
+    }
+    if (acc) out.push({ type: 'text', text: acc });
+    return out.length ? out : [{ type: 'text', text: t }];
+  };
   if (!frags) {
-    return [{ type: 'text', text: String(message?.text ?? '').slice(0, 500) }];
+    return emoteWord(String(message?.text ?? '').slice(0, 500));
   }
   const parts = [];
   for (const f of frags) {
@@ -94,10 +304,10 @@ export function buildParts(message = {}) {
       parts.push({ type: 'emote', id: String(f.emote.id).slice(0, 40), name: String(f.text ?? '').slice(0, 40) });
     } else if (f.type === 'text' || f.type === 'mention') {
       const t = String(f.text ?? '');
-      if (t) parts.push({ type: 'text', text: t.slice(0, 500) });
+      if (t) parts.push(...emoteWord(t.slice(0, 500)));
     } // cheermote — редкий случай; показываем текстом
   }
-  return parts.length ? parts.slice(0, 100) : [{ type: 'text', text: String(message?.text ?? '').slice(0, 500) }];
+  return parts.length ? parts.slice(0, 100) : emoteWord(String(message?.text ?? '').slice(0, 500));
 }
 
 /**
@@ -118,6 +328,7 @@ export const THEME_DEFAULTS = {
   // чип юзера
   chipBg: '#a6a9d3', chipColor: '#f0e7e5', chipRadius: 20,
   chipCase: true,         // ВЕРХНИЙ РЕГИСТР ника
+  useTwitchColor: true,   // личный цвет ника юзера из Twitch (фолбэк на chipColor при плохом контрасте)
   gem: false,             // ромб слева от чипа
   // бабл сообщения
   msgBg: '#141520', msgColor: '#a6a9d3',
@@ -155,6 +366,7 @@ export function normalizeTheme(raw = {}) {
     chipColor: hex(src.chipColor, THEME_DEFAULTS.chipColor),
     chipRadius: num(src.chipRadius, 0, 60, THEME_DEFAULTS.chipRadius),
     chipCase: src.chipCase !== false,
+    useTwitchColor: src.useTwitchColor !== false,
     gem: src.gem === true,
     msgBg: hex(src.msgBg, THEME_DEFAULTS.msgBg),
     msgColor: hex(src.msgColor, THEME_DEFAULTS.msgColor),
