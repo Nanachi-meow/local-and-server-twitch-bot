@@ -1,5 +1,5 @@
 /**
- * Файл-диагностика: data/diag.log — системные сообщения последних ДВУХ запусков.
+ * Файл-диагностика: data/diag.log — системные сообщения последних ТРЁХ запусков.
  *
  * Зачем: юзер шлёт файл — видно всю картину запуска (ошибки сети, авторизации,
  * подключения) без доступа к его панели.
@@ -8,8 +8,10 @@
  * access_token, длинные hex/base64-подобные строки), query-параметры URL.
  * Имена каналов бота оставляются — без них не разобрать «каналы не найдены».
  *
- * Ротация: при старте в файле остаётся только прошлый запуск + начинается новый.
+ * Ротация: при старте в файле остаются три последних запуска + начинается новый.
  * Пишутся только system-сообщения (не чат) + падения процесса.
+ * Для ошибок (uncaught/unhandled/error-записи с .err/.stack) к сообщению
+ * дописывается стек — первые 20 строк, через тот же sanitize.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -47,9 +49,12 @@ export function diagSanitize(text) {
     .replace(/(подключается к каналам:\s*)(.+)/gi, (m, p, list) => p + list.split(/,\s*/).map((w) => w.trim()).map(maskLogin).join(', '));
 }
 
-const stamp = () => new Date().toISOString().replace('T', ' ').slice(0, 19);
+/** Таймстамп «ГГГГ-ММ-ДД ЧЧ:ММ:СС.мсмс» — миллисекунды важны при разборе гонок. */
+export function diagStamp() {
+  return new Date().toISOString().replace('T', ' ').slice(0, 23);
+}
 
-/** Начало запуска: оставить в файле только прошлый запуск, начать новый раздел. */
+/** Начало запуска: оставить в файле три последних запуска, начать новый раздел. */
 export function diagStart({ version = '' } = {}) {
   try {
     fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -63,34 +68,54 @@ export function diagStart({ version = '' } = {}) {
         if (body) runs.push(body);
       }
     } catch { /* первый запуск — файла нет */ }
-    const prev = runs.at(-1) ?? null; // всё старше прошлого запуска — выбрасываем
-    const head = `${RUN_MARK} ${stamp()} | v${version} | node ${process.version} | ${process.platform}`;
+    const prev = runs.slice(-2); // всё старше трёх последних запусков — выбрасываем
+    const head = `${RUN_MARK} ${diagStamp()} | v${version} | node ${process.version} | ${process.platform}`;
     // маркер пишем с \n\n до и после — параграфом, чтобы парсер не склеил секции
-    fs.writeFileSync(DIAG_FILE, `${[prev, head].filter(Boolean).join('\n\n')}\n`, 'utf8');
+    fs.writeFileSync(DIAG_FILE, `${[...prev, head].filter(Boolean).join('\n\n')}\n`, 'utf8');
   } catch { /* диск недоступен — диагностика не должна ронять бота */ }
 }
 
-/** Одна строка в файл (санитизированная). */
-export function diagLog(level, message) {
+/** Стек ошибки → первые 20 строк (санитизированные), для дописывания к сообщению. */
+function diagStackLines(stack) {
+  const raw = String(stack ?? '');
+  if (!raw.trim()) return [];
+  return raw
+    .split('\n')
+    .slice(0, 20)
+    .map((line) => `    ${diagSanitize(line)}`.trimEnd());
+}
+
+/** Одна строка в файл (санитизированная). stack (e.stack) — опционально, для ошибок. */
+export function diagLog(level, message, stack = '') {
   try {
-    fs.appendFileSync(DIAG_FILE, `${stamp()} [${String(level || 'info')}] ${diagSanitize(message)}\n`, 'utf8');
+    const lv = String(level || 'info');
+    const head = `${diagStamp()} [${lv}] ${diagSanitize(message)}`;
+    const lines = diagStackLines(stack);
+    fs.appendFileSync(DIAG_FILE, `${[head, ...lines].join('\n')}\n`, 'utf8');
   } catch { /* никогда не роняем бот из-за лога */ }
 }
 
 /**
  * Подключить к системному логу: всё, что попадает в logs.system, дублируется
  * в файл-диагностику. Плюс несъедобные падения процесса.
+ * Если запись лога несёт ошибку (entry.stack — строка или entry.err — Error),
+ * стек дописывается в файл тем же diagLog — «бесплатный» стек всем хабам ошибок.
  */
 export function diagAttach(logs) {
   const orig = logs.system.push.bind(logs.system);
   logs.system.push = (entry) => {
-    try { diagLog(entry?.level ?? 'info', entry?.message ?? ''); } catch {}
+    try {
+      const stack = entry?.stack
+        ?? (entry?.err instanceof Error ? entry.err.stack : entry?.err?.stack)
+        ?? '';
+      diagLog(entry?.level ?? 'info', entry?.message ?? '', stack);
+    } catch {}
     return orig(entry);
   };
   process.on('uncaughtException', (e) => {
-    diagLog('error', `ПАДЕНИЕ ПРОЦЕССА: ${e?.message ?? e}`);
+    diagLog('error', `ПАДЕНИЕ ПРОЦЕССА: ${e?.message ?? e}`, e?.stack ?? '');
   });
   process.on('unhandledRejection', (e) => {
-    diagLog('error', `Необработанный отказ промиса: ${e?.message ?? e}`);
+    diagLog('error', `Необработанный отказ промиса: ${e?.message ?? e}`, e?.stack ?? '');
   });
 }

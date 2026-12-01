@@ -270,7 +270,13 @@ export class CommandEngine {
         try {
           await modCmd.fn(session, args, api);
         } catch (e) {
-          this.logs?.system?.push?.({ level: 'error', message: `Команда «!${name}» (модуль «${modCmd.source}»): ${e.message}` });
+          // @логин маскируется sanitize при записи в diag-файл; аргументы — обрезкой
+          const argsLine = String(args.join(' ')).trim().slice(0, 80);
+          this.logs?.system?.push?.({
+            level: 'error',
+            message: `Команда «!${name}» (модуль «${modCmd.source}») от @${session.login}${argsLine ? ` (args: ${argsLine})` : ''}: ${e.message}`,
+            err: e,
+          });
           await this.say(session, `Ошибка в команде модуля: ${e.message}`.slice(0, 400));
         }
         return true;
@@ -316,6 +322,13 @@ export class CommandEngine {
       try {
         await builtin.run(session, args);
       } catch (e) {
+        // упавшая встроенная команда раньше уходила молча в humanizeError — теперь ещё и в лог со стеком
+        const argsLine = String(args.join(' ')).trim().slice(0, 80);
+        this.logs?.system?.push?.({
+          level: 'error',
+          message: `Встроенная команда «!${lookup}» от @${session.login}${argsLine ? ` (args: ${argsLine})` : ''}: ${e.message}`,
+          err: e,
+        });
         await this.say(session, this.humanizeError(e));
       }
     }

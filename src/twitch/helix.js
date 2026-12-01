@@ -5,11 +5,13 @@ const FETCH_TIMEOUT_MS = 15_000;
 const RETRY_DELAYS = [1_000, 3_000]; // паузы перед повторами GET при сетевых сбоях
 
 export class HelixError extends Error {
-  constructor(message, status = 0, body = null) {
+  /** endpoint — «METHOD /path» места сбоя: хабы лога добавляют его сами, сообщение чата не меняем. */
+  constructor(message, status = 0, body = null, endpoint = '') {
     super(message);
     this.name = 'HelixError';
     this.status = status;
     this.body = body;
+    this.endpoint = endpoint;
   }
 }
 
@@ -79,7 +81,7 @@ export class Helix {
     }
     const doFetch = async () => {
       const token = await this.auth.ensureValid();
-      if (!token) throw new HelixError('Бот не авторизован — войдите через панель', 401);
+      if (!token) throw new HelixError('Бот не авторизован — войдите через панель', 401, null, `${method} ${path}`);
       const headers = {
         'Client-Id': this.auth.clientId,
         Authorization: `Bearer ${token}`,
@@ -95,7 +97,7 @@ export class Helix {
     const json = await res.json().catch(() => null);
     if (!res.ok) {
       const msg = json?.message || json?.error || `HTTP ${res.status}`;
-      throw new HelixError(msg, res.status, json);
+      throw new HelixError(msg, res.status, json, `${method} ${path}`);
     }
     return json;
   }

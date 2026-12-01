@@ -30,7 +30,7 @@ import { createRequire } from 'node:module';
 // версия — единственный источник правды package.json (его же читает апдейтер и GitHub)
 const VERSION = createRequire(import.meta.url)('../package.json').version;
 
-// файл-диагностика: системные логи последних двух запусков, без личного
+// файл-диагностика: системные логи последних трёх запусков, без личного
 diagStart({ version: VERSION });
 diagAttach(logs);
 
@@ -309,7 +309,7 @@ async function onSongRedemption(event) {
 const socket = new EventSocket({
   helix,
   onEvent: onSubEvent,
-  onLog: (message, level) => logs.system.push({ level, message }),
+  onLog: (message, level, err) => logs.system.push(err ? { level, message, err } : { level, message }),
 });
 
 // Подписки токена СТРИМЕРА (награды канала) — Twitch запрещает держать
@@ -403,7 +403,7 @@ async function startRuntime() {
       ? new EventSocket({
         helix: helixBc, // ВСЕ подписки этого сокета — токеном стримера
         onEvent: onSubEvent,
-        onLog: (message, level) => logs.system.push({ level, message: `[награды] ${message}` }),
+        onLog: (message, level, err) => logs.system.push(err ? { level, message: `[награды] ${message}`, err } : { level, message: `[награды] ${message}` }),
       })
       : null;
     if (broadcasterSocket) broadcasterSocket.setDesired(desiredBroadcaster);
@@ -1413,5 +1413,7 @@ const shutdown = async () => {
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
 process.on('unhandledRejection', (e) => {
+  // Стек этой же ошибки уже пишет diagAttach-хук (единое место, без дублей),
+  // сюда — только строка для панели/консоли
   logSystem(`Необработанная ошибка: ${e?.message ?? e}`, 'error');
 });

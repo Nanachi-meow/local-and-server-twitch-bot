@@ -225,7 +225,7 @@ export class ModuleManager {
     } catch (e) {
       // ошибка start() не роняет бота, но помечает модуль: панель покажет «ошибка»
       entry.error = `start: ${e.message}`;
-      this.logs.system.push({ level: 'error', message: `Модуль «${name}» (start): ${e.message}` });
+      this.logs.system.push({ level: 'error', message: `Модуль «${name}» (start): ${e.message}`, err: e });
     }
   }
 
@@ -236,7 +236,7 @@ export class ModuleManager {
       try {
         await entry.def.stop(this.apiFor(name, null));
       } catch (e) {
-        this.logs.system.push({ level: 'error', message: `Модуль «${name}» (stop): ${e.message}` });
+        this.logs.system.push({ level: 'error', message: `Модуль «${name}» (stop): ${e.message}`, err: e });
       }
     }
     this._clearTimers(name); // managed-таймеры гасим всегда — не течём при любой остановке
@@ -313,7 +313,7 @@ export class ModuleManager {
     try {
       saveJson(store.file, store.data);
     } catch (e) {
-      this.logs.system.push({ level: 'error', message: `Хранилище модуля «${modName}» не записалось: ${e.message}` });
+      this.logs.system.push({ level: 'error', message: `Хранилище модуля «${modName}» не записалось: ${e.message}`, err: e });
     }
   }
 
@@ -399,7 +399,7 @@ export class ModuleManager {
       try {
         if (await hook(event, this.apiFor(name, event)) === false) passed = false;
       } catch (e) {
-        this.logs.system.push({ level: 'error', message: `Модуль «${name}» (${hookKey}): ${e.message}` });
+        this.logs.system.push({ level: 'error', message: `Модуль «${name}» (${hookKey}): ${e.message}`, err: e });
       }
     }
     return passed;
@@ -431,10 +431,10 @@ export class ModuleManager {
     const safeTimerFn = (fn) => (...args) => {
       try {
         Promise.resolve(fn(...args)).catch((e) => {
-          self.logs.system.push({ level: 'error', message: `Модуль «${modName}» (таймер): ${e.message}` });
+          self.logs.system.push({ level: 'error', message: `Модуль «${modName}» (таймер): ${e.message}`, err: e });
         });
       } catch (e) {
-        self.logs.system.push({ level: 'error', message: `Модуль «${modName}» (таймер): ${e.message}` });
+        self.logs.system.push({ level: 'error', message: `Модуль «${modName}» (таймер): ${e.message}`, err: e });
       }
     };
     // Helix токеном стримера: без «Входа как стример» — понятная ошибка вместо исключения

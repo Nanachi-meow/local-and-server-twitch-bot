@@ -1401,16 +1401,18 @@ fakeObs.setCurrentProgramScene = async () => { throw new Error('SceneNotFound: �
 await engine.handleChatMessage({ userId: '9', login: 'modguy', displayName: 'ModGuy', text: '!сцена Кухня', badges: [{ set_id: 'moderator' }] });
 ok('obs: ошибка переключения подсказывает доступные сцены', sent.at(-1).includes('не вышло') && sent.at(-1).includes('есть сцены'));
 
-// ---------- файл-диагностика: 2 запуска, без личного ----------
+// ---------- файл-диагностика: 3 запуска, стеки ошибок, без личного ----------
 {
-  const { diagSanitize, diagStart, diagLog, diagAttach } = await import('../src/bot/diag.js');
+  const { diagSanitize, diagStart, diagLog, diagAttach, diagStamp } = await import('../src/bot/diag.js');
   ok('диагностика: @ники затёрты', diagSanitize('Ошибка входа: @cumsya_bot не отвечает') === 'Ошибка входа: @*** не отвечает');
   ok('диагностика: токены затёрты', diagSanitize('refresh_token=abc123secret_key_here').includes('***') && !diagSanitize('refresh_token=abc123secret_key_here').includes('secret_key_here'));
   ok('диагностика: query-параметры затёрты', diagSanitize('GET https://twitch.tv/api?code=abcdef123456&state=xyz').includes('?***'));
   ok('диагностика: длинные hex затёрты', !diagSanitize('сессия 0123456789abcdef0123456789abcdef').includes('0123456789abcdef0123456789abcdef'));
   ok('диагностика: обычный текст цел', diagSanitize('Не удалось запустить: fetch failed') === 'Не удалось запустить: fetch failed');
   ok('диагностика: логины частично замаскированы', diagSanitize('Бот nanachi_nya_bot подключается к каналам: krolik_nya, cumsya').includes('n***t') && diagSanitize('Бот nanachi_nya_bot подключается к каналам: krolik_nya, cumsya').includes('k***a'));
-  // ротация двух запусков
+  // таймстамп «ГГГГ-ММ-ДД ЧЧ:ММ:СС.мсмс» — при дебаге гонок важны миллисекунды
+  ok('диагностика: формат таймстампа с миллисекундами', /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}$/.test(diagStamp()));
+  // ротация трёх запусков
   diagStart({ version: '1.0.0' });
   diagLog('info', 'запуск один');
   diagStart({ version: '2.0.0' });
@@ -1418,16 +1420,38 @@ ok('obs: ошибка переключения подсказывает дост
   const d1 = fs.readFileSync(path.join(process.env.BOT_DATA_DIR, 'diag.log'), 'utf8');
   ok('диагностика: в файле оба запуска', d1.includes('запуск один') && d1.includes('запуск два'));
   ok('диагностика: версия запуска записана', d1.includes('v1.0.0') && d1.includes('v2.0.0'));
+  ok('диагностика: строка в файле с миллисекундами', /\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3} \[info\]/.test(d1));
   diagStart({ version: '3.0.0' });
   diagLog('info', 'запуск три');
   const d2 = fs.readFileSync(path.join(process.env.BOT_DATA_DIR, 'diag.log'), 'utf8');
-  ok('диагностика: третий запуск вытеснил первый (хранятся 2)', d2.includes('запуск два') && d2.includes('запуск три') && !d2.includes('запуск один'));
+  ok('диагностика: хранятся 3 запуска', d2.includes('запуск один') && d2.includes('запуск два') && d2.includes('запуск три'));
+  diagStart({ version: '4.0.0' });
+  diagLog('info', 'запуск четыре');
+  const d2b = fs.readFileSync(path.join(process.env.BOT_DATA_DIR, 'diag.log'), 'utf8');
+  ok('диагностика: четвёртый запуск вытеснил первый (хранятся 3)', d2b.includes('запуск два') && d2b.includes('запуск три') && d2b.includes('запуск четыре') && !d2b.includes('запуск один'));
   // перехват системного лога
   const fakeLogs = { system: { push: (e) => {} } };
   diagAttach(fakeLogs);
   fakeLogs.system.push({ level: 'warn', message: 'Возврат баллов не удался (@krolik_nya)' });
   const d3 = fs.readFileSync(path.join(process.env.BOT_DATA_DIR, 'diag.log'), 'utf8');
   ok('диагностика: системный лог льётся в файл (санитизированным)', d3.includes('Возврат баллов не удался') && d3.includes('@***') && !d3.includes('krolik_nya'));
+  // стек ошибки: пишется в файл, обрезается до 20 строк и НЕ тащит секреты (тот же sanitize)
+  diagStart({ version: 'stack-test' });
+  const longStack = ['Error: бум'].concat(Array.from({ length: 30 }, (_, i) => `    at step${i} (module.js:${i}:1)`)).join('\n');
+  diagLog('error', 'ПАДЕНИЕ ПРОЦЕССА: бум', longStack);
+  const fakeLogs2 = { system: { push: () => {} } };
+  diagAttach(fakeLogs2);
+  const errObj = new Error('упало с секретом');
+  errObj.stack = `Error: упало с секретом\n    at login (auth.js:1:1)\n    access_token=abcdefghijklmnopqrstuvwxyz0123456789`;
+  fakeLogs2.system.push({ level: 'error', message: 'Хранилище модуля не записалось', err: errObj });
+  fakeLogs2.system.push({ level: 'error', message: 'ещё стек строкой', stack: `Error: раз\n    at hook (hook.js:2:2)` });
+  const d4 = fs.readFileSync(path.join(process.env.BOT_DATA_DIR, 'diag.log'), 'utf8');
+  ok('диагностика: стек diagLog пишется в файл', d4.includes('ПАДЕНИЕ ПРОЦЕССА: бум') && d4.includes('at step0'));
+  // 31-строчный стек режется до 20 строк: заголовок «Error:» + 19 вызовов
+  ok('диагностика: стек обрезан до 20 строк', d4.includes('at step18') && !d4.includes('at step19'));
+  ok('диагностика: стек error-записи с err (Error) пишется', d4.includes('Хранилище модуля не записалось') && d4.includes('at login'));
+  ok('диагностика: стек error-записи со строковым stack пишется', d4.includes('ещё стек строкой') && d4.includes('at hook'));
+  ok('диагностика: стек НЕ тащит секреты (sanitize режет токены)', d4.includes('access_token') && !d4.includes('abcdefghijklmnopqrstuvwxyz0123456789'));
 }
 
 // ---------- таймер донатона ----------

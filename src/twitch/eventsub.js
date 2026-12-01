@@ -1,5 +1,14 @@
 import { sleep } from '../store.js';
 
+/** Куда целился Helix-вызов: «GET /path → HTTP 403» для сообщений лога (клиент ошибки — не только HelixError). */
+function helixWhere(e) {
+  if (!e) return '';
+  const parts = [];
+  if (e.endpoint) parts.push(e.endpoint);
+  if (e.status) parts.push(`HTTP ${e.status}`);
+  return parts.length ? ` [${parts.join(' → ')}]` : '';
+}
+
 const WS_URL = 'wss://eventsub.wss.twitch.tv/ws';
 
 /**
@@ -82,8 +91,8 @@ export class EventSocket {
       this._onRaw(conn, raw);
     });
     conn.ws.addEventListener('close', (ev) => this._onClose(conn, ev));
-    conn.ws.addEventListener('error', () => {
-      this.lastError = 'websocket error';
+    conn.ws.addEventListener('error', (ev) => {
+      this.lastError = ev?.error?.message ?? ev?.message ?? 'websocket error';
     });
   }
 
@@ -103,7 +112,7 @@ export class EventSocket {
       try {
         this.onEvent?.(msg.metadata.subscription_type, msg.payload?.event, msg.metadata);
       } catch (e) {
-        this.onLog?.(`Ошибка обработки события ${msg.metadata.subscription_type}: ${e.message}`, 'error');
+        this.onLog?.(`Ошибка обработки события ${msg.metadata.subscription_type}: ${e.message}`, 'error', e);
       }
     } else if (type === 'session_reconnect') {
       this._onReconnect(msg.payload?.session);
@@ -133,7 +142,7 @@ export class EventSocket {
       await this._syncSubscriptions();
     } catch (e) {
       this.lastError = e.message;
-      this.onLog?.(`Не удалось синхронизировать подписки: ${e.message}`, 'error');
+      this.onLog?.(`Не удалось синхронизировать подписки: ${e.message}${helixWhere(e)}`, 'error', e);
     }
 
     clearInterval(this._watchdog);
@@ -156,7 +165,7 @@ export class EventSocket {
     try {
       existing = await this.helix.listSubscriptions();
     } catch (e) {
-      this.onLog?.(`Не удалось получить список подписок: ${e.message}`, 'warn');
+      this.onLog?.(`Не удалось получить список подписок: ${e.message}${helixWhere(e)}`, 'warn', e);
     }
     for (const sub of existing) {
       const key = this._fingerprint(sub);
@@ -206,7 +215,7 @@ export class EventSocket {
           }
         }
         this.subStatus[key] = `ошибка: ${e.message}`;
-        this.onLog?.(`Подписка не создана [${key}]: ${e.message}`, 'error');
+        this.onLog?.(`Подписка не создана [${key}]: ${e.message}${helixWhere(e)}`, 'error', e);
       }
     }
     if (this.desired.length && this.desired.length === Object.values(this.subStatus).filter((s) => s === 'ok').length) {
@@ -259,18 +268,21 @@ export class EventSocket {
     }, 10_000);
   }
 
-  _onClose(conn) {
+  _onClose(conn, ev) {
     this._registry?.delete(conn);
     if (!this._isPrimary(conn)) return; // закрылся старый сокет после миграции — ок
     this.connected = false;
     if (this._stopped) return;
-    this._scheduleReconnect();
+    this._scheduleReconnect(ev);
   }
 
-  _scheduleReconnect() {
+  _scheduleReconnect(closeEv) {
     const delay = this._backoff;
     this._backoff = Math.min(60_000, this._backoff * 2);
-    this.onLog?.(`Соединение потеряно — повтор через ${Math.round(delay / 1000)}с`, 'warn');
+    // код+причина закрытия — главные улики, кто виноват (сервер Twitch, сеть, клиент)
+    const code = closeEv?.code ?? '?';
+    const reason = String(closeEv?.reason || '').trim() || 'не указана';
+    this.onLog?.(`Соединение EventSub потеряно (код ${code}, причина: ${reason}) — повтор через ${Math.round(delay / 1000)}с`, 'warn');
     this._reconnectTimer = setTimeout(() => {
       if (!this._stopped) this._connect(WS_URL);
     }, delay);
