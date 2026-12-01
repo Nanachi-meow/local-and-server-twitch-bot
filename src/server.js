@@ -275,6 +275,40 @@ export function createHttpServer({ app }) {
       return;
     }
 
+    // ---------- OAuth «💾 Сохранение VOD» (YouTube Data API) ----------
+    if (route === '/api/vod/auth' && req.method === 'GET') {
+      if (!app.vod.hasCredentials()) {
+        redirect(res, '/#voder:' + encodeURIComponent('Сначала заполни Client ID и Client Secret (Google Cloud) и нажми «Сохранить ID/Secret»'));
+        return;
+      }
+      redirect(res, app.vod.beginAuth(app.port));
+      return;
+    }
+
+    if (route === '/api/vod/oauth/callback' && req.method === 'GET') {
+      const error = u.searchParams.get('error_description') || u.searchParams.get('error');
+      if (error) {
+        app.logSystem(`Подключение YouTube не выполнено: ${error}`, 'warn');
+        redirect(res, '/#voder:' + encodeURIComponent(error));
+        return;
+      }
+      const code = u.searchParams.get('code');
+      const state = u.searchParams.get('state');
+      if (!code || !app.vod.checkState(state)) {
+        redirect(res, '/#voder:' + encodeURIComponent('Неверный state — начни подключение YouTube заново'));
+        return;
+      }
+      try {
+        await app.vod.exchangeCode(code, app.port);
+        app.logSystem(`YouTube подключён: ${app.vod.tokens?.channelTitle ?? 'канал'}`, 'info');
+        redirect(res, '/#vodok');
+      } catch (e) {
+        app.logSystem(`Ошибка подключения YouTube: ${e.message}`, 'error');
+        redirect(res, '/#voder:' + encodeURIComponent(e.message));
+      }
+      return;
+    }
+
     // ---------- API ----------
     if (route === '/api/state' && req.method === 'GET') {
       sendJson(res, 200, app.apiState());

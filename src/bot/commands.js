@@ -1162,6 +1162,20 @@ export function loadSettings() {
       delete s.userMaxLengthSec; // миграция: лимит «суммарной длины» заменён на perUser (штук подряд)
       return s;
     })(),
+    // 💾 автосохранение VOD: Twitch → YouTube (из коробки выключено — планировщик не стартует,
+    // ни одного сетевого запроса модуля нет, пока тумблер не включат в панели)
+    vod: {
+      enabled: false,        // главный тумблер (подвкладка «💾 Сохранение VOD»)
+      channel: '',          // логин Twitch-канала для наблюдения
+      privacy: 'unlisted',  // приватность заливок: unlisted | private | public
+      intervalHours: 6,      // как часто проверять новые VOD
+      downloadDir: '',      // пусто = data/vod-downloads
+      dailyHoursLimit: 6,    // мягкий предохранитель поверх квоты YouTube: суммарно часов в сутки
+      deleteAfterUpload: true, // удалять файл после успешной заливки
+      clientId: '',         // OAuth-приложение Google (юзер создаёт сам — инструкция в панели)
+      clientSecret: '',
+      ...(stored.vod ?? {}),
+    },
     proxy: (() => {
       const p = {
         enabled: false, // не настроен — все запросы напрямую

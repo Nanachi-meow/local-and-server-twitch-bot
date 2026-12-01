@@ -127,6 +127,12 @@ function handleHash() {
   } else if (hash.startsWith('#ok')) {
     banner.textContent = '✅ Успех! Бот залогинен.';
     banner.className = 'banner ok';
+  } else if (hash.startsWith('#vodok')) {
+    banner.textContent = '✅ YouTube подключён — автосохранение VOD готово (включи тумблер, если ещё не включён).';
+    banner.className = 'banner ok';
+  } else if (hash.startsWith('#voder:')) {
+    banner.textContent = `❌ YouTube: ${hash.slice(7)}`;
+    banner.className = 'banner err';
   } else if (hash.startsWith('#err:')) {
     banner.textContent = `❌ ${hash.slice(5)}`;
     banner.className = 'banner err';
@@ -323,6 +329,9 @@ function renderState(st) {
   if (rt.lastError) {
     setChip('#chip-conn', 'ошибка', 'err');
   }
+
+  // 💾 VOD: статус модуля + журнал (обновляется вместе с остальным состоянием)
+  try { renderVodState(st); } catch {}
 
   window.__state = st;
 }
@@ -5861,6 +5870,97 @@ $('#px-mtproto-save').addEventListener('click', async () => {
   } catch (e) { toast(e.message, true); }
 });
 
+// ---------------- 💾 сохранение VOD (под-вкладка в Настройках) ----------------
+
+let vodHydrated = false; // форма заполнена с сервера — сейвить пустую нельзя (как sgHydrated у музыки)
+
+async function loadVodSettings() {
+  const v = (await api('/api/settings')).vod ?? {};
+  $('#vod-enabled').checked = Boolean(v.enabled);
+  $('#vod-channel').value = v.channel ?? '';
+  $('#vod-privacy').value = ['unlisted', 'private', 'public'].includes(v.privacy) ? v.privacy : 'unlisted';
+  $('#vod-interval').value = (Number(v.intervalHours) > 0 ? Number(v.intervalHours) : 6);
+  $('#vod-dir').value = v.downloadDir ?? '';
+  $('#vod-hours').value = (Number(v.dailyHoursLimit) > 0 ? Number(v.dailyHoursLimit) : 6);
+  $('#vod-delete').checked = v.deleteAfterUpload !== false;
+  $('#vod-client-id').value = v.clientId ?? '';
+  vodHydrated = true;
+}
+
+// рендер статуса и журнала — из poll()/renderState, поля формы не трогаем
+function renderVodState(st) {
+  const v = st.vod;
+  if (!v) return;
+  const bits = [v.enabled ? 'включено' : 'выключено'];
+  if (v.enabled && v.nextCheckAt) bits.push(`следующая проверка: ${new Date(v.nextCheckAt).toLocaleString('ru-RU')}`);
+  if (v.running) bits.push('прогон идёт…');
+  $('#vod-status') && ($('#vod-status').textContent = bits.join(' · '));
+  $('#vod-binaries') && ($('#vod-binaries').textContent =
+    `инструменты: yt-dlp ${v.binaries?.ytDlp ? '✅ готов' : '— (скачается при первом запуске)'} · ffmpeg ${v.binaries?.ffmpeg ? '✅ готов' : '— (скачается при первом запуске)'}`);
+  const ytStatus = $('#vod-yt-status');
+  if (ytStatus) {
+    ytStatus.innerHTML = v.connected
+      ? `Подключено: <b>${esc(v.channelTitle || 'твой YouTube-канал')}</b>${v.tokenExpiresAt ? ` · токен истекает ${new Date(v.tokenExpiresAt).toLocaleString('ru-RU')}` : ''}`
+      : 'YouTube не подключён — заполни Client ID/Secret ниже и нажми «Подключить YouTube».';
+  }
+  const redir = $('#vod-redirect');
+  if (redir) redir.textContent = `Redirect URI (вписывать в Google не нужно — тип Desktop app разрешает localhost): http://localhost:${st.port}/api/vod/oauth/callback`;
+  const yr = $('#vod-journal');
+  if (yr) {
+    const key = JSON.stringify(v.journal ?? []);
+    if (yr.dataset.key !== key) {
+      yr.dataset.key = key;
+      const rows = v.journal ?? [];
+      yr.innerHTML = rows.length
+        ? rows.map((e) => `<div class="vj ${esc(e.type)}"><span class="t">${fmtTime(e.at)}</span>${esc(e.message)}</div>`).join('')
+        : '<div class="hint">Пока пусто — записи появятся после включения тумблера.</div>';
+    }
+  }
+}
+
+$('#vod-save').addEventListener('click', async () => {
+  if (!vodHydrated) { toast('Настройки ещё грузятся — секунду', true); return; }
+  try {
+    const channel = $('#vod-channel').value.trim().toLowerCase().replace(/^@/, '');
+    await putSettings({
+      vod: {
+        enabled: $('#vod-enabled').checked,
+        channel,
+        privacy: $('#vod-privacy').value,
+        intervalHours: Number($('#vod-interval').value) || 6,
+        downloadDir: $('#vod-dir').value.trim(),
+        dailyHoursLimit: Number($('#vod-hours').value) || 6,
+        deleteAfterUpload: $('#vod-delete').checked,
+      },
+    });
+    toast('Настройки VOD сохранены ✅');
+    loadVodSettings().catch(() => {});
+  } catch (e) { toast(e.message, true); }
+});
+
+$('#vod-creds-save').addEventListener('click', async () => {
+  if (!vodHydrated) { toast('Настройки ещё грузятся — секунду', true); return; }
+  const clientId = $('#vod-client-id').value.trim();
+  const clientSecret = $('#vod-client-secret').value;
+  if (!clientId) { toast('Client ID пустой — скопируй его из Google Cloud', true); return; }
+  try {
+    const patch = { vod: { clientId } };
+    if (clientSecret) patch.vod.clientSecret = clientSecret;
+    await putSettings(patch);
+    $('#vod-client-secret').value = '';
+    toast('ID/Secret YouTube сохранены ✅ — жми «Подключить YouTube»');
+    loadVodSettings().catch(() => {});
+  } catch (e) { toast(e.message, true); }
+});
+
+$('#vod-run').addEventListener('click', async () => {
+  try {
+    const r = await api('/api/actions/vodrun', { method: 'POST', body: '{}' });
+    if (r.error) { toast(r.error, true); return; }
+    toast('Прогон запущен — смотри журнал ниже и ленту событий ✅');
+  } catch (e) { toast(e.message, true); }
+});
+
 // ---------------- модули ----------------
 
 async function loadModules() {
@@ -6044,6 +6144,7 @@ const bootSongsTab = async () => {
 };
 bootSongsTab();
 loadProxySettings().catch(() => {});
+loadVodSettings().catch(() => {});
 loadQuotes().catch(() => {});
 poll();
 setInterval(poll, 2000);

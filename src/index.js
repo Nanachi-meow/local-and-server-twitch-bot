@@ -12,6 +12,7 @@ import { LiveTracker } from './bot/live.js';
 import { SongsManager } from './bot/songs.js';
 import { DonaTimer } from './bot/donatimer.js';
 import { ChatWidget, normalizeTheme } from './bot/chatwidget.js';
+import { VodAutoSave, sanitizeChannel, sanitizePrivacy, sanitizeIntervalHours, sanitizeDailyHoursLimit } from './bot/vod.js';
 import { CoreRunner, parseSubscription, parseProxyLink } from './bot/proxy-cores.js';
 import { setCoreAddress, httpRequest } from './bot/proxy.js';
 import { loadJson, DONATIMER_FILE, botPointsBalance } from './store.js';
@@ -146,6 +147,15 @@ async function syncProxyCore() {
 // награды канала Twitch: приходят по EventSub, роутер пишет их в ленту
 // и (для замапленных наград) кидает алерт в оверлей
 const redemptions = new RedemptionRouter({ logs, settings });
+
+// 💾 автосохранение VOD: Twitch → YouTube. Пока settings.vod.enabled=false (дефолт),
+// модуль не взводит таймеров и не делает ни одного сетевого запроса.
+const vod = new VodAutoSave({ logs, settings });
+vod.load();
+if (settings.vod?.enabled) {
+  vod.start(); // рестарт с включённым тумблером: продолжаем по расписанию (без немедленного прогона)
+  logSystem('Автосохранение VOD включено — проверка новых записей по расписанию', 'info');
+}
 
 const quotes = new QuotesManager({ logs }); // цитаты канала: data/quotes.json, без таймеров
 commands.setQuotes(quotes);
@@ -475,6 +485,7 @@ const app = {
   obs,
   songs,
   donaTimer,
+  vod,
   chatWidget,
   socket,
   get broadcasterSocket() { return broadcasterSocket; }, // сокет наград (создаётся при входе стримера)
@@ -528,6 +539,8 @@ const app = {
       // автоопределение эфира: { [канал]: { live, startedAt, durationMs, title, game } }
       live: live.snapshot(),
       donaTimer: donaTimer.state(),
+      // 💾 VOD-модуль: тумблер, подключение YouTube, журнал (хвост 10), следующая проверка, бинарники
+      vod: vod.state(),
       counters: state.counters,
       // внутренние баллы бота (points-система), НЕ Twitch Channel Points — тех API не отдаёт
       botPoints: botPointsBalance(auth.tokens?.login),
@@ -1010,6 +1023,21 @@ const app = {
         syncProxyCore().catch(() => {});
       }
     }
+    // 💾 автосохранение VOD: подвкладка «💾 Сохранение VOD» (вкл. тумблер сам запускает первый прогон)
+    if (patch.vod && typeof patch.vod === 'object') {
+      const a = patch.vod;
+      const cur = settings.vod ??= {};
+      if (a.enabled !== undefined) cur.enabled = Boolean(a.enabled);
+      if (a.channel !== undefined) cur.channel = sanitizeChannel(a.channel);
+      if (a.privacy !== undefined) cur.privacy = sanitizePrivacy(a.privacy);
+      if (a.intervalHours !== undefined) cur.intervalHours = sanitizeIntervalHours(a.intervalHours);
+      if (a.downloadDir !== undefined) cur.downloadDir = String(a.downloadDir).trim().slice(0, 300);
+      if (a.dailyHoursLimit !== undefined) cur.dailyHoursLimit = sanitizeDailyHoursLimit(a.dailyHoursLimit);
+      if (a.deleteAfterUpload !== undefined) cur.deleteAfterUpload = Boolean(a.deleteAfterUpload);
+      if (a.clientId !== undefined) cur.clientId = String(a.clientId).trim().slice(0, 300);
+      if (a.clientSecret !== undefined && String(a.clientSecret ?? '') !== '') cur.clientSecret = String(a.clientSecret).trim().slice(0, 300);
+      vod.apply(); // таймеры по тумблеру; включение триггерит первую проверку сразу
+    }
     saveJson(SETTINGS_FILE, settings);
     if (warnings.length) logSystem(`Часть настроек не принята: ${warnings.join('; ')}`, 'warn');
     return { warnings }; // PUT /api/settings отдаёт их панели — юзер видит отказ, а не «тихий сброс»
@@ -1252,6 +1280,15 @@ const app = {
         const r = await proxyCheck(settings.proxy);
         return { ok: true, via: settings.proxy.enabled ? 'через прокси' : 'напрямую', sample: r.title };
       }
+      case 'vodrun': { // 💾 VOD: прогон проверки новых записей вручную (кнопка на подвкладке)
+        const r = await app.vod.runCheck('кнопка в панели');
+        if (r.skipped) {
+          const e = new Error(r.reason === 'выключен' ? 'Модуль выключен — сначала включи тумблер «💾 Сохранение VOD»' : 'Прогон уже идёт — подожди');
+          e.status = 409;
+          throw e;
+        }
+        return { ok: true };
+      }
       case 'proxysubupdate': { // обновить юрл-подписку: скачать (напрямую), распарсить, выбрать узел
         const subUrl = String(settings.proxy?.core?.subUrl ?? '').trim();
         if (!subUrl) return { error: 'укажи URL подписки' };
@@ -1361,6 +1398,7 @@ const shutdown = async () => {
   await modules.stop(); // stop-хуки модулей + сохранение их хранилищ
   quotes.stop();
   obs.stop();
+  vod.stop(); // 💾 VOD: снять таймеры планировщика (идущие этапы завершатся сами)
   broadcaster.stopAutoRefresh();
   await broadcasterSocket?.stop(); // сокет стримера гасим первым
   await socket.stop();

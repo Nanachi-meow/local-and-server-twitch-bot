@@ -746,6 +746,7 @@
       <div class="subtabs">
         <button class="subtab active" data-subtab="settings-main">⚙️ Настройки</button>
         <button class="subtab" data-subtab="settings-proxy">🌐 Прокси</button>
+        <button class="subtab" data-subtab="settings-vod">💾 Сохранение VOD</button>
         <button class="subtab" data-subtab="settings-credits">💜 Благодарности</button>
       </div>
 
@@ -817,6 +818,87 @@
                 <button class="act" id="px-mtproto-save">Сохранить</button>
               </div>
             </div>
+          </div>
+        </details>
+      </div>
+
+      <div id="sub-settings-vod" class="hidden">
+        <details class="guide-box" open>
+          <summary><b>💾 Автосохранение VOD: Twitch → YouTube</b></summary>
+          <div class="guide-body">
+            <p class="hint">Бот следит за записями (VOD) указанного Twitch-канала, скачивает новые и заливает их на твой YouTube-канал. Инструменты скачивания (yt-dlp и ffmpeg) подтянутся сами в папку <code>tools\</code> при первом запуске. <b>Выключен из коробки</b>: пока тумблер не включён, ничего не качается и не заливается.</p>
+            <div class="evcard">
+              <label><input type="checkbox" id="vod-enabled" /> включено (по умолчанию — выключено)</label>
+              <label>Twitch-канал для наблюдения <span class="hint">— логин канала, например имя_стримера (НЕ ссылка)</span></label>
+              <input type="text" id="vod-channel" maxlength="50" placeholder="имя_канала" />
+              <label>приватность загрузок
+                <select id="vod-privacy">
+                  <option value="unlisted">unlisted — по ссылке (дефолт)</option>
+                  <option value="private">private — только ты</option>
+                  <option value="public">public — все видят</option>
+                </select>
+              </label>
+              <label>интервал проверки <span class="hint">— часов (дефолт 6)</span></label>
+              <input type="number" id="vod-interval" min="1" max="168" style="width:90px" />
+              <label>путь к папке загрузки <span class="hint">— пусто = data\vod-downloads</span></label>
+              <input type="text" id="vod-dir" class="wide" maxlength="300" placeholder="C:\strasim\vods" />
+              <label>лимит часов видео в сутки <span class="hint">— мягкий предохранитель поверх квоты YouTube (дефолт 6)</span></label>
+              <input type="number" id="vod-hours" min="1" max="24" style="width:90px" />
+              <label><input type="checkbox" id="vod-delete" /> удалять файл после успешной заливки (дефолт вкл)</label>
+              <div class="row">
+                <button class="act" id="vod-save">💾 Сохранить</button>
+                <button class="act ghost" id="vod-run" title="проверить новые записи прямо сейчас, не ждя расписания">⟳ Проверить сейчас</button>
+              </div>
+              <p class="hint" id="vod-status"></p>
+              <p class="hint" id="vod-binaries"></p>
+            </div>
+          </div>
+        </details>
+        <details class="guide-box">
+          <summary><b>🔑 Подключение YouTube (OAuth)</b></summary>
+          <div class="guide-body">
+            <div class="evcard">
+              <div id="vod-yt-status" class="hint"></div>
+              <div class="row">
+                <a class="act" id="vod-connect" href="/api/vod/auth">Подключить YouTube</a>
+              </div>
+              <label>Client ID <span class="hint">— из Google Cloud (инструкция ниже)</span></label>
+              <input type="text" id="vod-client-id" class="wide" maxlength="300" placeholder="1234567890-abcdefg.apps.googleusercontent.com" />
+              <label>Client Secret <span class="hint">— оставь пустым, если уже сохранён</span></label>
+              <input type="password" id="vod-client-secret" class="wide" maxlength="300" placeholder="GOCSPX-…" />
+              <div class="row">
+                <button class="act" id="vod-creds-save">💾 Сохранить ID/Secret</button>
+              </div>
+              <p class="hint" id="vod-redirect"></p>
+            </div>
+          </div>
+        </details>
+        <details class="guide-box">
+          <summary><b>📖 Как создать подключение YouTube (пошагово — для чайников)</b></summary>
+          <div class="guide-body">
+            <ol>
+              <li>Открой <a href="https://console.cloud.google.com" target="_blank" style="text-decoration:underline"><b>console.cloud.google.com</b></a> и залогинься под своим Google-аккаунтом — тем самым, к которому привязан твой YouTube-канал.</li>
+              <li>Сверху рядом с логотипом нажми выпадашку <b>«Select a project»</b> → в правом верхнем углу окошка жми <b>«New Project»</b> → имя любое (например «Мой бот») → <b>Create</b>. Дождись колокольчика справа вверху и выбери этот проект в той же выпадашке.</li>
+              <li>В меню слева (☰ → «APIs & Services») открой <b>«Library»</b> → в поиске набери <b>«YouTube Data API v3»</b> → открой карточку → жми синюю кнопку <b>«Enable»</b>. Если Google предложит создать credentials — пока жми «Cancel», мы сделаем их сами.</li>
+              <li>В том же меню «APIs & Services» открой <b>«OAuth consent screen»</b> → тип <b>External</b> → <b>Create</b> → заполни только «App name» (любое) и свой email → внизу <b>Save</b>. Шаги Scopes/Test users пока пропусти (Next → Next → Back to dashboard).</li>
+              <li>В «APIs & Services» открой <b>«Credentials»</b> → сверху <b>«+ Create Credentials»</b> → <b>«OAuth client ID»</b> → тип приложения: <b>Desktop app</b> → <b>Create</b>.</li>
+              <li>Откроется окошко с <b>«Your Client ID»</b> и <b>«Your Client Secret»</b> — скопируй оба значения в поля выше (🔑 Подключение YouTube) и нажми там <b>«💾 Сохранить ID/Secret»</b>.</li>
+              <li>Вернись в <b>«OAuth consent screen»</b> → раздел <b>«Audience»</b> → кнопка <b>«+ Add users»</b> → впиши свою почту Gmail → <b>Save</b>. Без этого Google не пустит твоё же приложение подключаться.</li>
+              <li>Готово — возвращайся сюда и жми <b>«Подключить YouTube»</b>: Google спросит разрешение на загрузку видео → <b>Continue/Allow</b>.</li>
+            </ol>
+            <p class="hint" style="padding:8px 12px; background:rgba(255,255,255,.06); border-radius:8px; margin:8px 0;">
+              <b>⚠️ Пометка 1:</b> пока приложение Google в статусе <b>Testing</b>, подключение придётся обновлять кнопкой «Подключить YouTube» примерно <b>раз в 7 дней</b>. Перевод приложения в <b>In production</b> (OAuth consent screen → «Publish app») продлевает жизнь токену — Google спросит подтверждение, можно смело подтверждать, приложение видно только тебе.
+            </p>
+            <p class="hint" style="padding:8px 12px; background:rgba(255,255,255,.06); border-radius:8px; margin:8px 0;">
+              <b>⚠️ Пометка 2:</b> если твой аккаунт YouTube <b>не верифицирован по SMS</b> (нет привязанного номера телефона) — YouTube разрешает заливать видео <b>длиннее 15 минут только после подтверждения аккаунта</b>: youtube.com → «Настройки» → «Подтверждение аккаунта» → ввести телефон. Бот честно напишет об этом в журнал при ошибке.
+            </p>
+          </div>
+        </details>
+        <details class="guide-box" open>
+          <summary><b>📜 Журнал операций</b></summary>
+          <div class="guide-body">
+            <p class="hint">Последние 10 событий: проверки, скачивания, заливки, ошибки и подсказки.</p>
+            <div id="vod-journal" class="vod-journal"></div>
           </div>
         </details>
       </div>

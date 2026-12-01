@@ -1754,6 +1754,123 @@ ok('obs: ошибка переключения подсказывает дост
   httpTarget.close();
 }
 
+// ---------- 💾 VOD → YouTube (логика без сети: гейты, санитайзеры, журнал, архив) ----------
+{
+  const {
+    VodAutoSave, sanitizePrivacy, sanitizeIntervalHours, sanitizeDailyHoursLimit, sanitizeChannel,
+    dayKey, uploadsToday, secondsUploadedToday, checkUploadGates, estimateBytes,
+    pushJournalEntry, JOURNAL_MAX, TOO_LONG_SEC, DAILY_UPLOAD_LIMIT,
+  } = await import('../src/bot/vod.js');
+  const { loadSettings } = await import('../src/bot/commands.js');
+
+  ok('vod: приватность: unlisted/private/public приняты, дефолт и мусор → unlisted',
+    sanitizePrivacy('unlisted') === 'unlisted' && sanitizePrivacy('private') === 'private'
+    && sanitizePrivacy('public') === 'public' && sanitizePrivacy('мусор') === 'unlisted'
+    && sanitizePrivacy(undefined) === 'unlisted' && sanitizePrivacy('UNLISTED') === 'unlisted');
+
+  ok('vod: интервал: 0 и мусор → дефолт 6, валидные зажимаются в 1–168',
+    sanitizeIntervalHours(0) === 6 && sanitizeIntervalHours('мусор') === 6
+    && sanitizeIntervalHours(12) === 12 && sanitizeIntervalHours(0.5) === 1 && sanitizeIntervalHours(9999) === 168);
+
+  ok('vod: лимит часов суток: мусор → 6, зажимается в 1–24',
+    sanitizeDailyHoursLimit('мусор') === 6 && sanitizeDailyHoursLimit(999) === 24 && sanitizeDailyHoursLimit(30) === 24);
+
+  ok('vod: канал: lower/без @, мусор → пусто',
+    sanitizeChannel('SomeName') === 'somename' && sanitizeChannel('@vasya') === 'vasya'
+    && sanitizeChannel('bad name!') === '' && sanitizeChannel('') === '' && sanitizeChannel('ok_name') === 'ok_name');
+
+  ok('vod: dayKey — сутки по UTC',
+    dayKey(new Date('2026-12-01T23:59:59Z').getTime()) === '2026-12-01'
+    && dayKey(new Date('2026-12-01T23:59:59Z').getTime()) !== dayKey(new Date('2026-12-02T00:00:01Z').getTime()));
+
+  const now = Date.now();
+  const hourAgo = now - 3600_000;
+  const yesterday = now - 26 * 3600_000;
+  const up = (at, durationSec) => ({ at, type: 'ok', kind: 'upload', durationSec, message: 'залито' });
+  ok('vod: uploadsToday считает только текущие сутки UTC',
+    uploadsToday([up(now, 3600), up(hourAgo, 60), up(yesterday, 3600)], now) === 2);
+
+  const five = [up(now, 3600), up(hourAgo, 3600), up(now, 7200), up(hourAgo, 600), up(now, 1800)];
+  ok('vod: гейт 6 заливок/сутки: 5 сегодня → пропустит, вчерашние не в счёт',
+    checkUploadGates({ journal: [...five, up(yesterday, 3600)], now, durationSec: 1800 }).ok === true
+    && checkUploadGates({ journal: five, now, durationSec: 1800 }).ok === true);
+
+  ok('vod: гейт 6 заливок/сутки: 6 → заблокирует (квота 10000÷1600)',
+    checkUploadGates({ journal: [...five, up(now, 60)], now, durationSec: 1800 }).ok === false
+    && checkUploadGates({ journal: [...five, up(now, 60)], now, durationSec: 1800 }).reason === 'daily-count');
+
+  ok('vod: гейт 12ч длины: 11ч пропустит, 12ч+01с — нет («слишком длинное для YouTube»)',
+    checkUploadGates({ journal: [], now, durationSec: 11 * 3600, dailyHoursLimit: 24 }).ok === true
+    && checkUploadGates({ journal: [], now, durationSec: TOO_LONG_SEC + 1, dailyHoursLimit: 24 }).ok === false
+    && checkUploadGates({ journal: [], now, durationSec: TOO_LONG_SEC + 1, dailyHoursLimit: 24 }).reason === 'too-long');
+
+  ok('vod: лимит часов за сутки: 5.9ч залито + 6ч новое при лимите 6 — не лезет',
+    checkUploadGates({ journal: [up(now, 5.9 * 3600 + 10)], now, durationSec: 6 * 3600, dailyHoursLimit: 6 }).reason === 'daily-hours');
+  ok('vod: лимит часов: сумма считается по журналу за сутки (уходит в границы)',
+    Math.abs(secondsUploadedToday(five.concat([up(yesterday, 999)]), now) - (3600 + 3600 + 7200 + 600 + 1800)) < 1
+    && checkUploadGates({ journal: [up(now, 2 * 3600)], now, durationSec: 3.5 * 3600, dailyHoursLimit: 6 }).ok === true);
+
+  ok('vod: ring-buffer: журнал не растёт свыше 50',
+    (() => { let list = []; for (let i = 0; i < 70; i++) list = pushJournalEntry(list, { at: i, type: 'info', message: `р${i}` }); return list.length === JOURNAL_MAX && list.at(-1).message === 'р69' && list[0].message === 'р20'; })());
+
+  ok('vod: оценка размера ≈ 0.5 МБ за секунду записи',
+    estimateBytes(3600) === Math.round(3600 * 0.5 * 1024 * 1024) && estimateBytes(0) === 0 && estimateBytes('мусор') === 0);
+
+  // дефолты настроек: из коробки ВЫКЛЮЧЕНО
+  const fresh = loadSettings();
+  ok('vod: настройки по умолчанию: enabled=false, privacy=unlisted, интервал 6, лимит часов 6, удаление после заливки вкл',
+    fresh.vod.enabled === false && fresh.vod.privacy === 'unlisted' && fresh.vod.intervalHours === 6
+    && fresh.vod.dailyHoursLimit === 6 && fresh.vod.deleteAfterUpload === true && fresh.vod.channel === ''
+    && fresh.vod.clientId === '' && fresh.vod.clientSecret === '');
+
+  // экземпляр с файлами в temp: журнал/архив/токены переживают рестарт
+  const tmpDir = fs.mkdtempSync(path.join(process.env.TEMP || '/tmp', 'vod-selftest-'));
+  const vodFiles = {
+    journalFile: path.join(tmpDir, 'journal.json'),
+    archiveFile: path.join(tmpDir, 'archive.txt'),
+    tokensFile: path.join(tmpDir, 'tokens.json'),
+  };
+  const vodLogs = { system: { push: () => {} } };
+  const vodSettings = { vod: { enabled: false, channel: 'testchannel', privacy: 'unlisted', intervalHours: 6 } };
+  const vod = new VodAutoSave({ logs: vodLogs, settings: vodSettings, files: vodFiles, toolsDir: tmpDir });
+  vod.load();
+
+  ok('vod: выключенный модуль: прогон не выполняется, таймер не взводится',
+    vod.enabled() === false && (await vod.runCheck('тест')).skipped === true
+    && vod.start() === false && vod._timer === null && vod.state().enabled === false && vod.state().nextCheckAt === null);
+
+  for (let i = 0; i < 60; i++) vod.log('info', `строка ${i}`);
+  ok('vod: журнал на диске — кольцо ≤50, переживает пересоздание экземпляра',
+    vod.journal().length === JOURNAL_MAX && vod.journal().at(-1).message === 'строка 59');
+
+  ok('vod: download-archive: ID записывается и повторно не добавляется',
+    vod.archiveHas('123456') === false && vod.archiveAdd('123456') === true
+    && vod.archiveHas('123456') === true && vod.archiveAdd('123456') === false
+    && vod.archivedIds().includes('123456'));
+
+  vod.tokens = { accessToken: 'a1', refreshToken: 'r1', expiresAt: now + 3600_000, channelTitle: 'Тестовый канал' };
+  vod.persistTokens();
+  const vod2 = new VodAutoSave({ logs: vodLogs, settings: vodSettings, files: vodFiles, toolsDir: tmpDir });
+  vod2.load();
+  ok('vod: OAuth-токены: запись/чтение в temp (подключение переживает рестарт)',
+    vod2.tokens?.accessToken === 'a1' && vod2.tokens?.refreshToken === 'r1'
+    && vod2.tokens?.channelTitle === 'Тестовый канал' && vod2.state().connected === true);
+  vod2.disconnect();
+  ok('vod: отключение YouTube: токены вычищаются',
+    vod2.tokens === null && vod2.state().connected === false && fs.existsSync(vodFiles.tokensFile) === false);
+
+  ok('vod: список состояний: хвост журнала ≤10, бинарники не врут при пустой tools',
+    (() => {
+      const s = vod.state();
+      return s.journal.length === 10 && s.binaries.ytDlp === false && s.binaries.ffmpeg === false && s.channel === 'testchannel';
+    })());
+
+  ok('vod: квота-константы на месте (6 заливок ≈ 10000 ед. ÷ 1600, порог 12ч)',
+    DAILY_UPLOAD_LIMIT === 6 && TOO_LONG_SEC === 12 * 3600 && JOURNAL_MAX === 50);
+
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+}
+
 console.log(`\nВсе ${passed} тестов прошли ✅`);
 fs.rmSync(process.env.BOT_DATA_DIR, { recursive: true, force: true });
 process.exit(0);

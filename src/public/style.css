@@ -529,6 +529,14 @@ details.guide-box .guide-body li { margin: 6px 0; }
 details.guide-box .guide-body code { cursor: pointer; }
 details.guide-box .guide-body code:hover { text-decoration: underline; }
 
+/* 💾 VOD: журнал операций на подвкладке «Сохранение VOD» */
+.vod-journal { display: flex; flex-direction: column; gap: 4px; font-size: 13px; line-height: 1.5; }
+.vod-journal .vj { padding: 4px 10px; border-radius: 6px; background: rgba(255,255,255,.04); word-break: break-word; }
+.vod-journal .vj .t { color: var(--muted); font-size: 11px; margin-right: 6px; white-space: nowrap; }
+.vod-journal .vj.ok { color: var(--ok); }
+.vod-journal .vj.warn { color: var(--warn); }
+.vod-journal .vj.error { color: var(--err); }
+
 /* фан-команды: аккордеон-меню */
 .rp-item { border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; margin-bottom: 10px; background: rgba(255, 255, 255, 0.02); }
 .rp-item summary { cursor: pointer; list-style: none; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }

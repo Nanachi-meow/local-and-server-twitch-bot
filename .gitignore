@@ -1,6 +1,8 @@
 # секреты и данные бота — в репозиторий никогда
 config.json
 data/
+data/vod-*.json
+tools/
 overlay-media/
 node_modules/
 *.log
