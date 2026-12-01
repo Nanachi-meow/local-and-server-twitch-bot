@@ -74,6 +74,8 @@ $$('.tab').forEach((btn) => {
     $(`#tab-${btn.dataset.tab}`).classList.add('active');
     try { localStorage.setItem('panel:tab', btn.dataset.tab); } catch {}
     // вкладка была скрыта — превью раскладки музыки рисовалось с нулевой шириной; перерисуем
+    // 🤖 баллы канала Twitch: грузим один раз при первом открытии дашборда (не в poll())
+    if (btn.dataset.tab === 'dashboard') requestAnimationFrame(() => loadBotPoints());
     if (btn.dataset.tab === 'songs') requestAnimationFrame(() => { plpRenderStage(); plpRenderProps(); });
     if (btn.dataset.tab === 'autoso') requestAnimationFrame(() => { asoRenderStage(); asoRenderProps(); });
     if (btn.dataset.tab === 'overlay') requestAnimationFrame(() => { wodRenderStage(); wodRenderProps(); whEdLoad(whOverlay); });
@@ -6121,6 +6123,66 @@ document.addEventListener('click', async (e) => {
   } catch (err) { toast(err.message, true); }
 });
 
+// ---------------- 🤖 бот: баллы канала Twitch (карточка на дашборде) ----------------
+
+// баланс грузится по кнопке и один раз при первом открытии вкладки — НЕ в poll():
+// за ним поход во внутренний GraphQL Твича, дёргать его каждые 2 секунды нельзя
+let botPointsLoaded = false;
+async function loadBotPoints(force = false) {
+  const el = $('#bc-points');
+  if (!el) return;
+  if (botPointsLoaded && !force) return;
+  el.textContent = 'спрашиваю Twitch…';
+  try {
+    const r = await api('/api/bot/points');
+    botPointsLoaded = r.error ? false : true; // ошибка → кнопка «Обновить» даст попробовать снова
+    el.textContent = Number.isFinite(r.balance)
+      ? `${r.balance} балл(ов) канала у бота (@${r.channel})`
+      : (r.error || 'баланс недоступен');
+  } catch (e) {
+    botPointsLoaded = false;
+    el.textContent = e.message;
+  }
+}
+$('#bc-points-refresh').addEventListener('click', () => loadBotPoints(true));
+
+// 🎨 цвет ника бота с дашборда — тот же роут, что пикер в Настройках (Аккаунт бота)
+$('#bc-color-apply').addEventListener('click', async () => {
+  const color = $('#bc-color').value;
+  try {
+    const r = await api('/api/actions/botcolor', { method: 'POST', body: JSON.stringify({ color }) });
+    $('#bc-color-result').textContent = `Цвет применён: ${r.applied}`;
+    toast('Цвет ника применён ✅');
+  } catch (e) {
+    $('#bc-color-result').textContent = `${e.message} — при ошибке скоупа нужен повторный вход бота`;
+    toast(e.message, true);
+  }
+});
+
+// 🎁 потратить баллы канала: награда канала от имени бота (списание — только руками, с кнопки)
+$('#bc-redeem').addEventListener('click', async () => {
+  const reward = $('#bc-reward-name').value.trim();
+  if (!reward) { toast('Набери название награды', true); return; }
+  const btn = $('#bc-redeem');
+  btn.disabled = true;
+  try {
+    const r = await api('/api/actions/botredeem', {
+      method: 'POST',
+      body: JSON.stringify({ reward, text: $('#bc-reward-text').value }),
+    });
+    $('#bc-redeem-result').textContent = `Награда «${r.reward}» активирована, потрачено ${r.spent} балл(ов)`
+      + (Number.isFinite(r.balance) ? ` — осталось ${r.balance}` : '');
+    $('#bc-reward-text').value = '';
+    toast('Награда активирована 🎁');
+    loadBotPoints(true); // баланс изменился — обновим сразу
+  } catch (e) {
+    $('#bc-redeem-result').textContent = e.message;
+    toast(e.message, true);
+  } finally {
+    btn.disabled = false;
+  }
+});
+
 $('#redirect-uri').addEventListener('click', (e) => {
   navigator.clipboard?.writeText(e.target.textContent).then(() => toast('Redirect URL скопирован'));
 });
@@ -6149,5 +6211,7 @@ bootSongsTab();
 loadProxySettings().catch(() => {});
 loadVodSettings().catch(() => {});
 loadQuotes().catch(() => {});
+// 🤖 дашборд открыт уже при загрузке (вкладка по умолчанию) — зарядим баланс бота
+if ($('#tab-dashboard').classList.contains('active')) requestAnimationFrame(() => loadBotPoints());
 poll();
 setInterval(poll, 2000);

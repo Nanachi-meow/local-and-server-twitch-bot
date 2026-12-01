@@ -2058,6 +2058,78 @@ ok('obs: ошибка переключения подсказывает дост
   fs.rmSync(tmpDir, { recursive: true, force: true });
 }
 
+// ---------- 🤖 баллы канала Twitch: внутренний GraphQL (чистые функции, без сети) ----------
+{
+  const {
+    sanitizeChannelLogin, sanitizeRewardText,
+    buildPointsBalancePayload, parsePointsBalance, buildRedeemPayload,
+    findRewardByName, planRedeem,
+  } = await import('../src/twitch/gql.js');
+
+  ok('gql: логин канала чистится до [a-z0-9_] — инъекция в строку GQL невозможна',
+    sanitizeChannelLogin('Krolik_Nya') === 'krolik_nya'
+    && sanitizeChannelLogin('@Вася/`.` ') === ''
+    && sanitizeChannelLogin('bad"login";{}') === 'badlogin'
+    && sanitizeChannelLogin(undefined) === '');
+
+  ok('gql: payload баланса — raw-запрос user→channel→self→communityPoints, логин в кавычках чистый',
+    buildPointsBalancePayload({ channelLogin: 'krolik_nya' }).query === 'query{user(login:"krolik_nya"){id channel{self{communityPoints{balance}}}}}'
+    && buildPointsBalancePayload({ channelLogin: 'x"){balance}' }).query.includes('"xbalance"'));
+
+  ok('gql: баланс вытаскивается из ответа; анонимный null/мусор → null',
+    parsePointsBalance({ data: { user: { channel: { self: { communityPoints: { balance: 12345 } } } } } }) === 12345
+    && parsePointsBalance({ data: { user: { channel: { self: { communityPoints: { balance: null } } } } } }) === null
+    && parsePointsBalance({ data: { user: null } }) === null
+    && parsePointsBalance({}) === null && parsePointsBalance(null) === null);
+
+  const rp = buildRedeemPayload({ channelId: '902450307', rewardId: '92d1279a-6a2d-4a1b-8e28-9d5b5a111111', inputText: '  стань\u0007 котиком  ' });
+  ok('gql: payload списания — control-символы вычищены, id едут в variables',
+    rp.operationName === 'RedeemCustomReward'
+    && rp.variables.input.channelId === '902450307'
+    && rp.variables.input.rewardId === '92d1279a-6a2d-4a1b-8e28-9d5b5a111111'
+    && rp.variables.input.textInput === 'стань котиком');
+
+  ok('gql: текст ввода режется до 500 символов (лимит поля ввода Twitch)',
+    sanitizeRewardText('а'.repeat(600)).length === 500
+    && buildRedeemPayload({ channelId: '1', rewardId: 'abc', inputText: 'b'.repeat(600) }).variables.input.textInput.length === 500);
+
+  const rewards = [
+    { id: 'r1', title: 'мем', cost: 500, is_enabled: true, is_user_input_required: false },
+    { id: 'r2', title: 'Заказ песни', cost: 10_000, is_enabled: true, is_user_input_required: true },
+    { id: 'r3', title: 'выключенная', cost: 10, is_enabled: false, is_user_input_required: false },
+  ];
+  ok('gql: награда ищется регистронезависимо и с висячими пробелами; мусор → null',
+    findRewardByName(rewards, '  МЕМ ')?.id === 'r1'
+    && findRewardByName(rewards, 'ЗАКАЗ ПЕСНИ')?.id === 'r2'
+    && findRewardByName(rewards, 'астролябия') === null
+    && findRewardByName(rewards, '') === null
+    && findRewardByName(null, 'мем') === null);
+
+  ok('gql: трата: награда без ввода текста игнорит поле «текст»',
+    (() => {
+      const p = planRedeem({ rewards, rewardName: 'мем', text: 'что-то лишнее', balance: 1000 });
+      return p.ok === true && p.text === '' && p.reward.id === 'r1' && p.reward.cost === 500;
+    })());
+
+  ok('gql: трата: награде с обязательным вводом пустой текст нельзя, текст санитайзится',
+    planRedeem({ rewards, rewardName: 'заказ песни', text: '   ', balance: 99_999 })?.error?.includes('нужен текст') === true
+    && planRedeem({ rewards, rewardName: 'заказ песни', text: '  встань\u0000  на минутку ', balance: 99_999 })?.text === 'встань на минутку');
+
+  ok('gql: трата: cost > balance → понятный отказ ДО похода в Twitch',
+    (() => {
+      const p = planRedeem({ rewards, rewardName: 'мем', text: '', balance: 100 });
+      return !p.ok && p.error.includes('Не хватает баллов') && p.error.includes('500');
+    })());
+
+  ok('gql: трата: баланс неизвестен (null) → вслепую не списываем; ровно по cost — можно',
+    planRedeem({ rewards, rewardName: 'мем', text: '', balance: null })?.error?.includes('Баланс бота неизвестен') === true
+    && planRedeem({ rewards, rewardName: 'мем', text: '', balance: 500 }).ok === true);
+
+  ok('gql: трата: выключенная и несуществующая награды → отказ с внятным текстом',
+    planRedeem({ rewards, rewardName: 'выключенная', text: '', balance: 5000 })?.error?.includes('выключена') === true
+    && planRedeem({ rewards, rewardName: 'астролябия', text: '', balance: 5000 })?.error?.includes('не найдена') === true);
+}
+
 console.log(`\nВсе ${passed} тестов прошли ✅`);
 fs.rmSync(process.env.BOT_DATA_DIR, { recursive: true, force: true });
 process.exit(0);

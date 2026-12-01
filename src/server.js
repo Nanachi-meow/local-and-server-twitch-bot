@@ -415,6 +415,17 @@ export function createHttpServer({ app }) {
       return;
     }
 
+    // 🤖 баллы канала Twitch (Channel Points), накопленные ботом: карточка на дашборде.
+    // Только чтение; GraphQL Твича может отказать — тогда честный { error } без падения.
+    if (route === '/api/bot/points' && req.method === 'GET') {
+      try {
+        sendJson(res, 200, await app.botPoints());
+      } catch (e) {
+        sendJson(res, 200, { error: app.humanizeError(e) });
+      }
+      return;
+    }
+
     if (route === '/api/songs' && req.method === 'GET') {
       sendJson(res, 200, app.songs.state());
       return;
