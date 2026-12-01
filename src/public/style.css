@@ -21,6 +21,13 @@ body {
   font: 15px/1.5 "Segoe UI", system-ui, -apple-system, Arial, sans-serif;
 }
 
+/* текстовые ссылки без классов (гайды, инструкции): мягкое небесно-голубое
+   вместо дефолтного ярко-синего браузера; кнопки-ссылки (a.act) перекрыты
+   классом и не меняются */
+a { color: #93c5fd; }
+a:visited { color: #93c5fd; }
+a:hover { color: #bfdbfe; }
+
 header {
   display: flex;
   flex-wrap: wrap;
