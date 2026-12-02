@@ -6063,12 +6063,14 @@ $('#auth-logout').addEventListener('click', async () => {
 });
 
 // 🎨 цвет ника бота: разовая операция по кнопке, в чат ничего не пишет.
-// Пресеты — именованные цвета Twitch (доступны аккаунтам без телефона);
-// пикер — произвольный hex (Twitch пускает его только с привязанным телефоном),
+// Пресеты — полный документированный набор именованных цветов Twitch (доступны всем);
+// пикер — произвольный hex (Twitch разрешает его только Turbo/Prime-аккаунтам),
 // поэтому пресет шлётся в API именем, а пикер — hex-ом.
 const BOT_COLOR_PRESETS = [
-  ['Coral', '#FF7F50'], ['DodgerBlue', '#1E90FF'], ['GoldenRod', '#DAA520'], ['HotPink', '#FF69B4'],
-  ['OrangeRed', '#FF4500'], ['SeaGreen', '#2E8B57'], ['SpringGreen', '#00FF7F'], ['YellowGreen', '#9ACD32'],
+  ['blue', '#0000FF'], ['blue_violet', '#8A2BE2'], ['cadet_blue', '#5F9EA0'], ['chocolate', '#D2691E'],
+  ['coral', '#FF7F50'], ['dodger_blue', '#1E90FF'], ['firebrick', '#B22222'], ['golden_rod', '#DAA520'],
+  ['green', '#008000'], ['hot_pink', '#FF69B4'], ['orange_red', '#FF4500'], ['red', '#FF0000'],
+  ['sea_green', '#2E8B57'], ['spring_green', '#00FF7F'], ['yellow_green', '#9ACD32'],
 ];
 for (const box of document.querySelectorAll('.color-presets')) {
   const picker = document.getElementById(box.dataset.for);

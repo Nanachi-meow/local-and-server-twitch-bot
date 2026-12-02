@@ -1319,11 +1319,18 @@ const { SCOPES } = await import('../src/twitch/auth.js');
 const { sanitizeChatColor } = await import('../src/twitch/helix.js');
 ok('цвет: скоуп user:manage:chat_color запрашивается при входе бота', SCOPES.includes('user:manage:chat_color'));
 ok('цвет: #RRGGBB принимается', ['#12abEF', '#000000', '#FFFFFF'].every((c) => sanitizeChatColor(c) === c));
-ok('цвет: именованные из списка Twitch принимаются (без учёта регистра)',
-  ['Coral', 'DodgerBlue', 'GoldenRod', 'HotPink', 'OrangeRed', 'SeaGreen', 'SpringGreen', 'YellowGreen']
-    .every((c) => sanitizeChatColor(c) === c && sanitizeChatColor(c.toUpperCase()) === c));
+ok('цвет: полный документированный набор snake_case принимается (+ старые CamelCase алиасы, без учёта регистра)',
+  [
+    ['coral', 'coral'], ['blue', 'blue'], ['blue_violet', 'blue_violet'], ['cadet_blue', 'cadet_blue'],
+    ['chocolate', 'chocolate'], ['dodger_blue', 'dodger_blue'], ['firebrick', 'firebrick'],
+    ['golden_rod', 'golden_rod'], ['green', 'green'], ['hot_pink', 'hot_pink'], ['orange_red', 'orange_red'],
+    ['red', 'red'], ['sea_green', 'sea_green'], ['spring_green', 'spring_green'], ['yellow_green', 'yellow_green'],
+    // регистр/дефисы/подчёркивания и устаревшие написания → каноническое значение
+    ['Coral', 'coral'], ['DODGER_BLUE', 'dodger_blue'], ['DodgerBlue', 'dodger_blue'],
+    ['FireBrick', 'firebrick'], ['yellow-green', 'yellow_green'], ['RED', 'red'],
+  ].every(([v, expect]) => sanitizeChatColor(v) === expect));
 ok('цвет: мусор и имена вне списка отклоняются',
-  ['#12345', '123456', '#gggggg', '#12abEFf', 'красный', 'Red', 'Blue', 'gold', 'Golden', '']
+  ['#12345', '123456', '#gggggg', '#12abEFf', 'красный', 'gold', 'Golden', 'aquamarine', 'outline blue', '']
     .every((c) => sanitizeChatColor(c) === null));
 
 // ---------- баллы бота: геттер внутренней points-системы ----------

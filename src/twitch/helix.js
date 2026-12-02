@@ -43,17 +43,27 @@ export function friendlyNetworkError(e, url) {
   return null;
 }
 
-/** Именованные цвета ника, которые принимает Twitch (помимо #RRGGBB). */
+/** Именованные цвета ника, которые принимает Twitch (PUT /chat/color) — документированный
+ *  набор snake_case. Hex (#RRGGBB) Twitch разрешает только Turbo/Prime-аккаунтам. */
 const NAMED_CHAT_COLORS = [
-  'Coral', 'DodgerBlue', 'GoldenRod', 'HotPink', 'OrangeRed', 'SeaGreen', 'SpringGreen', 'YellowGreen',
+  'blue', 'blue_violet', 'cadet_blue', 'chocolate', 'coral', 'dodger_blue', 'firebrick',
+  'golden_rod', 'green', 'hot_pink', 'orange_red', 'red', 'sea_green', 'spring_green', 'yellow_green',
 ];
+/** Старые CamelCase написания (были в прежних редакциях доков) → каноническое значение. */
+const CHAT_COLOR_ALIASES = new Map([
+  ['blue', 'blue'], ['blueviolet', 'blue_violet'], ['cadetblue', 'cadet_blue'], ['chocolate', 'chocolate'],
+  ['coral', 'coral'], ['dodgerblue', 'dodger_blue'], ['firebrick', 'firebrick'], ['goldenrod', 'golden_rod'],
+  ['green', 'green'], ['hotpink', 'hot_pink'], ['orangered', 'orange_red'], ['red', 'red'],
+  ['seagreen', 'sea_green'], ['springgreen', 'spring_green'], ['yellowgreen', 'yellow_green'],
+]);
 
 /** Санитизация цвета ника для /chat/color: #RRGGBB или именованный из списка Twitch.
  *  Возвращает готовое к отправке значение либо null, если цвет не принят. */
 export function sanitizeChatColor(value) {
   const raw = String(value ?? '').trim();
   if (/^#[0-9a-fA-F]{6}$/.test(raw)) return raw;
-  return NAMED_CHAT_COLORS.find((c) => c.toLowerCase() === raw.toLowerCase()) ?? null;
+  const key = raw.toLowerCase().replace(/[\s_-]/g, '');
+  return CHAT_COLOR_ALIASES.get(key) ?? null;
 }
 
 /**
