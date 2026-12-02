@@ -18,7 +18,8 @@ import { setCoreAddress, httpRequest } from './bot/proxy.js';
 import { loadJson, DONATIMER_FILE, botPointsBalance } from './store.js';
 import { RedemptionRouter } from './bot/redemptions.js';
 import { overlay } from './bot/alerts.js';
-import { fetchChannelPointsBalance, redeemCustomReward, planRedeem } from './twitch/gql.js';
+import { fetchChannelPointsBalance } from './twitch/gql.js';
+import { redeemBotPoints } from './bot/botredeem.js';
 import { createHttpServer } from './server.js';
 import { logs } from './logs.js';
 import { diagStart, diagAttach, diagLog } from './bot/diag.js';
@@ -1255,32 +1256,26 @@ const app = {
         if (String(ch.id) !== String(broadcaster.tokens.userId)) {
           throw new Error('Награды доступны только на канале самого стримера');
         }
-        const rewardsJson = await helixBc.call('GET', '/channel_points/custom_rewards', { query: { broadcaster_id: ch.id } });
-        const rewards = Array.isArray(rewardsJson?.data) ? rewardsJson.data : [];
-        // баланс ДО списания: неизвестен или не хватает — даже не пробуем
-        const points = await app.botPoints();
-        if (points.error) {
-          const e = new Error(`Списание отменено: ${points.error}`);
+        // общий путь траты (тот же, что у скрытой команды !ботбаллы): награды → баланс → план → списание
+        const r = await redeemBotPoints({
+          clientId: loadConfig().clientId,
+          accessToken: auth.tokens.accessToken,
+          channelLogin: ch.login,
+          channelId: ch.id,
+          rewardsHelix: helixBc,
+          rewardName: body.reward,
+          text: body.text,
+        });
+        if (r.error) {
+          const e = new Error(r.error);
           e.status = 409;
           throw e;
         }
-        const plan = planRedeem({ rewards, rewardName: body.reward, text: body.text, balance: points.balance });
-        if (plan.error) throw new Error(plan.error);
-        // списание — мутация внутреннего GraphQL от имени бота
-        const r = await redeemCustomReward({
-          clientId: loadConfig().clientId,
-          accessToken: auth.tokens.accessToken,
-          channelId: ch.id,
-          rewardId: plan.reward.id,
-          inputText: plan.text,
-        });
-        if (r.error) throw new Error(r.error);
-        logSystem(`Бот активировал(а) награду «${plan.reward.title}» — потрачено ${plan.reward.cost} балл(ов) канала`, 'info');
-        const after = await app.botPoints();
+        logSystem(`Бот активировал(а) награду «${r.reward.title}» — потрачено ${r.reward.cost} балл(ов) канала`, 'info');
         return {
-          spent: plan.reward.cost,
-          reward: plan.reward.title,
-          balance: after.error ? null : after.balance,
+          spent: r.reward.cost,
+          reward: r.reward.title,
+          balance: r.balanceAfter,
         };
       }
       case 'donatimerdonation': { // ручной донат (body.amount ₽) — время добавится по курсу

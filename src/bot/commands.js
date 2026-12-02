@@ -3,6 +3,8 @@ import { renderTemplate, fmtDuration, humanizeSince } from './render.js';
 import { HelixError } from '../twitch/helix.js';
 import { overlay } from './alerts.js';
 import { THEME_DEFAULTS } from './chatwidget.js';
+import { fetchChannelPointsBalance } from '../twitch/gql.js';
+import { channelRewards, formatRewardsList, redeemBotPoints } from './botredeem.js';
 
 export const LEVELS = { everyone: 0, sub: 1, vip: 2, mod: 3, broadcaster: 4 };
 
@@ -10,10 +12,21 @@ export const RESERVED = new Set([
   'commands', 'help', 'so', 'pin', 'unpin', 'announce', 'uptime', 'game', 'title',
   'followage', 'addcmd', 'editcmd', 'delcmd', 'bot',
   'колесо', 'мем', 'цитата', 'сказать', 'сцена', 'сцены',
-  'ср', 'песня', 'очередь', 'скип', 'музыка', 'модеры',
+  'ср', 'песня', 'очередь', 'скип', 'музыка', 'модеры', 'ботбаллы',
 ]);
 
 const NAME_RE = /^!?[A-Za-zА-Яа-яЁё0-9_\-]{1,32}$/;
+
+/** Ник, для которого существует скрытая команда !ботбаллы (хозяйка бота). */
+const BOT_POINTS_OWNER = 'krolik_nya';
+
+/** Скрытые встроенные: не светятся в списках (builtinInfo → панель) и не отключаются настройками. */
+export const HIDDEN_BUILTINS = new Set(['ботбаллы']);
+
+/** Гейт скрытой команды !ботбаллы: ник строго хозяйки (регистр неважен, @ и пробелы срезаются). */
+export function botPointsOwner(login) {
+  return String(login ?? '').trim().replace(/^@/, '').toLowerCase() === BOT_POINTS_OWNER;
+}
 
 export function levelValue(level) {
   return LEVELS[level] ?? 0;
@@ -202,6 +215,8 @@ export class CommandEngine {
    *  Владелец канала может всё. Пустой allow = действует level. */
   canUse(cmd, userRole, { builtinName = null } = {}) {
     if (userRole === 'broadcaster') return true;
+    // скрытые: единственная проверка — гейт по нику, уже пройден в handleChatMessage
+    if (builtinName && HIDDEN_BUILTINS.has(builtinName)) return true;
     let level;
     let allow = null;
     if (builtinName) {
@@ -231,6 +246,10 @@ export class CommandEngine {
     const name = (parts[0] || '').toLowerCase();
     const args = parts.slice(1);
     if (!name) return false;
+
+    // скрытая !ботбаллы: для всех, кроме хозяйки, команды не существует —
+    // тот же молчаливый путь, что у любой неизвестной команды
+    if (name === 'ботбаллы' && !botPointsOwner(login)) return false;
 
     const custom = this.custom.find((c) => c.name === name && c.enabled !== false);
     // команда музыки может быть переименована в панели (settings.songs.commandName) — синоним «ср»
@@ -481,6 +500,7 @@ export class CommandEngine {
 
   /** Встроенная команда включена? (settings.builtins.disabled — список выключенных имён) */
   builtinEnabled(name) {
+    if (HIDDEN_BUILTINS.has(String(name))) return true; // скрытые работают всегда — выключить нельзя
     const list = this.settings?.builtins?.disabled;
     if (!Array.isArray(list)) return true;
     return !list.map(String).includes(String(name));
@@ -1003,11 +1023,65 @@ export class CommandEngine {
           await engine.say(session, `Моды канала: ${names}`.slice(0, 480));
         },
       },
+
+      // ---------- скрытая команда: баллы канала Twitch у бота (только хозяйка) ----------
+      // Гейт по нику — в handleChatMessage: для всех остальных команды «не существует».
+      // Не светится в панели (builtinInfo режет скрытые) и в !commands, не отключается.
+      ботбаллы: {
+        level: 'everyone', hidden: true, label: 'баллы канала у бота', desc: 'баллы и награды канала у бота',
+        async run(session, args) {
+          // список наград и трата — только на канале залогиненного стримера (тот же путь, что кнопка панели)
+          if (!engine.broadcasterHelix || !engine.broadcasterAuth?.tokens?.userId) {
+            await engine.say(session, 'Нужен «Вход как стример» — список наград канала отдаёт только владелец канала');
+            return;
+          }
+          if (String(session.broadcasterId) !== String(engine.broadcasterAuth.tokens.userId)) {
+            await engine.say(session, 'Награды доступны только на канале самого стримера');
+            return;
+          }
+          const clientId = engine.auth?.clientId;
+          const accessToken = engine.auth?.tokens?.accessToken;
+          if (!clientId || !accessToken) {
+            await engine.say(session, 'Бот не авторизован — войдите через панель');
+            return;
+          }
+          try {
+            if (!args.length) {
+              // баланс: внутренний GraphQL может отказать стороннему токену — честно об этом
+              const bal = await fetchChannelPointsBalance({ clientId, accessToken, channelLogin: session.channel });
+              const head = bal.error
+                ? `Twitch не даёт боту узнавать баланс (${bal.error})`
+                : `У бота ${bal.balance} балл(ов) канала`;
+              const rewards = await channelRewards(engine.broadcasterHelix, session.broadcasterId);
+              const list = formatRewardsList(rewards);
+              await engine.say(session, `💰 ${head}. Награды: ${list || 'на канале пока нет наград'}`.slice(0, 480));
+              return;
+            }
+            // !ботбаллы <название награды> [текст] — потратить баллы бота (общий путь с кнопкой панели)
+            const r = await redeemBotPoints({
+              clientId,
+              accessToken,
+              channelLogin: session.channel,
+              channelId: session.broadcasterId,
+              rewardsHelix: engine.broadcasterHelix,
+              rewardName: args[0],
+              text: args.slice(1).join(' '),
+            });
+            if (r.error) { await engine.say(session, r.error.slice(0, 480)); return; }
+            const left = Number.isFinite(r.balanceAfter) ? ` — осталось ${r.balanceAfter}` : '';
+            await engine.say(session, `🎁 Награда «${r.reward.title}» активирована, потрачено ${r.reward.cost} балл(ов)${left}`.slice(0, 480));
+          } catch (e) {
+            await engine.say(session, `Не вышло потратить баллы: ${e.message}`.slice(0, 480));
+          }
+        },
+      },
     };
   }
 
   builtinInfo() {
-    return Object.entries(this.builtins).map(([name, b]) => {
+    return Object.entries(this.builtins)
+      .filter(([name]) => !HIDDEN_BUILTINS.has(name)) // скрытые не светятся даже в списке панели
+      .map(([name, b]) => {
       const ov = this.settings?.builtins?.access?.[name] ?? {};
       return {
         name: `!${name}`,

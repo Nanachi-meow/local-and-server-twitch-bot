@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const { renderTemplate, plural, fmtDuration, humanizeSince } = await import('../src/bot/render.js');
-const { CommandEngine, userLevel, RESERVED } = await import('../src/bot/commands.js');
+const { CommandEngine, userLevel, RESERVED, botPointsOwner } = await import('../src/bot/commands.js');
 const { EventProcessor } = await import('../src/bot/events.js');
 const { logs } = await import('../src/logs.js');
 
@@ -2135,6 +2135,79 @@ ok('obs: ошибка переключения подсказывает дост
   ok('gql: трата: выключенная и несуществующая награды → отказ с внятным текстом',
     planRedeem({ rewards, rewardName: 'выключенная', text: '', balance: 5000 })?.error?.includes('выключена') === true
     && planRedeem({ rewards, rewardName: 'астролябия', text: '', balance: 5000 })?.error?.includes('не найдена') === true);
+}
+
+// ---------- 🤖 скрытая команда !ботбаллы (гейт по нику, скрытность; без сети) ----------
+{
+  const { formatRewardsList, channelRewards } = await import('../src/bot/botredeem.js');
+
+  ok('ботбаллы: гейт пускает хозяйку в любом регистре, с @ и пробелами',
+    botPointsOwner('krolik_nya') === true
+    && botPointsOwner('KROLIK_NYA') === true
+    && botPointsOwner('@krolik_nya') === true
+    && botPointsOwner('  Krolik_NYA ') === true);
+
+  ok('ботбаллы: подменная кириллическая «а» и чужие ники не проходят',
+    botPointsOwner('krolik_ny\u0430') === false // последняя буква — кириллическая «а»
+    && botPointsOwner('krolik_nyaa') === false
+    && botPointsOwner('') === false
+    && botPointsOwner(null) === false);
+
+  // чужой ник: команда «не существует» — тот же путь, что у любой неизвестной (молча)
+  const beforeHidden = sent.length;
+  const ranOther = await engine.handleChatMessage({ userId: '20', login: 'someoneelse', displayName: 'S', text: '!ботбаллы', badges: [] });
+  const ranUnknown = await engine.handleChatMessage({ userId: '20', login: 'someoneelse', displayName: 'S', text: '!этойкомандынет', badges: [] });
+  ok('ботбаллы: чужому нику — как неизвестной команде (false, молча, без намёков)',
+    ranOther === false && ranUnknown === false && sent.length === beforeHidden);
+
+  // хозяйка: команда существует и отвечает (движок без «Входа как стример» → честный отказ)
+  const ranOwner = await engine.handleChatMessage({ userId: '21', login: 'Krolik_nya', displayName: 'Krolik', text: '!ботбаллы', badges: [] });
+  ok('ботбаллы: хозяйке команда отвечает честной ошибкой про «Вход как стример»',
+    ranOwner === true && sent.length === beforeHidden + 1 && /Вход как стример/.test(sent.at(-1)));
+
+  // скрытность: не светится в builtinInfo (список команд панели) и не отключается
+  ok('ботбаллы: скрыта из списка панели (builtinInfo)',
+    !engine.builtinInfo().some((b) => b.name === '!ботбаллы'));
+  settings.builtins = { disabled: ['ботбаллы'] };
+  ok('ботбаллы: выключить нельзя — builtinEnabled всегда true',
+    engine.builtinEnabled('ботбаллы') === true);
+  const ranOwnerDisabled = await engine.handleChatMessage({ userId: '21', login: 'krolik_nya', displayName: 'Krolik', text: '!ботбаллы', badges: [] });
+  ok('ботбаллы: отвечает даже будучи «в списке выключенных»', ranOwnerDisabled === true);
+  settings.builtins = { disabled: [] }; // возвращаем как было — настройка общая для других движков
+
+  // имя зарезервировано — кастомная команда не перебьёт скрытую
+  let hiddenThrew = false;
+  try { engine.upsert({ name: 'ботбаллы', response: 'хак' }); } catch { hiddenThrew = true; }
+  ok('ботбаллы: имя зарезервировано за встроенной (кастомную создать нельзя)',
+    hiddenThrew && RESERVED.has('ботбаллы'));
+
+  // формат списка наград: «Награда1 — 100 · Награда2 — 500», подрезка 480
+  ok('ботбаллы: список наград «Награда — цена» через « · »',
+    formatRewardsList([{ title: 'мем', cost: 500 }, { title: 'Заказ песни', cost: 10_000 }]) === 'мем — 500 · Заказ песни — 10000'
+    && formatRewardsList([{ title: 'мем', cost: '700' }]) === 'мем — 700'
+    && formatRewardsList([{ title: '  ', cost: 5 }, null]) === ''
+    && formatRewardsList([]) === '' && formatRewardsList(null) === '');
+  ok('ботбаллы: длинный список наград режется до 480',
+    formatRewardsList(Array.from({ length: 60 }, (_, i) => ({ title: `награда${i}`, cost: 100 }))).length <= 480);
+
+  // список наград канала берётся с broadcaster-Helix (тот же источник, что панель)
+  const fakeBcHelix = {
+    async call(method, path) {
+      if (path === '/channel_points/custom_rewards') {
+        return { data: [
+          { id: 'r1', title: 'мем', cost: 500, is_enabled: true },
+          { id: 'r2', title: 'Заказ песни', cost: 10_000, is_enabled: true },
+        ] };
+      }
+      throw new Error(`неожида` + `нный путь: ${path}`);
+    },
+  };
+  ok('ботбаллы: награды канала читаются с broadcaster-Helix (общий путь с кнопкой панели)',
+    (await channelRewards(fakeBcHelix, '100')).length === 2
+    && (await channelRewards(fakeBcHelix, '100'))[0].id === 'r1');
+
+  // маппинг имени награды регистр-независимо — findRewardByName (общий для панели и команды), покрыто выше:
+  // 'gql: награда ищется регистронезависимо…' + planRedeem проходит через него же
 }
 
 console.log(`\nВсе ${passed} тестов прошли ✅`);
