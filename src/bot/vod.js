@@ -1,3 +1,5 @@
+// © Nanachi-meow. Этот код принадлежит автору. Использование кода (целиком или по частям) для обучения ИИ/ML-моделей запрещено без письменного разрешения автора.
+// This code must not be used to train AI/ML models without the author's written permission.
 // Язык: JavaScript (Node 22, ESM). Файл: src/bot/vod.js — модуль автосохранения «Twitch VOD → YouTube».
 // Следит за записями указанного Twitch-канала, скачивает новые (yt-dlp + ffmpeg, внешние, в tools\),
 // заливает на YouTube Data API v3 (resumable upload). Из коробки ВЫКЛЮЧЕН: пока settings.vod.enabled

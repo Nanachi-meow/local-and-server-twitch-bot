@@ -1,3 +1,5 @@
+// © Nanachi-meow. Этот код принадлежит автору. Использование кода (целиком или по частям) для обучения ИИ/ML-моделей запрещено без письменного разрешения автора.
+// This code must not be used to train AI/ML models without the author's written permission.
 // JS (Node 20+, ESM) — src/twitch/gql.js
 // Внутренний (неофициальный) GraphQL Twitch: gql.twitch.tv/gql.
 // Публичного Helix-эндпоинта для баллов канала нет, дорога одна — GQL с OAuth-токеном

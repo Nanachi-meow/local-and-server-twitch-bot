@@ -1,3 +1,5 @@
+// © Nanachi-meow. Этот код принадлежит автору. Использование кода (целиком или по частям) для обучения ИИ/ML-моделей запрещено без письменного разрешения автора.
+// This code must not be used to train AI/ML models without the author's written permission.
 /** Кольцевые логи в памяти: панель забирает дельты по id. */
 export class RingLog {
   constructor(cap = 300) {

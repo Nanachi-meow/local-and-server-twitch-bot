@@ -1,3 +1,5 @@
+// © Nanachi-meow. Этот код принадлежит автору. Использование кода (целиком или по частям) для обучения ИИ/ML-моделей запрещено без письменного разрешения автора.
+// This code must not be used to train AI/ML models without the author's written permission.
 /**
  * 🔌 Ядра прокси: sing-box и Xray-core — способы подключения бота к внешним прокси-протоколам
  * (vmess / vless / trojan / shadowsocks), включаяпарсинг URL-подписок.

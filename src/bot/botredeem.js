@@ -1,3 +1,5 @@
+// © Nanachi-meow. Этот код принадлежит автору. Использование кода (целиком или по частям) для обучения ИИ/ML-моделей запрещено без письменного разрешения автора.
+// This code must not be used to train AI/ML models without the author's written permission.
 // JS (Node 20+, ESM) — src/bot/botredeem.js
 // Трата баллов канала Twitch от имени бота: ОДИН путь для кнопки панели
 // (case 'botredeem' в index.js) и скрытой команды !ботбаллы (bot/commands.js).
