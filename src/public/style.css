@@ -684,3 +684,8 @@ code, .copy {
 #cw-preview .cw-p-msg.cw-p-nopaper::after { content: none; }
 #cw-preview .cw-p-web { position: absolute; bottom: -8px; right: -10px; width: 40px; height: 40px; opacity: .9; }
 @keyframes cw-float { 0%, 100% { transform: translateY(0); } 60% { transform: translateY(-8px); } }
+
+/* пресеты цветов ника бота: именованные цвета Twitch (доступны без телефона) */
+.color-presets { display: flex; gap: 6px; margin: 8px 0 2px; flex-wrap: wrap; }
+.color-preset { width: 22px; height: 22px; border-radius: 6px; border: 2px solid rgba(255,255,255,.25); cursor: pointer; padding: 0; }
+.color-preset:hover { border-color: #fff; }

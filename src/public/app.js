@@ -6062,9 +6062,36 @@ $('#auth-logout').addEventListener('click', async () => {
   } catch (e) { toast(e.message, true); }
 });
 
-// цвет ника бота: разовая операция по кнопке, в чат ничего не пишет
+// 🎨 цвет ника бота: разовая операция по кнопке, в чат ничего не пишет.
+// Пресеты — именованные цвета Twitch (доступны аккаунтам без телефона);
+// пикер — произвольный hex (Twitch пускает его только с привязанным телефоном),
+// поэтому пресет шлётся в API именем, а пикер — hex-ом.
+const BOT_COLOR_PRESETS = [
+  ['Coral', '#FF7F50'], ['DodgerBlue', '#1E90FF'], ['GoldenRod', '#DAA520'], ['HotPink', '#FF69B4'],
+  ['OrangeRed', '#FF4500'], ['SeaGreen', '#2E8B57'], ['SpringGreen', '#00FF7F'], ['YellowGreen', '#9ACD32'],
+];
+for (const box of document.querySelectorAll('.color-presets')) {
+  const picker = document.getElementById(box.dataset.for);
+  if (!picker) continue;
+  for (const [name, hex] of BOT_COLOR_PRESETS) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'color-preset';
+    b.title = name;
+    b.style.background = hex;
+    b.setAttribute('aria-label', name);
+    b.addEventListener('click', () => {
+      picker.value = hex;
+      picker.dataset.sendName = name; // именованный цвет — для аккаунтов без телефона
+    });
+    box.appendChild(b);
+  }
+  picker.addEventListener('input', () => { delete picker.dataset.sendName; }); // ручной пикер = hex
+}
+const botColorChoice = (id) => $(id).dataset.sendName ?? $(id).value;
+
 $('#bot-color-apply').addEventListener('click', async () => {
-  const color = $('#bot-color').value;
+  const color = botColorChoice('#bot-color');
   try {
     const r = await api('/api/actions/botcolor', { method: 'POST', body: JSON.stringify({ color }) });
     $('#bot-color-result').textContent = `Цвет применён: ${r.applied}`;
@@ -6148,7 +6175,7 @@ $('#bc-points-refresh').addEventListener('click', () => loadBotPoints(true));
 
 // 🎨 цвет ника бота с дашборда — тот же роут, что пикер в Настройках (Аккаунт бота)
 $('#bc-color-apply').addEventListener('click', async () => {
-  const color = $('#bc-color').value;
+  const color = botColorChoice('#bc-color');
   try {
     const r = await api('/api/actions/botcolor', { method: 'POST', body: JSON.stringify({ color }) });
     $('#bc-color-result').textContent = `Цвет применён: ${r.applied}`;
