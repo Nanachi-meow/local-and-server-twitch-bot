@@ -141,6 +141,18 @@
   #donatimer-widget .dt-obj-clock { font-family: Consolas, 'Courier New', monospace; font-variant-numeric: tabular-nums; }
   #donatimer-widget .dt-obj-backdrop { background-size: 100% 100%; background-position: center; }
   #donatimer-widget .dt-obj-image { background-size: 100% 100%; background-position: center; }
+  /* 💰 алерт доната: сцена 1920×1080, играют по одному (очередь капом 5) */
+  #da-widget { position: fixed; inset: 0; pointer-events: none; opacity: 0; z-index: 46; }
+  #da-widget .da-obj { position: absolute; box-sizing: border-box; }
+  #da-widget .da-obj-text {
+    color: #fff; font-weight: 700; white-space: pre-wrap; overflow: hidden;
+    text-shadow: 0 2px 10px rgba(0, 0, 0, .85);
+    display: flex; align-items: center;
+  }
+  #da-widget .da-obj-backdrop { background-size: 100% 100%; background-position: center; }
+  #da-widget .da-obj-image { background-size: 100% 100%; background-position: center; }
+  #da-widget .da-obj-video video { width: 100%; height: 100%; display: block; object-fit: fill; }
+
 </style>
 </head>
 <body>
@@ -149,6 +161,7 @@
   <div id="events" hidden></div>
   <div id="mute-hint" class="hidden" title="включить звук видео">🔇 клик — включить звук видео</div>
   <div id="donatimer-widget"></div>
+  <div id="da-widget"></div>
   <div id="conn">…</div>
 <script src="/sr-player.js"></script>
 <script>
@@ -339,6 +352,112 @@
     while (queue.length && active < MAX_ACTIVE) show(queue.shift());
   }
 
+  // ---------- 💰 алерты донатов: очередь (играют строго по одному, не поверх друг друга) ----------
+  // Семантика как у серверной AlertQueue (donatealerts.js): очередь ≤5,
+  // лишние дропаются со счётчиком (честный кап, «и ещё N» не склеиваем)
+  const daWidget = document.getElementById('da-widget');
+  const dq = [];
+  const DA_CAP = 5;
+  let daBusy = false;
+  let daDropped = 0;
+  let daMedia = []; // <audio>/<video> текущего алерта — глушим при уходе
+
+  function daEnqueue(ev) {
+    if (dq.length >= DA_CAP) {
+      daDropped += 1;
+      console.warn(`[donate-alert] очередь полная (5) — донат ${ev.user || '?'} — ${ev.amount}₽ пропущен; всего пропущено: ${daDropped}`);
+      return;
+    }
+    dq.push(ev);
+    daPump(); // если алерт уже играет — просто копится в очереди
+  }
+
+  function daPump() {
+    if (daBusy || !dq.length) return;
+    const ev = dq.shift();
+    daBusy = true;
+    const k = (window.innerWidth || 1920) / 1920;
+    const fade = Math.max(0.1, Math.min(5, Number(ev.fadeSec) || 0.6));
+    const dur = Math.max(3, Math.min(30, Number(ev.durationSec) || 8)) * 1000;
+    const vars = { user: ev.user || 'кто-то', amount: ev.amount, message: ev.message || '' };
+    daWidget.innerHTML = '';
+    daMedia = [];
+    const layout = (Array.isArray(ev.layout) ? [...ev.layout] : [])
+      .sort((a, b) => (a.z ?? 1) - (b.z ?? 1));
+    for (const o of layout) {
+      if (!o || o.visible === false) continue;
+      try { daAppendObject(o, vars, k); } catch { /* битый элемент не должен гасить остальные */ }
+    }
+    daWidget.style.transition = `opacity ${fade}s ease`;
+    requestAnimationFrame(() => { daWidget.style.opacity = '1'; });
+    setTimeout(() => {
+      daWidget.style.opacity = '0';
+      setTimeout(() => {
+        for (const m of daMedia) { try { m.pause?.(); } catch {} }
+        daMedia = [];
+        daWidget.innerHTML = '';
+        daBusy = false;
+        daPump();
+      }, fade * 1000 + 80);
+    }, dur);
+  }
+
+  function daAppendObject(o, vars, k) {
+    const div = document.createElement('div');
+    div.className = `da-obj da-obj-${o.type}`;
+    div.style.left = `${Math.round((Number(o.x) || 0) * k)}px`;
+    div.style.top = `${Math.round((Number(o.y) || 0) * k)}px`;
+    div.style.width = `${Math.max(4, Number(o.w) || 100) * k}px`;
+    div.style.height = `${Math.max(4, Number(o.h) || 100) * k}px`;
+    div.style.zIndex = String(Number(o.z) || 1);
+    div.style.opacity = String(Math.max(0, Math.min(1, (Number(o.opacity ?? 100)) / 100)));
+    if (Number(o.rotate)) div.style.transform = `rotate(${Number(o.rotate)}deg)`;
+    div.style.borderRadius = `${(Number(o.radius) || 0) * k}px`;
+    if (Number(o.borderWidth) > 0) div.style.border = `${Number(o.borderWidth) * k}px solid ${o.borderColor || '#ffb454'}`;
+    if (o.type === 'text') {
+      div.style.color = o.color || '#ffffff';
+      div.style.fontSize = `${(Number(o.fontSize) || 32) * k}px`;
+      if (o.fontFamily) div.style.fontFamily = o.fontFamily;
+      div.textContent = render(o.text || '💸 {user} — {amount}₽', vars);
+    } else if (o.type === 'backdrop') {
+      if (o.image) div.style.backgroundImage = `url("/media/${encodeURIComponent(o.image)}")`;
+      else div.style.backgroundColor = o.color || '#1a0f0a';
+    } else if (o.type === 'image') {
+      if (o.image) div.style.backgroundImage = `url("/media/${encodeURIComponent(o.image)}")`;
+      else div.style.backgroundColor = 'rgba(180, 83, 9, .12)';
+    } else if (o.type === 'video') {
+      if (o.video) {
+        const v = document.createElement('video');
+        v.src = `/media/${encodeURIComponent(o.video)}?t=${Date.now()}`;
+        v.autoplay = true;
+        v.loop = true;
+        v.playsInline = true;
+        const wantVol = o.videoSound === false ? 0 : vol(Number(o.volume ?? 85));
+        v.dataset.wantVol = String(wantVol);
+        if (wantVol > 0 && !userInteracted) {
+          v.muted = true;
+          showMuteHint();
+        } else {
+          v.muted = wantVol <= 0;
+          if (wantVol > 0) v.volume = Math.max(0.001, wantVol);
+          else v.muted = true;
+        }
+        v.play().catch(() => { v.muted = true; v.play().catch(() => {}); });
+        div.appendChild(v);
+        daMedia.push(v);
+      } else {
+        div.style.backgroundColor = 'rgba(18, 8, 31, .9)';
+      }
+    } else if (o.type === 'sound' && o.sound) {
+      const a = new Audio(`/media/${encodeURIComponent(o.sound)}?t=${Date.now()}`);
+      a.volume = vol(Number(o.volume ?? 80)) || 0.001;
+      a.play().catch(() => {});
+      daMedia.push(a);
+    }
+    daWidget.appendChild(div);
+  }
+
+
   // ---------- виджет шатаута: аватарка + текст по раскладке (как у плеера музыки) ----------
   let soCfg = { v: 1, duration: 10, objects: [] };
   const soWidget = document.createElement('div');
@@ -469,7 +588,7 @@
     if (h) h.classList.remove('hidden');
   }
   function unmuteAll() {
-    document.querySelectorAll('#stage video').forEach((v) => {
+    document.querySelectorAll('#stage video, #da-widget video').forEach((v) => {
       const want = Number(v.dataset.wantVol || 0);
       if (want > 0) { v.muted = false; v.volume = Math.max(0.001, want); }
     });
@@ -642,6 +761,7 @@
       if (ev.kind === 'sr') { window.srPlayer?.onEvent?.(ev); return; }
       if (ev.kind === 'shoutout') { soShow(ev); return; }
       if (ev.kind === 'donatimer') { dtOnEvent(ev); return; }
+      if (ev.kind === 'donate-alert') { daEnqueue(ev); return; }
       if (ev.kind === 'wordofday') {
         if (Array.isArray(ev.objects)) wodCfg = wodNormalize({ enabled: ev.enabled, corner: ev.corner, objects: ev.objects });
         if (ev.corner) wodCfg.corner = ev.corner;

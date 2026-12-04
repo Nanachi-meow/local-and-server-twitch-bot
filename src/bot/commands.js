@@ -1286,6 +1286,13 @@ export function loadSettings() {
       donatepay: { enabled: false, token: '', webhookSecret: '' },
       ...(stored.donations ?? {}),
     },
+    // 💰 алерты донатов (События → Подвкладка «Донаты»): активируются только
+    // созданием первого алерта — пустые списки = прежнее поведение, без флагов
+    donateAlerts: {
+      alerts: [],  // [{ id, name, enabled, match, layout, durationSec, fadeSec, chatEnabled, chatTemplate }]
+      presets: [], // [{ id, name, layout }] — заготовки раскладок
+      ...(stored.donateAlerts ?? {}),
+    },
     // 💬 чат-виджет: сообщения чата поверх стрима (страница /chat; редактор: Оверлеи → Чат-виджет)
     chatWidget: {
       enabled: false,       // из коробки выключен — включается в панели

@@ -2306,6 +2306,7 @@ document.addEventListener('paste', async (e) => {
     else if (secOpen('wod-stage')) insert = wodInsertClipboardImage;
   } else if ($('#tab-songs')?.classList.contains('active')) insert = plpInsertClipboardImage;
   else if ($('#tab-autoso')?.classList.contains('active') && secOpen('aso-stage')) insert = asoInsertClipboardImage;
+  else if ($('#tab-events')?.classList.contains('active') && daEditorOpen()) insert = daInsertClipboardImage;
   if (!insert) return;
   e.preventDefault();
   cancelEditorInternalPaste(); // системная картинка важнее внутреннего буфера
@@ -6440,3 +6441,679 @@ loadQuotes().catch(() => {});
 if ($('#tab-dashboard').classList.contains('active')) requestAnimationFrame(() => loadBotPoints());
 poll();
 setInterval(poll, 2000);
+
+// ---------------- 💰 Донаты: алерты (подвкладка «События → Донаты») ----------------
+// Модель в settings.donateAlerts = { alerts, presets } (сервер: src/bot/donatealerts.js).
+// Матчинг/рандом/валидация — на сервере; панель только собирает/сохраняет.
+
+const DA_OP_OK = ['any', 'from', 'to', 'range', 'eq'];
+const DA_IMG_EXT = ['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg', 'apng'];
+const DA_VID_EXT = ['mp4', 'webm', 'mov', 'm4v', 'ogv'];
+const DA_SND_EXT = ['mp3', 'wav', 'ogg', 'm4a', 'flac'];
+
+const daAlerts = () => window.__settings?.donateAlerts?.alerts ?? [];
+const daPresets = () => window.__settings?.donateAlerts?.presets ?? [];
+const daNewId = () => `da-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+
+/** Токены превью редактора: mock-значения, как в оверлее при тесте. */
+function daFill(text) {
+  return String(text ?? '')
+    .replace(/\{user\}/g, 'ТестовыйЗритель')
+    .replace(/\{amount\}/g, String($('#da-test-amount')?.value || '100'))
+    .replace(/\{message\}/g, 'спасибо за стрим!');
+}
+
+/** Человекочитаемое правило суммы для карточки. */
+function daRuleText(m = {}) {
+  if (m.op === 'from') return `от ${m.from ?? 0}₽`;
+  if (m.op === 'to') return `до ${m.to ?? '∞'}₽`;
+  if (m.op === 'range') return `${m.from ?? 0}–${m.to ?? '∞'}₽`;
+  if (m.op === 'eq') return `ровно ${m.eq}₽`;
+  return 'любая сумма';
+}
+
+/** Дефолтная раскладка нового алерта: тёплая плашка по центру сцены 1920×1080. */
+function daDefaultLayout() {
+  const t = Date.now();
+  return [
+    { id: `backdrop-${t}`, type: 'backdrop', x: 410, y: 360, w: 1100, h: 360, opacity: 94, z: 1, rotate: 0, radius: 28, borderColor: '#ffb454', borderWidth: 3, visible: true, color: '#1a0f0a', image: '' },
+    { id: `text-${t + 1}`, type: 'text', x: 480, y: 420, w: 960, h: 110, opacity: 100, z: 4, rotate: 0, radius: 0, borderColor: '', borderWidth: 0, visible: true, text: '💸 {user} — {amount}₽', color: '#ffd9a0', fontSize: 62, fontFamily: '' },
+    { id: `text-${t + 2}`, type: 'text', x: 560, y: 570, w: 800, h: 80, opacity: 85, z: 3, rotate: 0, radius: 0, borderColor: '', borderWidth: 0, visible: true, text: '{message}', color: '#fff5eb', fontSize: 30, fontFamily: '' },
+  ];
+}
+
+/** Селект файлов overlay-media по расширениям. */
+function daMediaOptions(cur, exts, emptyLabel) {
+  const list = __mediaFiles.filter((f) => exts.includes(fileExt(f)));
+  return [`<option value="">${emptyLabel}</option>`,
+    ...list.map((f) => `<option value="${esc(f)}"${cur === f ? ' selected' : ''}>${esc(f)}</option>`)].join('');
+}
+
+/** Загрузка файла в overlay-media и колбэк с именем. */
+async function daUploadFile(accept, apply) {
+  const inp = document.createElement('input');
+  inp.type = 'file';
+  inp.accept = accept;
+  const file = await new Promise((resolve) => {
+    inp.onchange = () => resolve(inp.files?.[0] ?? null);
+    inp.click();
+  });
+  if (!file) return;
+  const r = await fetch(`/api/media/upload?name=${encodeURIComponent(file.name)}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file,
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { toast(j.error || `HTTP ${r.status}`, true); return; }
+  if (!__mediaFiles.includes(file.name)) { __mediaFiles.push(file.name); __mediaFiles.sort(); renderMediaFiles(); }
+  apply(file.name);
+  toast(`«${file.name}» загружен ✅`);
+}
+
+/** Скачивание JSON (механизм как у экспорта темы чата). */
+function daDownloadJson(data, filename) {
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+// ---------- список алертов + заготовки ----------
+
+function daRender() {
+  const alerts = daAlerts();
+  $('#da-list').innerHTML = alerts.length ? alerts.map((a) => `
+    <div class="evcard da-item" data-id="${esc(a.id)}">
+      <div class="da-item-head">
+        <label title="алерт включён/выключен"><input type="checkbox" class="da-toggle"${a.enabled !== false ? ' checked' : ''} /> вкл</label>
+        <b>${esc(a.name)}</b>
+        <span class="chip da-rule" title="правило суммы: точные (ровно/диапазон) бьют «от/до»; среди равных — случайный">${esc(daRuleText(a.match))}${a.chatEnabled ? ' · 🗨 чат' : ''}</span>
+      </div>
+      <div class="row da-item-actions">
+        <input type="number" class="da-tst-amount" value="100" min="1" step="0.01" title="сумма теста, ₽" style="width:86px" />
+        <button class="act ghost da-test" title="показать на оверлее (страница /overlay) с этой суммой">🧪 Тест</button>
+        <button class="act ghost da-edit">✏️ Редактор</button>
+        <button class="act ghost da-dup" title="копия алерта с той же раскладкой">⧉</button>
+        <button class="act ghost da-preset" title="снять раскладку в заготовку">🗂 в заготовку</button>
+        <button class="act ghost da-export-one" title="скачать .json этого алерта">⬇</button>
+        <button class="act ghost da-del" title="удалить алерт">🗑</button>
+      </div>
+    </div>`).join('')
+    : '<p class="hint">Алертов нет — донаты проходят тихо, таймер донатона работает как раньше. Создай первый: «＋ Новый алерт».</p>';
+
+  const presets = daPresets();
+  $('#da-presets').innerHTML = presets.length ? presets.map((p) => `
+    <div class="evcard da-item" data-pid="${esc(p.id)}">
+      <div class="da-item-head"><b>${esc(p.name)}</b><span class="chip">${p.layout.length} эл.</span></div>
+      <div class="row da-item-actions">
+        <button class="act ghost da-apply" title="новый алерт с этой раскладкой">▶ Применить (новый)</button>
+        <button class="act ghost da-pdel" title="удалить заготовку">🗑</button>
+      </div>
+    </div>`).join('')
+    : '<p class="hint">Заготовок нет: «🗂 в заготовку» в карточке алерта снимет раскладку для повторного использования.</p>';
+
+  const tgt = $('#da-import-target');
+  if (tgt) {
+    tgt.innerHTML = alerts.length
+      ? alerts.map((a) => `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join('')
+      : '<option value="">— алертов нет —</option>';
+  }
+  daRenderImportElementsSource();
+}
+
+/** Селект «импортировать элементы из…» в редакторе. */
+function daRenderImportElementsSource() {
+  const sel = $('#da-import-elements');
+  if (!sel) return;
+  const opts = ['<option value="">— взять элементы из… —</option>'];
+  for (const a of daAlerts()) opts.push(`<option value="a:${esc(a.id)}">алерт: ${esc(a.name)}</option>`);
+  for (const p of daPresets()) opts.push(`<option value="p:${esc(p.id)}">заготовка: ${esc(p.name)}</option>`);
+  sel.innerHTML = opts.join('');
+}
+
+$('#da-list').addEventListener('click', async (e) => {
+  const item = e.target.closest('.da-item[data-id]');
+  if (!item) return;
+  const id = item.dataset.id;
+  const alert = daAlerts().find((a) => a.id === id);
+  if (!alert) { toast('Алерт уже удалён — обновляю список', true); daRender(); return; }
+  try {
+    if (e.target.classList.contains('da-del')) {
+      if (!confirm(`Удалить алерт «${alert.name}»?`)) return;
+      if (daEditingId === id) daCloseEditor();
+      await putSettings({ donateAlerts: { alerts: daAlerts().filter((x) => x.id !== id) } });
+      toast('Алерт удалён 🗑');
+    } else if (e.target.classList.contains('da-dup')) {
+      const copy = JSON.parse(JSON.stringify(alert));
+      copy.id = daNewId();
+      copy.name = `${alert.name} (копия)`;
+      await putSettings({ donateAlerts: { alerts: [...daAlerts(), copy] } });
+      toast('Копия создана ⧉');
+    } else if (e.target.classList.contains('da-preset')) {
+      const presets = [...daPresets(), { id: `p-${Date.now()}`, name: alert.name, layout: JSON.parse(JSON.stringify(alert.layout)) }];
+      await putSettings({ donateAlerts: { presets: presets.slice(-30) } });
+      toast('Заготовка сохранена 🗂');
+    } else if (e.target.classList.contains('da-test')) {
+      const amount = Number(String(item.querySelector('.da-tst-amount')?.value || '').replace(',', '.')) || 100;
+      const r = await api('/api/actions/donatealerttest', { method: 'POST', body: JSON.stringify({ id, amount }) });
+      toast(`Алерт «${r.tested || alert.name}» ушёл в оверлей (${amount}₽) 🧪`);
+    } else if (e.target.classList.contains('da-edit')) {
+      daOpenEditor(id);
+    } else if (e.target.classList.contains('da-export-one')) {
+      daDownloadJson(
+        { format: 'twitch-bot-donate-alert', version: 1, alert: JSON.parse(JSON.stringify(alert)) },
+        `donate-alert-${alert.name.replace(/[^\w\-а-яё]+/gi, '_')}.json`,
+      );
+    }
+  } catch (err) { toast(err.message, true); }
+});
+
+// тумблер «вкл» — применяется сразу, как у остальных карточек событий
+$('#da-list').addEventListener('change', async (e) => {
+  if (!e.target.classList.contains('da-toggle')) return;
+  const id = e.target.closest('.da-item')?.dataset.id;
+  try {
+    await putSettings({ donateAlerts: { alerts: daAlerts().map((a) => (a.id === id ? { ...a, enabled: e.target.checked } : a)) } });
+    toast(e.target.checked ? 'Алерт включён 💰' : 'Алерт выключен');
+  } catch (err) { toast(err.message, true); }
+});
+
+$('#da-presets').addEventListener('click', async (e) => {
+  const item = e.target.closest('.da-item[data-pid]');
+  if (!item) return;
+  const pid = item.dataset.pid;
+  const preset = daPresets().find((p) => p.id === pid);
+  if (!preset) { daRender(); return; }
+  try {
+    if (e.target.classList.contains('da-pdel')) {
+      await putSettings({ donateAlerts: { presets: daPresets().filter((p) => p.id !== pid) } });
+      toast('Заготовка удалена 🗑');
+    } else if (e.target.classList.contains('da-apply')) {
+      daOpenEditor(null, {
+        id: daNewId(),
+        name: preset.name,
+        enabled: true,
+        match: { op: 'any', from: null, to: null, eq: null },
+        layout: JSON.parse(JSON.stringify(preset.layout)),
+        durationSec: 8,
+        fadeSec: 0.6,
+        chatEnabled: false,
+        chatTemplate: '💸 {user} — {amount}₽',
+      });
+    }
+  } catch (err) { toast(err.message, true); }
+});
+
+// ---------- редактор алерта (EditorEngine: общие свойства + хоткеи) ----------
+
+let daEditingId = null;
+const daObj = { objects: [] }; // живой массив сцены (движок держит ссылку)
+
+const daK = () => { const s = $('#da-stage'); return s ? s.clientWidth / 1920 : 0.5; };
+const daTopZ = () => Math.max(0, ...daObj.objects.map((o) => o.z ?? 1)) + 1;
+const daEditorOpen = () => Boolean(
+  $('#tab-events')?.classList.contains('active')
+  && !$('#sub-events-donate')?.classList.contains('hidden')
+  && !$('#da-editor-card')?.classList.contains('hidden'));
+
+function daOpenEditor(id, draft = null) {
+  const alert = draft ?? daAlerts().find((a) => a.id === id);
+  if (!alert) { toast('Алерт не найден', true); return; }
+  daEditingId = alert.id;
+  $('#da-editor-title').textContent = `✏️ Редактор алерта — ${alert.name}${draft ? ' (новый, не сохранён)' : ''}`;
+  $('#da-name').value = alert.name ?? '';
+  const m = (alert.match && typeof alert.match === 'object') ? alert.match : {};
+  $('#da-op').value = DA_OP_OK.includes(m.op) ? m.op : 'any';
+  $('#da-from').value = m.from ?? '';
+  $('#da-to').value = m.to ?? '';
+  $('#da-eq').value = m.eq ?? '';
+  daShowOpFields();
+  $('#da-duration').value = alert.durationSec ?? 8;
+  $('#da-fade').value = alert.fadeSec ?? 0.6;
+  $('#da-chat-on').checked = alert.chatEnabled === true;
+  $('#da-chat-template').value = alert.chatTemplate ?? '💸 {user} — {amount}₽';
+  daObj.objects.length = 0;
+  daObj.objects.push(...JSON.parse(JSON.stringify(alert.layout ?? [])));
+  $('#da-editor-card').classList.remove('hidden');
+  requestAnimationFrame(() => {
+    daEngine.rerender();
+    if (daObj.objects.length) daEngine.select(0);
+  });
+  $('#da-editor-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function daCloseEditor() {
+  daEditingId = null;
+  $('#da-editor-card')?.classList.add('hidden');
+}
+
+function daShowOpFields() {
+  const op = $('#da-op').value;
+  $('#da-field-from').classList.toggle('hidden', !(op === 'from' || op === 'range'));
+  $('#da-field-to').classList.toggle('hidden', !(op === 'to' || op === 'range'));
+  $('#da-field-eq').classList.toggle('hidden', op !== 'eq');
+}
+$('#da-op').addEventListener('change', daShowOpFields);
+
+// кнопка «+ Новый» открывает черновик с дефолтной раскладкой
+$('#da-new').addEventListener('click', () => daOpenEditor(null, {
+  id: daNewId(),
+  name: 'Новый алерт',
+  enabled: true,
+  match: { op: 'any', from: null, to: null, eq: null },
+  layout: daDefaultLayout(),
+  durationSec: 8,
+  fadeSec: 0.6,
+  chatEnabled: false,
+  chatTemplate: '💸 {user} — {amount}₽',
+}));
+
+function daCollectAlert() {
+  const op = DA_OP_OK.includes($('#da-op').value) ? $('#da-op').value : 'any';
+  const num = (v) => { const n = Number(String(v).replace(',', '.')); return Number.isFinite(n) && n >= 0 ? n : null; };
+  return {
+    id: daEditingId,
+    name: $('#da-name').value.trim().slice(0, 60) || 'Алерт',
+    enabled: daAlerts().find((a) => a.id === daEditingId)?.enabled ?? true,
+    match: {
+      op,
+      from: op === 'from' || op === 'range' ? num($('#da-from').value) : null,
+      to: op === 'to' || op === 'range' ? num($('#da-to').value) : null,
+      eq: op === 'eq' ? num($('#da-eq').value) : null,
+    },
+    layout: JSON.parse(JSON.stringify(daObj.objects)),
+    durationSec: Math.max(3, Math.min(30, Number($('#da-duration').value) || 8)),
+    fadeSec: Math.max(0.1, Math.min(5, Number(String($('#da-fade').value).replace(',', '.')) || 0.6)),
+    chatEnabled: $('#da-chat-on').checked,
+    chatTemplate: $('#da-chat-template').value.slice(0, 200) || '💸 {user} — {amount}₽',
+  };
+}
+
+$('#da-save').addEventListener('click', async () => {
+  if (!daEditingId) return;
+  const a = daCollectAlert();
+  if (!a.layout.length) { toast('Сцена пуста — добавь хотя бы один элемент', true); return; }
+  if (a.match.op === 'from' && a.match.from === null) { toast('Заполни «от, ₽»', true); return; }
+  if (a.match.op === 'to' && a.match.to === null) { toast('Заполни «до, ₽»', true); return; }
+  if (a.match.op === 'range' && (a.match.from === null || a.match.to === null)) { toast('Заполни «от» и «до» диапазона', true); return; }
+  if (a.match.op === 'eq' && a.match.eq === null) { toast('Заполни «ровно, ₽»', true); return; }
+  const list = daAlerts().map((x) => (x.id === a.id ? { ...x, ...a } : x));
+  if (!list.some((x) => x.id === a.id)) list.push(a);
+  try {
+    await putSettings({ donateAlerts: { alerts: list } });
+    toast('Алерт сохранён ✅');
+    $('#da-editor-title').textContent = `✏️ Редактор алерта — ${a.name}`;
+    daRender();
+  } catch (e) { toast(e.message, true); }
+});
+
+$('#da-test').addEventListener('click', async () => {
+  if (!daEditingId) return;
+  const saved = daAlerts().find((a) => a.id === daEditingId);
+  if (!saved) { toast('Сначала сохрани алерт — потом тестируй', true); return; }
+  const amount = Number(String($('#da-test-amount').value).replace(',', '.')) || 100;
+  try {
+    const r = await api('/api/actions/donatealerttest', { method: 'POST', body: JSON.stringify({ id: daEditingId, amount }) });
+    toast(`Алерт «${r.tested}» ушёл в оверлей (${amount}₽) 🧪`);
+  } catch (e) { toast(e.message, true); }
+});
+
+$('#da-close').addEventListener('click', daCloseEditor);
+
+// поле «сумма теста» в шапке: мок-тексты сцены живут от него; только превью, без пересборки props
+$('#da-test-amount').addEventListener('input', () => { if (daEditorOpen()) daEngine.renderOnly(); });
+$('#da-test-amount').addEventListener('change', () => { if (daEditorOpen()) daEngine.renderOnly(); });
+
+// ---------- типы элементов сцены (общие свойства ставит движок) ----------
+
+function daAddElement(o) {
+  daEngine.push(); // undo-снимок до добавления
+  daObj.objects.push(o);
+  daEngine.rerender();
+  daEngine.select(daObj.objects.length - 1);
+}
+$('#da-add-text').addEventListener('click', () => daAddElement({
+  id: `text-${Date.now()}`, type: 'text', x: 560, y: 460, w: 800, h: 120, opacity: 100, z: daTopZ(), rotate: 0, radius: 0, borderColor: '', borderWidth: 0, visible: true,
+  text: '{user} — {amount}₽', color: '#ffffff', fontSize: 52, fontFamily: '',
+}));
+$('#da-add-backdrop').addEventListener('click', () => daAddElement({
+  id: `backdrop-${Date.now()}`, type: 'backdrop', x: 460, y: 390, w: 1000, h: 300, opacity: 90, z: 0, rotate: 0, radius: 24, borderColor: '#ffb454', borderWidth: 0, visible: true, color: '#1a0f0a', image: '',
+}));
+$('#da-add-image').addEventListener('click', () => daAddElement({
+  id: `image-${Date.now()}`, type: 'image', x: 760, y: 150, w: 400, h: 300, opacity: 100, z: daTopZ(), rotate: 0, radius: 16, borderColor: '', borderWidth: 0, visible: true, image: '',
+}));
+$('#da-add-video').addEventListener('click', () => daAddElement({
+  id: `video-${Date.now()}`, type: 'video', x: 720, y: 240, w: 480, h: 270, opacity: 100, z: daTopZ(), rotate: 0, radius: 16, borderColor: '', borderWidth: 0, visible: true, video: '', volume: 85, videoSound: true,
+}));
+$('#da-add-sound').addEventListener('click', () => daAddElement({
+  id: `sound-${Date.now()}`, type: 'sound', x: 40, y: 40, w: 210, h: 52, opacity: 100, z: daTopZ(), rotate: 0, radius: 12, borderColor: '', borderWidth: 0, visible: true, sound: '', volume: 80,
+}));
+
+// «⇥ из…»: добавить элементы другого алерта/заготовки к текущей сцене (undo-снимок внутри)
+$('#da-import-elements-btn').addEventListener('click', () => {
+  const v = $('#da-import-elements').value;
+  if (!v) { toast('Выбери, откуда взять элементы', true); return; }
+  const [kind, ...rest] = v.split(':');
+  const id = rest.join(':');
+  const src = kind === 'a' ? daAlerts().find((x) => x.id === id)?.layout : daPresets().find((x) => x.id === id)?.layout;
+  if (!src?.length) { toast('Источник пустой', true); return; }
+  daEngine.push();
+  for (const [n, o] of src.entries()) {
+    daObj.objects.push({
+      ...JSON.parse(JSON.stringify(o)),
+      id: `imp-${Date.now()}-${n}`,
+      x: Math.min(2200, (Number(o.x) || 0) + 40 * (n + 1)),
+      y: Math.min(950, (Number(o.y) || 0) + 40 * (n + 1)),
+    });
+  }
+  daEngine.rerender();
+  toast('Элементы добавлены (ctrl+z откатит)');
+});
+
+// вставка картинки из системного буфера (ctrl+v, общий роутер выше смотрит daEditorOpen)
+function daInsertClipboardImage(name) {
+  daEngine.push();
+  daObj.objects.push({
+    id: `image-${Date.now()}`, type: 'image', x: 760, y: 390, w: 400, h: 300,
+    opacity: 100, z: daTopZ(), rotate: 0, radius: 16, borderColor: '', borderWidth: 0, visible: true, image: name,
+  });
+  daEngine.rerender();
+  daEngine.select(daObj.objects.length - 1);
+  toast('Картинка из буфера вставлена в сцену 🖼 (не забудь сохранить)');
+}
+
+// общий каркас пропсов: фокус-гарды (input — превью, change — полный rerender)
+function daBindNum(api, id, fn, valId, fmt) {
+  const elr = $(id);
+  if (!elr) return;
+  elr.addEventListener('input', () => {
+    api.pushThrottled();
+    fn(elr);
+    const v = $(valId);
+    if (v) v.textContent = fmt ? fmt(elr) : elr.value;
+    api.renderOnly();
+  });
+  elr.addEventListener('change', () => api.rerender());
+}
+
+// движок: хоткеи (e.code z/y/c/x/v, русская раскладка), undo/redo, магниты, рамка — из коробки
+const daEngine = EditorEngine.create({
+  stage: $('#da-stage'),
+  chips: $('#da-objects'),
+  props: $('#da-props'),
+  objects: daObj.objects,
+  k: daK,
+  onChange: () => {}, // черновик живёт до «💾 Сохранить»
+  hotkeyGate: daEditorOpen,
+  pasteScheduler: deferEditorInternalPaste,
+  propsHint: '<p class="hint">Токены текста: {user} — ник, {amount} — сумма ₽, {message} — сообщение доната.</p>',
+  types: {
+    // 📝 текстовая плашка с токенами
+    text: {
+      label: '📝 текст',
+      render: (o, div, api) => {
+        div.classList.add('da-mock-text');
+        div.style.fontSize = `${(Number(o.fontSize) || 48) * api.k()}px`;
+        div.style.color = o.color || '#ffffff';
+        if (o.fontFamily) div.style.fontFamily = o.fontFamily;
+        div.style.borderRadius = `${(Number(o.radius) || 0) * api.k()}px`;
+        div.textContent = daFill(o.text || '{user} — {amount}₽');
+        setTimeout(() => { // высота — по содержимому (перенос строк), для рамки и магнитов
+          const r = div.getBoundingClientRect();
+          if (r.height && api.k() > 0) {
+            const h = Math.round(r.height / api.k());
+            if (h !== o.h) o.h = h;
+          }
+        }, 0);
+      },
+      props: (o) => `
+        <label>текст <textarea id="dap-text" rows="2" maxlength="400" style="width:100%;resize:vertical">${esc(o.text ?? '')}</textarea></label>
+        <label>шрифт, px
+          <div class="am-sound-row"><input type="number" id="dap-fs" min="8" max="200" value="${Number(o.fontSize) || 48}" style="width:70px" /></div>
+        </label>
+        <label>семейство
+          <div class="am-sound-row"><select id="dap-font" style="max-width:260px">${fontOptions(o.fontFamily)}</select></div>
+        </label>
+        <label>цвет
+          <div class="am-sound-row"><input type="color" id="dap-color" value="${esc(o.color || '#ffffff')}" /><input type="range" id="dap-op" min="0" max="100" value="${o.opacity ?? 100}" /><span class="hint" id="dap-op-val">${o.opacity ?? 100}%</span></div>
+        </label>
+        <label>скругление, px
+          <div class="am-sound-row"><input type="number" id="dap-radius" min="0" max="200" value="${Number(o.radius) || 0}" style="width:64px" /></div>
+        </label>
+        <label>обводка
+          <div class="am-sound-row"><span class="hint">цвет</span><input type="color" id="dap-bcolor" value="${esc(o.borderColor || '#ffb454')}" /><span class="hint">толщ</span><input type="range" id="dap-bw" min="0" max="12" value="${o.borderWidth ?? 0}" style="width:90px" /><span class="hint" id="dap-bw-val">${o.borderWidth ?? 0}px</span></div>
+        </label>`,
+      bind: (o, api) => {
+        $('#dap-text')?.addEventListener('input', () => { api.pushThrottled(); o.text = $('#dap-text').value; api.renderOnly(); });
+        $('#dap-text')?.addEventListener('change', () => api.rerender());
+        daBindNum(api, '#dap-fs', (el) => { o.fontSize = Math.max(8, Math.min(200, Number(el.value) || 8)); });
+        daBindNum(api, '#dap-op', (el) => { o.opacity = Math.max(0, Math.min(100, Number(el.value) || 0)); }, '#dap-op-val', (el) => `${el.value}%`);
+        daBindNum(api, '#dap-radius', (el) => { o.radius = Math.max(0, Math.min(200, Number(el.value) || 0)); });
+        daBindNum(api, '#dap-bw', (el) => { o.borderWidth = Math.max(0, Math.min(12, Number(el.value) || 0)); }, '#dap-bw-val', (el) => `${el.value}px`);
+        $('#dap-font')?.addEventListener('change', () => { o.fontFamily = $('#dap-font').value; api.rerender(); });
+        $('#dap-color')?.addEventListener('input', () => { o.color = $('#dap-color').value; api.renderOnly(); });
+        $('#dap-color')?.addEventListener('change', () => api.rerender());
+        $('#dap-bcolor')?.addEventListener('input', () => { o.borderColor = $('#dap-bcolor').value; api.renderOnly(); });
+        $('#dap-bcolor')?.addEventListener('change', () => api.rerender());
+      },
+    },
+    // 🟫 подложка (цвет или картинка-фон)
+    backdrop: {
+      label: '🟫 подложка',
+      render: (o, div, api) => {
+        div.classList.add('da-mock-backdrop');
+        div.style.borderRadius = `${(Number(o.radius) || 0) * api.k()}px`;
+        if (o.image) div.style.backgroundImage = `url(/media/${encodeURIComponent(o.image)})`;
+        else div.style.backgroundColor = o.color || '#1a0f0a';
+      },
+      props: (o) => `
+        <label>цвет
+          <div class="am-sound-row"><input type="color" id="dap-color" value="${esc(o.color || '#1a0f0a')}" /><input type="range" id="dap-op" min="0" max="100" value="${o.opacity ?? 100}" /><span class="hint" id="dap-op-val">${o.opacity ?? 100}%</span></div>
+        </label>
+        <label>фон-картинка <select id="dap-img">${daMediaOptions(o.image, DA_IMG_EXT, '— цвет вместо картинки —')}</select></label>
+        <div class="am-sound-row"><button class="act ghost" id="dap-img-up" title="загрузить и поставить фоном">⬆ загрузить…</button></div>
+        <label>скругление, px
+          <div class="am-sound-row"><input type="number" id="dap-radius" min="0" max="200" value="${Number(o.radius) || 0}" style="width:64px" /></div>
+        </label>
+        <label>обводка
+          <div class="am-sound-row"><span class="hint">цвет</span><input type="color" id="dap-bcolor" value="${esc(o.borderColor || '#ffb454')}" /><span class="hint">толщ</span><input type="range" id="dap-bw" min="0" max="12" value="${o.borderWidth ?? 0}" style="width:90px" /><span class="hint" id="dap-bw-val">${o.borderWidth ?? 0}px</span></div>
+        </label>`,
+      bind: (o, api) => {
+        daBindNum(api, '#dap-op', (el) => { o.opacity = Math.max(0, Math.min(100, Number(el.value) || 0)); }, '#dap-op-val', (el) => `${el.value}%`);
+        daBindNum(api, '#dap-radius', (el) => { o.radius = Math.max(0, Math.min(200, Number(el.value) || 0)); });
+        daBindNum(api, '#dap-bw', (el) => { o.borderWidth = Math.max(0, Math.min(12, Number(el.value) || 0)); }, '#dap-bw-val', (el) => `${el.value}px`);
+        $('#dap-color')?.addEventListener('input', () => { o.color = $('#dap-color').value; api.renderOnly(); });
+        $('#dap-color')?.addEventListener('change', () => api.rerender());
+        $('#dap-bcolor')?.addEventListener('input', () => { o.borderColor = $('#dap-bcolor').value; api.renderOnly(); });
+        $('#dap-bcolor')?.addEventListener('change', () => api.rerender());
+        $('#dap-img')?.addEventListener('change', () => { o.image = $('#dap-img').value; api.rerender(); api.renderProps(); });
+        $('#dap-img-up')?.addEventListener('click', () => daUploadFile('image/png,image/jpeg,image/webp,image/gif,image/svg+xml', (name) => {
+          o.image = name; api.rerender(); api.renderProps();
+        }));
+      },
+    },
+    // 🖼 картинка/гиф (gif/apng — анимируются сами)
+    image: {
+      label: '🖼 картинка',
+      render: (o, div, api) => {
+        div.classList.add('da-mock-image');
+        div.style.borderRadius = `${(Number(o.radius) || 0) * api.k()}px`;
+        div.style.backgroundSize = '100% 100%';
+        if (o.image) div.style.backgroundImage = `url(/media/${encodeURIComponent(o.image)})`;
+        else {
+          div.textContent = '🖼';
+          div.title = 'картинка не выбрана — выбери файл в свойствах';
+        }
+      },
+      props: (o) => `
+        <label>файл <select id="dap-img">${daMediaOptions(o.image, DA_IMG_EXT, '— не выбрана —')}</select></label>
+        <div class="am-sound-row"><button class="act ghost" id="dap-img-up" title="загрузить и поставить сюда">⬆ загрузить…</button></div>
+        <label>прозрачность
+          <div class="am-sound-row"><input type="range" id="dap-op" min="0" max="100" value="${o.opacity ?? 100}" /><span class="hint" id="dap-op-val">${o.opacity ?? 100}%</span></div>
+        </label>
+        <label>скругление, px
+          <div class="am-sound-row"><input type="number" id="dap-radius" min="0" max="200" value="${Number(o.radius) || 0}" style="width:64px" /></div>
+        </label>
+        <label>обводка
+          <div class="am-sound-row"><span class="hint">цвет</span><input type="color" id="dap-bcolor" value="${esc(o.borderColor || '#ffb454')}" /><span class="hint">толщ</span><input type="range" id="dap-bw" min="0" max="12" value="${o.borderWidth ?? 0}" style="width:90px" /><span class="hint" id="dap-bw-val">${o.borderWidth ?? 0}px</span></div>
+        </label>`,
+      bind: (o, api) => {
+        daBindNum(api, '#dap-op', (el) => { o.opacity = Math.max(0, Math.min(100, Number(el.value) || 0)); }, '#dap-op-val', (el) => `${el.value}%`);
+        daBindNum(api, '#dap-radius', (el) => { o.radius = Math.max(0, Math.min(200, Number(el.value) || 0)); });
+        daBindNum(api, '#dap-bw', (el) => { o.borderWidth = Math.max(0, Math.min(12, Number(el.value) || 0)); }, '#dap-bw-val', (el) => `${el.value}px`);
+        $('#dap-bcolor')?.addEventListener('input', () => { o.borderColor = $('#dap-bcolor').value; api.renderOnly(); });
+        $('#dap-bcolor')?.addEventListener('change', () => api.rerender());
+        $('#dap-img')?.addEventListener('change', () => { o.image = $('#dap-img').value; api.rerender(); api.renderProps(); });
+        $('#dap-img-up')?.addEventListener('click', () => daUploadFile('image/png,image/jpeg,image/webp,image/gif,image/svg+xml', (name) => {
+          o.image = name; api.rerender(); api.renderProps();
+        }));
+      },
+    },
+    // 🎬 видео (mp4/webm) — в редакторе играет без звука; «звук из видео» для оверлея
+    video: {
+      label: '🎬 видео',
+      render: (o, div, api) => {
+        div.classList.add('da-mock-video');
+        div.style.borderRadius = `${(Number(o.radius) || 0) * api.k()}px`;
+        div.style.overflow = 'hidden';
+        if (o.video) {
+          div.innerHTML = `<video src="/media/${encodeURIComponent(o.video)}" autoplay loop muted playsinline></video><span class="da-mock-tag">видео · звук ${o.videoSound === false ? 'выкл' : 'вкл'}</span>`;
+        } else {
+          div.innerHTML = '<span class="da-mock-tag">🎬 видео не выбрано</span>';
+        }
+      },
+      props: (o) => `
+        <label>файл <select id="dap-vid">${daMediaOptions(o.video, DA_VID_EXT, '— не выбрано —')}</select></label>
+        <div class="am-sound-row"><button class="act ghost" id="dap-vid-up" title="загрузить видео (до 64 МБ)">⬆ загрузить…</button></div>
+        <label><input type="checkbox" id="dap-vsnd" ${o.videoSound === false ? '' : 'checked'} /> звук из видео вкл (иначе в оверлее беззвучно)</label>
+        <label>прозрачность
+          <div class="am-sound-row"><input type="range" id="dap-op" min="0" max="100" value="${o.opacity ?? 100}" /><span class="hint" id="dap-op-val">${o.opacity ?? 100}%</span></div>
+        </label>
+        <label>скругление, px
+          <div class="am-sound-row"><input type="number" id="dap-radius" min="0" max="200" value="${Number(o.radius) || 0}" style="width:64px" /></div>
+        </label>
+        <label>обводка
+          <div class="am-sound-row"><span class="hint">цвет</span><input type="color" id="dap-bcolor" value="${esc(o.borderColor || '#ffb454')}" /><span class="hint">толщ</span><input type="range" id="dap-bw" min="0" max="12" value="${o.borderWidth ?? 0}" style="width:90px" /><span class="hint" id="dap-bw-val">${o.borderWidth ?? 0}px</span></div>
+        </label>`,
+      bind: (o, api) => {
+        daBindNum(api, '#dap-op', (el) => { o.opacity = Math.max(0, Math.min(100, Number(el.value) || 0)); }, '#dap-op-val', (el) => `${el.value}%`);
+        daBindNum(api, '#dap-radius', (el) => { o.radius = Math.max(0, Math.min(200, Number(el.value) || 0)); });
+        daBindNum(api, '#dap-bw', (el) => { o.borderWidth = Math.max(0, Math.min(12, Number(el.value) || 0)); }, '#dap-bw-val', (el) => `${el.value}px`);
+        $('#dap-vsnd')?.addEventListener('change', () => { o.videoSound = $('#dap-vsnd').checked; api.rerender(); api.renderProps(); });
+        $('#dap-bcolor')?.addEventListener('input', () => { o.borderColor = $('#dap-bcolor').value; api.renderOnly(); });
+        $('#dap-bcolor')?.addEventListener('change', () => api.rerender());
+        $('#dap-vid')?.addEventListener('change', () => { o.video = $('#dap-vid').value; api.rerender(); api.renderProps(); });
+        $('#dap-vid-up')?.addEventListener('click', () => daUploadFile('video/mp4,video/webm,video/quicktime,video/ogg', (name) => {
+          o.video = name; api.rerender(); api.renderProps();
+        }));
+      },
+    },
+    // 🔊 звук (mp3/ogg/wav) — на сцене бейдж, играет в оверлее при срабатывании
+    sound: {
+      label: '🔊 звук',
+      render: (o, div, api) => {
+        div.classList.add('da-mock-sound');
+        div.style.borderRadius = `${(Number(o.radius) || 0) * api.k()}px`;
+        div.textContent = `🔊 ${o.sound || 'файл не выбран'} · ${Number(o.volume ?? 80)}%`;
+      },
+      props: (o) => `
+        <label>файл <select id="dap-snd">${daMediaOptions(o.sound, DA_SND_EXT, '— без звука —')}</select></label>
+        <div class="am-sound-row"><button class="act ghost" id="dap-snd-up" title="загрузить звук">⬆ загрузить…</button><button class="act ghost" id="dap-play" title="послушать прямо в панели">▶ послушать</button></div>
+        <label>громкость
+          <div class="am-sound-row"><input type="range" id="dap-vol" min="0" max="100" value="${Number(o.volume ?? 80)}" /><span class="hint" id="dap-vol-val">${Number(o.volume ?? 80)}%</span></div>
+        </label>`,
+      bind: (o, api) => {
+        daBindNum(api, '#dap-vol', (el) => { o.volume = Math.max(0, Math.min(100, Number(el.value) || 0)); }, '#dap-vol-val', (el) => `${el.value}%`);
+        $('#dap-snd')?.addEventListener('change', () => { o.sound = $('#dap-snd').value; api.rerender(); api.renderProps(); });
+        $('#dap-snd-up')?.addEventListener('click', () => daUploadFile('audio/mpeg,audio/ogg,audio/wav,audio/x-m4a,audio/flac', (name) => {
+          o.sound = name; api.rerender(); api.renderProps();
+        }));
+        $('#dap-play')?.addEventListener('click', () => {
+          if (!o.sound) { toast('Сначала выбери файл', true); return; }
+          try {
+            const a = new Audio(`/media/${encodeURIComponent(o.sound)}`);
+            a.volume = Math.max(0.001, Math.min(1, (Number(o.volume ?? 80)) / 100));
+            a.play().catch(() => toast('Браузер не дал проиграть — кликни по странице и ещё раз', true));
+          } catch { /* превью не критично */ }
+        });
+      },
+    },
+  },
+});
+
+// ---------- экспорт / импорт ----------
+
+$('#da-export-all').addEventListener('click', () => {
+  const data = { format: 'twitch-bot-donate-alerts', version: 1, alerts: daAlerts(), presets: daPresets() };
+  if (!data.alerts.length && !data.presets.length) { toast('Экспортировать нечего — список пуст', true); return; }
+  daDownloadJson(data, 'donate-alerts.json');
+  toast('Файл скачан — поделись им или ссылкой на свой хостинг ⬇');
+});
+
+async function daApplyImport(v) {
+  const mode = document.querySelector('input[name="da-import-mode"]:checked')?.value || 'new';
+  const alerts = daAlerts();
+  const presets = daPresets();
+  if (mode === 'new') {
+    // все импортированные — новые алерты со своими id
+    const added = v.alerts.map((a) => ({ ...a, id: daNewId() }));
+    if (alerts.length + added.length > 50) { toast('Импорт не влезет: максимум 50 алертов', true); return; }
+    const nextPresets = [...presets, ...v.presets.map((p) => ({ ...p, id: `p-${Date.now()}-${Math.random().toString(36).slice(2, 6)}` }))].slice(-30);
+    await putSettings({ donateAlerts: { alerts: [...alerts, ...added], presets: nextPresets } });
+    toast(`Импортировано алертов: ${added.length}${v.presets.length ? `, заготовок: ${v.presets.length}` : ''} ✅`);
+  } else {
+    const targetId = $('#da-import-target').value;
+    const target = alerts.find((a) => a.id === targetId);
+    if (!target) { toast('Некуда перезаписывать — алертов нет', true); return; }
+    if (!v.alerts.length) { toast('В импорте нет алертов', true); return; }
+    const src = v.alerts[0]; // перезапись — первый алерт из файла
+    const list = alerts.map((a) => (a.id === targetId ? {
+      ...a, ...src, id: target.id, enabled: a.enabled, // вкл/выкл цели не сбрасываем
+    } : a));
+    await putSettings({ donateAlerts: { alerts: list } });
+    toast(`Алерт «${target.name}» перезаписан из файла ✅`);
+  }
+  daRender();
+}
+
+async function daImportFrom(text, sourceLabel) {
+  try {
+    const r = await api('/api/donatealerts/import', { method: 'POST', body: JSON.stringify({ data: text }) });
+    await daApplyImport(r);
+  } catch (e) {
+    toast(`${sourceLabel}: ${e.message}`, true);
+  }
+}
+
+$('#da-import-file-btn').addEventListener('click', () => $('#da-import-file').click());
+$('#da-import-file').addEventListener('change', async () => {
+  const file = $('#da-import-file')?.files?.[0];
+  $('#da-import-file').value = '';
+  if (!file) return;
+  if (file.size > 512 * 1024) { toast('Файл больше 512 КБ', true); return; }
+  try {
+    const text = await file.text();
+    await daImportFrom(text, 'Файл');
+  } catch (e) { toast(e.message, true); }
+});
+
+$('#da-import-url-btn').addEventListener('click', async () => {
+  const url = $('#da-import-url').value.trim();
+  if (!url) { toast('Вставь ссылку на .json', true); return; }
+  const btn = $('#da-import-url-btn');
+  btn.disabled = true;
+  try {
+    const r = await api('/api/donatealerts/import', { method: 'POST', body: JSON.stringify({ url }) });
+    await daApplyImport(r);
+  } catch (e) { toast(`Ссылка: ${e.message}`, true); }
+  finally { btn.disabled = false; }
+});
+
+// список алертов рисуется сразу (после loadSettings выше); повторно — после своих сохранений
+requestAnimationFrame(daRender);
+// превью сцены пересчитывается при показе подвкладки (stage был нулевой ширины, пока hidden)
+document.querySelector('[data-subtab="events-donate"]')?.addEventListener('click', () => {
+  requestAnimationFrame(() => { if (daEditorOpen()) daEngine.rerender(); });
+  daRender();
+});

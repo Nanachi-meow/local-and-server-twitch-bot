@@ -144,6 +144,9 @@ export class DonaTimer {
       text: `💰 ${name || 'кто-то'} — ${rub}₽ (+${Math.floor((rub / perMin) * 60)} сек таймеру)${message ? `: ${message.slice(0, 80)}` : ''}`,
     });
     this.push(true);
+    // 💰 перехват для алертов донатов (index.js вешает сюда DonateAlerts.handle);
+    // try/catch — алерты не должны ронять таймер, дубль сюда не доходит
+    try { this.onDonation?.({ id, amount: rub, currency: 'RUB', name, message }); } catch { /* тихо */ }
     return true;
   }
 

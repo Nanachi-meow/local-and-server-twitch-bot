@@ -1645,6 +1645,204 @@ ok('obs: ошибка переключения подсказывает дост
   dtZero.stop();
 }
 
+// ---------- 💰 алерты донатов (События → подвкладка «Донаты») ----------
+{
+  const {
+    DonateAlerts, AlertQueue, matchAmount, alertPriority, pickAlert,
+    fillTokens, fmtRub, fileKind, mediaAllowed, validateImportSchema,
+    importBytesFit, IMPORT_MAX_BYTES, normalizeAlert, sanitizeAlertsList, sanitizePresetsList,
+  } = await import('../src/bot/donatealerts.js');
+
+  // op-матрица (границы «от/до» включительно)
+  ok('донат-матч: any — всегда', matchAmount({ op: 'any' }, 0) === true && matchAmount({ op: 'any' }, 100000) === true);
+  ok('донат-матч: from 100 — граница 100 да, 99.99 нет, 500 да',
+    matchAmount({ op: 'from', from: 100 }, 100) === true
+    && matchAmount({ op: 'from', from: 100 }, 99.99) === false
+    && matchAmount({ op: 'from', from: 100 }, 500) === true);
+  ok('донат-матч: to 100 — граница 100 да, 100.01 нет, 0 да',
+    matchAmount({ op: 'to', to: 100 }, 100) === true
+    && matchAmount({ op: 'to', to: 100 }, 100.01) === false
+    && matchAmount({ op: 'to', to: 100 }, 0) === true);
+  ok('донат-матч: range 50–150 — обе границы да, мимо нет',
+    matchAmount({ op: 'range', from: 50, to: 150 }, 50) === true
+    && matchAmount({ op: 'range', from: 50, to: 150 }, 150) === true
+    && matchAmount({ op: 'range', from: 50, to: 150 }, 49.99) === false
+    && matchAmount({ op: 'range', from: 50, to: 150 }, 150.01) === false);
+  ok('донат-матч: eq 100 — ровно да, 100.5/99.99 нет',
+    matchAmount({ op: 'eq', eq: 100 }, 100) === true
+    && matchAmount({ op: 'eq', eq: 100 }, 100.5) === false
+    && matchAmount({ op: 'eq', eq: 100 }, 99.99) === false);
+  ok('донат-матч: eq без значения → false, мусорный op → false',
+    matchAmount({ op: 'eq' }, 100) === false && matchAmount({ op: 'мусор' }, 100) === false);
+  ok('донат-матч: to=null НЕ превращается в 0 (Number(null) засада обойдена)',
+    matchAmount({ op: 'range', from: 50, to: null }, 100) === true
+    && matchAmount({ op: 'to', to: null }, 1) === true);
+  ok('донат-матч: мусорная сумма → false',
+    matchAmount({ op: 'any' }, 'мусор') === false && matchAmount({ op: 'range', from: 1, to: 2 }, NaN) === false);
+
+  // приоритет точности: eq/range (2) > from/to (1) > any (0)
+  const pool = [
+    { id: 'any1', enabled: true, match: { op: 'any' } },
+    { id: 'from1', enabled: true, match: { op: 'from', from: 1 } },
+    { id: 'range1', enabled: true, match: { op: 'range', from: 10, to: 1000 } },
+  ];
+  ok('донат-приоритет: alertPriority eq/range=2, from/to=1, any=0',
+    alertPriority({ match: { op: 'eq' } }) === 2 && alertPriority({ match: { op: 'range' } }) === 2
+    && alertPriority({ match: { op: 'from' } }) === 1 && alertPriority({ match: { op: 'to' } }) === 1
+    && alertPriority({ match: { op: 'any' } }) === 0);
+  ok('донат-приоритет: точный range бьёт from/any при пересечении',
+    pickAlert(pool, 100, () => 0)?.id === 'range1' && pickAlert(pool, 100, () => 0.999)?.id === 'range1');
+  ok('донат-приоритет: eq (ровно) бьёт from/any',
+    pickAlert([pool[0], pool[1], { id: 'eq1', enabled: true, match: { op: 'eq', eq: 100 } }], 100, () => 0)?.id === 'eq1'
+    && pickAlert([pool[0], pool[1], { id: 'eq1', enabled: true, match: { op: 'eq', eq: 100 } }], 100, () => 0.99)?.id === 'eq1');
+  ok('донат-приоритет: eq и range — равные, между ними рандом',
+    ['eq2', 'range2'].includes(pickAlert([
+      { id: 'range2', enabled: true, match: { op: 'range', from: 10, to: 1000 } },
+      { id: 'eq2', enabled: true, match: { op: 'eq', eq: 100 } },
+    ], 100, () => 0.99)?.id) === true
+    && ['eq2', 'range2'].includes(pickAlert([
+      { id: 'range2', enabled: true, match: { op: 'range', from: 10, to: 1000 } },
+      { id: 'eq2', enabled: true, match: { op: 'eq', eq: 100 } },
+    ], 100, () => 0)?.id) === true);
+  ok('донат-приоритет: точных нет — from бьёт any',
+    pickAlert(pool.filter((x) => x.id !== 'range1'), 100, () => 0)?.id === 'from1');
+
+  // рандом среди равноприоритетных (Math.random подменён через инжект rand)
+  const equals = [
+    { id: 'R1', enabled: true, match: { op: 'range', from: 0, to: 200 } },
+    { id: 'R2', enabled: true, match: { op: 'eq', eq: 100 } },
+  ];
+  ok('донат-рандом: rand=0 → первый из равных', pickAlert(equals, 100, () => 0)?.id === 'R1');
+  ok('донат-рандом: rand=0.99 → второй из равных', pickAlert(equals, 100, () => 0.99)?.id === 'R2');
+  ok('донат-рандом: rand за границей (1/NaN) не ломает индекс',
+    ['R1', 'R2'].includes(pickAlert(equals, 100, () => 1)?.id) === true
+    && ['R1', 'R2'].includes(pickAlert(equals, 100, () => NaN)?.id) === true);
+
+  // тишина: выключенные/неподходящие/пустой список
+  ok('донат-матч: выключенные и неподходящие → тихо',
+    pickAlert([{ id: 'off', enabled: false, match: { op: 'any' } }, { id: 'no', enabled: true, match: { op: 'eq', eq: 5 } }], 100) === null);
+  ok('донат-матч: пустой список/мусор → null', pickAlert([], 100) === null && pickAlert(null, 100) === null);
+
+  // очередь: кап 5, лишние дропаются со счётчиком
+  const q = new AlertQueue(5);
+  let accepted5 = 0;
+  for (let i = 0; i < 5; i++) { if (q.push({ i })) accepted5 += 1; }
+  ok('донат-очередь: 5 подряд влезают', q.size === 5 && accepted5 === 5);
+  ok('донат-очередь: 6-й дропается, счётчик вырос', q.push({ i: 5 }) === false && q.dropped === 1 && q.size === 5);
+  ok('донат-очередь: shift освобождает место', q.shift() !== null && q.size === 4 && q.push({ i: 6 }) === true && q.size === 5);
+  ok('донат-очередь: пустая shift → null', new AlertQueue(5).shift() === null);
+
+  // токены и формат суммы
+  ok('донат-токены: {user}/{amount}/{message}, неизвестные убираются',
+    fillTokens('💸 {user} — {amount}₽{message}', { user: 'Валя', amount: '150', message: ' привет' }) === '💸 Валя — 150₽ привет'
+    && fillTokens('{nope}', {}) === '');
+  ok('донат-токены: null-значение подставляется пустым', fillTokens('{user}', { user: null }) === '');
+  ok('донат-сумма: fmtRub без хвостовых нулей, мусор → 0',
+    fmtRub(150) === '150' && fmtRub(99.5) === '99.5' && fmtRub(100.25) === '100.25' && fmtRub('мусор') === '0');
+
+  // whitelist медиа-типов
+  ok('донат-whitelist: картинки/гиф разрешены', mediaAllowed('cat.png') && mediaAllowed('cat.gif') && mediaAllowed('cat.webp') && mediaAllowed('cat.svg'));
+  ok('донат-whitelist: аудио/видео разрешены', mediaAllowed('boom.mp3') && mediaAllowed('boom.ogg') && mediaAllowed('boom.wav') && mediaAllowed('clip.mp4') && mediaAllowed('clip.webm'));
+  ok('донат-whitelist: exe/php/пусто/путь — отказ',
+    mediaAllowed('virus.exe') === false && mediaAllowed('shell.php') === false
+    && mediaAllowed('') === false && mediaAllowed('..\\x.png') === false && mediaAllowed('a/b.mp3') === false);
+  ok('донат-whitelist: fileKind различает типы, txt — null',
+    fileKind('a.gif') === 'image' && fileKind('a.wav') === 'audio' && fileKind('a.mov') === 'video' && fileKind('a.txt') === null);
+
+  // валидация импорта: строго наша схема
+  const validAlert = {
+    name: 'тест', match: { op: 'eq', eq: 100 },
+    layout: [{ type: 'text', x: 0, y: 0, w: 800, h: 120, text: '{user}', fontSize: 48, color: '#ffffff' }],
+    durationSec: 8, fadeSec: 0.6, chatEnabled: false, chatTemplate: '💸 {user} — {amount}₽',
+  };
+  ok('импорт: валидный алерт в обёртке → ok, один алерт',
+    validateImportSchema({ format: 'twitch-bot-donate-alert', version: 1, alert: validAlert }).ok === true
+    && validateImportSchema({ format: 'twitch-bot-donate-alert', version: 1, alert: validAlert }).alerts.length === 1);
+  ok('импорт: голый объект-алерт тоже принимается', validateImportSchema(validAlert).ok === true);
+  ok('импорт: список (формат «экспорт всех») → оба алерта на месте',
+    validateImportSchema({ format: 'twitch-bot-donate-alerts', version: 1, alerts: [validAlert, validAlert] }).alerts.length === 2);
+  ok('импорт: null/строка/число/массив сверху → внятный отказ',
+    [null, 'строка', 42, [validAlert]].every((x) => typeof validateImportSchema(x)?.error === 'string'));
+  ok('импорт: чужой format → отказ', typeof validateImportSchema({ format: 'streamlabs-v1', alert: validAlert })?.error === 'string');
+  ok('импорт: пустой layout → отказ', typeof validateImportSchema({ alert: { name: 'пусто', layout: [] } })?.error === 'string');
+  ok('импорт: чужие типы элементов выбрасываются, свои остаются',
+    (() => {
+      const v = validateImportSchema({ alert: { layout: [{ type: 'script', code: 'alert(1)' }, { type: 'text', text: 'остался' }] } });
+      return v.ok === true && v.alerts[0].layout.length === 1 && v.alerts[0].layout[0].type === 'text';
+    })());
+  ok('импорт: числа клампятся в сцену (x/y/w/fontSize)',
+    (() => {
+      const el = validateImportSchema({ alert: { layout: [{ type: 'text', x: 999999, y: -999999, w: 0, fontSize: 9999 }] } }).alerts[0].layout[0];
+      return el.x <= 2500 && el.y >= -500 && el.w >= 20 && el.fontSize <= 200 && el.fontSize >= 8;
+    })());
+  ok('импорт: 512 КБ лимит — впритык влезает, +1 байт нет',
+    IMPORT_MAX_BYTES === 512 * 1024 && importBytesFit('a'.repeat(IMPORT_MAX_BYTES)) === true
+    && importBytesFit('a'.repeat(IMPORT_MAX_BYTES + 1)) === false);
+
+  // нормализация настроек
+  ok('донат-норм: sanitizeAlertsList режет мусор, валидный возвращает с id',
+    (() => {
+      const list = sanitizeAlertsList([validAlert, { name: 'мусор' }, null, 'x']);
+      return list.length === 1 && typeof list[0].id === 'string' && list[0].match.op === 'eq';
+    })());
+  ok('донат-норм: заготовки — только валидные', sanitizePresetsList([{ name: 'p', layout: validAlert.layout }, { name: 'пусто', layout: [] }, null]).length === 1);
+  ok('донат-норм: normalizeAlert без layout → null', normalizeAlert({ name: 'x' }) === null);
+
+  // движок: полный пролёт с фейковым оверлеем/чатом
+  const pushes = [];
+  const daSaid = [];
+  const daSettings = { donateAlerts: { alerts: [], presets: [] } };
+  const de = new DonateAlerts({
+    settings: daSettings,
+    overlay: { push: (p) => pushes.push(p) },
+    logs: { events: { push: () => {} }, system: { push: () => {} } },
+    say: async (t) => { daSaid.push(t); },
+  });
+  const quiet = de.handle({ id: 'd1', amount: 150, name: 'Валя', message: 'хай' });
+  ok('донат-движок: нет алертов → тихо, ни оверлея, ни чата',
+    quiet.ok === false && pushes.length === 0 && daSaid.length === 0);
+  const alertAny = normalizeAlert({ name: 'любая сумма', match: { op: 'any' }, layout: validAlert.layout, chatEnabled: true, chatTemplate: '💸 {user} — {amount}₽' });
+  daSettings.donateAlerts.alerts.push(alertAny);
+  const fired = de.handle({ id: 'd2', amount: 150, name: 'Валя', message: 'на кофе' });
+  ok('донат-движок: push kind=donate-alert с раскладкой и суммой',
+    fired.ok === true && pushes[0]?.kind === 'donate-alert' && pushes[0]?.amount === '150'
+    && pushes[0]?.user === 'Валя' && Array.isArray(pushes[0]?.layout) && pushes[0].layout.length === 1);
+  await new Promise((r) => setTimeout(r, 30)); // say обёрнут в Promise.resolve().catch — дождаться
+  ok('донат-движок: дублирование в чат по шаблону', daSaid[0] === '💸 Валя — 150₽');
+  alertAny.chatEnabled = false;
+  de.handle({ id: 'd3', amount: 200, name: 'Кекс', message: '' });
+  await new Promise((r) => setTimeout(r, 30));
+  ok('донат-движок: chatEnabled=false → в чат больше ничего', daSaid.length === 1);
+  daSettings.donateAlerts.alerts = [normalizeAlert({ name: 'выкл', enabled: false, match: { op: 'any' }, layout: validAlert.layout })];
+  const pushesBeforeOff = pushes.length;
+  const firedOff = de.handle({ id: 'd4', amount: 100 });
+  ok('донат-движок: единственный алерт выключен → тишина',
+    firedOff.ok === false && pushes.length === pushesBeforeOff);
+  // тест из панели — та же дорожка, что живой донат
+  daSettings.donateAlerts.alerts = [normalizeAlert({ id: 'fixed-id', name: 'тестовый', match: { op: 'eq', eq: 100 }, layout: validAlert.layout })];
+  const tt = de.test({ alertId: 'fixed-id', amount: 777 });
+  ok('донат-тест: кнопка «Тест» бьёт тот же путь (kind, сумма, тестовый ник)',
+    tt.ok === true && pushes.at(-1)?.kind === 'donate-alert' && pushes.at(-1)?.amount === '777'
+    && pushes.at(-1)?.user === 'ТестовыйЗритель');
+  ok('донат-тест: несуществующий id → error', typeof de.test({ alertId: 'нет-такого', amount: 1 })?.error === 'string');
+  ok('донат-тест: настройки движка тестом не меняются (снимок)',
+    Array.isArray(daSettings.donateAlerts.alerts[0].layout) && daSettings.donateAlerts.alerts[0].layout[0].type === 'text');
+
+  // хук donaTimer.onDonation: новый донат → один вызов, дубль → ноль
+  const { DonaTimer: DonaTimer2 } = await import('../src/bot/donatimer.js');
+  const hookCalls = [];
+  const dtH = new DonaTimer2({
+    logs: { events: { push: () => {} }, system: { push: () => {} } },
+    settings: { donaTimer: { enabled: true, baseMinutes: 10, pricePerMinute: 50 }, donations: {} },
+  });
+  dtH.onDonation = (d) => hookCalls.push(d);
+  dtH.addDonation({ id: 'h1', amount: 100, currency: 'RUB', name: 'Гоша', message: 'хай' });
+  dtH.addDonation({ id: 'h1', amount: 100, currency: 'RUB', name: 'Гоша', message: 'хай' });
+  ok('донат-хук: donatimer зовет onDonation на новый донат, дубль — нет; сумма в ₽',
+    hookCalls.length === 1 && hookCalls[0].amount === 100 && hookCalls[0].name === 'Гоша');
+  dtH.stop();
+}
+
 // ---------- 💬 чат-виджет (страница /chat) ----------
 {
   const { ChatWidget, chatRole, buildParts } = await import('../src/bot/chatwidget.js');

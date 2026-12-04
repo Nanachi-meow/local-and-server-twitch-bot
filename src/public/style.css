@@ -662,6 +662,56 @@ code, .copy {
 .dt-manual-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 6px 0; }
 .dt-manual-row .act { margin-top: 0; }
 
+/* 💰 Донаты (События → подвкладка «Донаты») — тёплый тон, без синих акцентов */
+.da-card { border-top: 3px solid #b45309; }
+#sub-events-donate h2 { color: var(--text); }
+.da-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 10px; margin-top: 10px; }
+.da-item .da-item-head { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.da-item .da-item-head b { color: var(--text); }
+.da-item .da-item-actions { margin-top: 8px; }
+.da-item .da-item-actions .act { margin-top: 0; }
+.da-item-actions input[type="number"] { width: 86px; }
+.da-rule { border-color: #b45309; color: #fbbf24; }
+.da-toolbar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 10px 0; }
+.da-toolbar .act, .da-toolbar select { margin-top: 0; }
+
+/* сцена редактора алерта: превью 16:9 ('ширина карточки', k = clientWidth/1920) */
+#da-stage {
+  position: relative; width: 100%; aspect-ratio: 16 / 9;
+  border-radius: 12px; overflow: hidden;
+  background:
+    repeating-conic-gradient(rgba(255,255,255,.05) 0% 25%, rgba(0,0,0,.25) 0% 50%) 0 0 / 24px 24px;
+  border: 1px solid var(--line);
+  touch-action: none;
+}
+#da-stage .plp-band {
+  position: absolute; z-index: 98; pointer-events: none;
+  border: 1px dashed #f59e0b;
+  background: rgba(245, 158, 11, .12);
+}
+.da-mock-text {
+  text-align: center; color: #fff; font-weight: 700;
+  white-space: normal; overflow-wrap: break-word;
+  text-shadow: 0 2px 8px rgba(0, 0, 0, .85);
+  cursor: grab; user-select: none;
+  display: flex; align-items: center; justify-content: center;
+}
+.da-mock-backdrop { background: #1a0f0a; background-size: 100% 100%; }
+.da-mock-image { background-size: 100% 100%; background-position: center; display: flex; align-items: center; justify-content: center; color: rgba(255,255,255,.5); }
+.da-mock-video { background: #12081f; position: relative; }
+.da-mock-video video { width: 100%; height: 100%; display: block; object-fit: fill; }
+.da-mock-video .da-mock-tag, .da-mock-tag {
+  position: absolute; left: 6px; bottom: 6px;
+  background: rgba(10, 8, 20, .92); color: #fff; font-size: 11px; font-weight: 600;
+  padding: 2px 7px; border-radius: 6px; border: 1px solid rgba(255,255,255,.3);
+  pointer-events: none; white-space: nowrap;
+}
+.da-mock-sound {
+  background: rgba(180, 83, 9, .22); border: 1px dashed #b45309;
+  color: #fbbf24; font-size: 13px; font-weight: 600;
+  display: flex; align-items: center; justify-content: center; overflow: hidden;
+}
+
 /* 💬 чат-виджет: живое превью (Оверлеи → Чат-виджет) — миниатюра страницы /chat */
 #cw-preview {
   position: relative; border: 1px solid var(--line); border-radius: 12px;

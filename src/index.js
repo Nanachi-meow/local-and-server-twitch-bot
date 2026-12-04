@@ -13,6 +13,7 @@ import { ObsClient } from './bot/obs.js';
 import { LiveTracker } from './bot/live.js';
 import { SongsManager } from './bot/songs.js';
 import { DonaTimer } from './bot/donatimer.js';
+import { DonateAlerts, sanitizeAlertsList, sanitizePresetsList } from './bot/donatealerts.js';
 import { ChatWidget, normalizeTheme } from './bot/chatwidget.js';
 import { VodAutoSave, sanitizeChannel, sanitizePrivacy, sanitizeIntervalHours, sanitizeDailyHoursLimit } from './bot/vod.js';
 import { CoreRunner, parseSubscription, parseProxyLink } from './bot/proxy-cores.js';
@@ -117,6 +118,22 @@ commands.setSongs(songs);
 const donaTimer = new DonaTimer({ logs, settings, live });
 donaTimer._load(loadJson(DONATIMER_FILE, null) ?? {});
 donaTimer.setStoreSave(() => saveJson(DONATIMER_FILE, donaTimer._store()));
+// 💰 алерты донатов: хук вешается ПОСЛЕ создания, обработка в try/catch внутри
+// donatimer — таймер не пострадает, даже если алерты упадут
+const donateAlerts = new DonateAlerts({
+  settings,
+  overlay,
+  logs,
+  // дублирование в чат: основной канал (первый из списка), тот же helix.sendMessage
+  say: async (text) => {
+    const ch = channels.list()[0];
+    if (!ch || !auth.tokens?.userId || !text) return;
+    try {
+      await helix.sendMessage({ broadcasterId: ch.id, senderId: auth.tokens.userId, text: String(text).slice(0, 480) });
+    } catch { /* чат недоступен — алерт в оверлее важнее, дубль тихо пропускаем */ }
+  },
+});
+donaTimer.onDonation = (d) => { try { donateAlerts.handle(d); } catch { /* всё уже поймано внутри */ } };
 live.setWatcher((kind, entry) => {
   if (kind === 'online') donaTimer.onStreamStart();
   else if (kind === 'offline') donaTimer.onStreamEnd();
@@ -493,6 +510,7 @@ const app = {
   obs,
   songs,
   donaTimer,
+  donateAlerts,
   vod,
   chatWidget,
   socket,
@@ -820,6 +838,16 @@ const app = {
         }
       }
       if (Object.values(cur).some((x) => x?.enabled && x?.token)) donaTimer.startPolling();
+    }
+    // 💰 алерты донатов: список алертов + заготовки. Система активируется сама
+    // созданием первого алерта — до этого поведение прежнее, никаких флагов
+    if (patch.donateAlerts && typeof patch.donateAlerts === 'object') {
+      const a = patch.donateAlerts;
+      const cur = settings.donateAlerts ??= { alerts: [], presets: [] };
+      cur.alerts ??= [];
+      cur.presets ??= [];
+      if (Array.isArray(a.alerts)) cur.alerts = sanitizeAlertsList(a.alerts);
+      if (Array.isArray(a.presets)) cur.presets = sanitizePresetsList(a.presets); // частичный патч: без поля — не трогаем
     }
     // 💬 чат-виджет: настройки (Оверлеи → Чат-виджет; страница /chat)
     if (patch.chatWidget !== undefined && patch.chatWidget !== null && typeof patch.chatWidget === 'object') {
@@ -1282,6 +1310,11 @@ const app = {
       }
       case 'donatimerdonation': { // ручной донат (body.amount ₽) — время добавится по курсу
         return app.donaTimer.addManualDonation({ amount: Number(body?.amount ?? 0), name: String(body?.name || 'вручную').slice(0, 40) });
+      }
+      case 'donatealerttest': { // 💰 тест алерта доната: та же дорожка, что живой донат
+        const r = app.donateAlerts.test({ alertId: String(body?.id ?? ''), amount: Number(body?.amount ?? 0) });
+        if (r?.error) { const e = new Error(r.error); e.status = 404; throw e; }
+        return { tested: r.alertName ?? '' };
       }
       case 'redemptiontest': {
         // тест алерта награды канала (карточка «👑 Награды канала»)

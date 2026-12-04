@@ -6,6 +6,7 @@ import path from 'node:path';
 import { PUBLIC_DIR, ROOT } from './store.js';
 import { overlay } from './bot/alerts.js';
 import { httpRequest } from './bot/proxy.js';
+import { validateImportSchema, importBytesFit, IMPORT_MAX_BYTES } from './bot/donatealerts.js';
 
 const STATIC = {
   '/': { file: 'index.html', type: 'text/html; charset=utf-8' },
@@ -561,6 +562,44 @@ export function createHttpServer({ app }) {
       } catch (e) {
         sendJson(res, 400, { error: app.humanizeError(e) });
       }
+      return;
+    }
+
+    // 💰 импорт алертов донатов: файл (data — текст) ИЛИ открытая ссылка (url).
+    // Скачивает сервер через httpRequest (учитывает прокси из настроек), лимит
+    // 512 КБ, схема строго наша (twitch-bot-donate-alert(s)) — мусор → внятный отказ
+    if (route === '/api/donatealerts/import' && req.method === 'POST') {
+      const body = await readJsonBody(req, 1_000_000);
+      const url = String(body?.url || '').trim();
+      let data = body?.data;
+      if (url && data) { sendJson(res, 400, { error: 'Или ссылка, или файл — выбери что-то одно' }); return; }
+      if (url) {
+        let target;
+        try { target = new URL(url); } catch { sendJson(res, 400, { error: 'Ссылка не понятная — проверь её' }); return; }
+        if (target.protocol !== 'https:' && target.protocol !== 'http:') {
+          sendJson(res, 400, { error: 'Поддерживаются только http/https ссылки' });
+          return;
+        }
+        let r;
+        try { r = await httpRequest(url, { proxy: app.settings?.proxy, timeoutMs: 15_000 }); }
+        catch (e) { sendJson(res, 400, { error: `Не смогла скачать по ссылке: ${e.message}` }); return; }
+        if (r.status !== 200) { sendJson(res, 400, { error: `По ссылке ответ HTTP ${r.status}` }); return; }
+        const contentLength = Number(r.headers?.['content-length']);
+        if (Number.isFinite(contentLength) && contentLength > IMPORT_MAX_BYTES) {
+          sendJson(res, 413, { error: 'Файл по ссылке больше 512 КБ' });
+          return;
+        }
+        data = String(r.body ?? '');
+      }
+      const text = String(data ?? '');
+      if (!text.trim()) { sendJson(res, 400, { error: 'Пустой импорт' }); return; }
+      if (!importBytesFit(text)) { sendJson(res, 413, { error: 'Импорт больше 512 КБ — алерты столько не весят' }); return; }
+      let parsed;
+      try { parsed = JSON.parse(text); } catch { sendJson(res, 400, { error: 'Это не JSON — проверь файл или ссылку' }); return; }
+      const v = validateImportSchema(parsed);
+      if (v.error) { sendJson(res, 400, { error: v.error }); return; }
+      app.logs.system.push({ level: 'info', message: `Импорт алертов донатов: принят(о) ${v.alerts.length} шт.` });
+      sendJson(res, 200, v);
       return;
     }
 

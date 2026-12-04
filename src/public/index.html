@@ -247,6 +247,11 @@
 
     <!-- ============ СОБЫТИЯ ============ -->
     <section id="tab-events" class="tabpane">
+      <div class="subtabs">
+        <button class="subtab active" data-subtab="events-common">🎉 Реакции на события</button>
+        <button class="subtab" data-subtab="events-donate">💰 Донаты</button>
+      </div>
+      <div id="sub-events-common">
       <div class="card">
         <h2>🎉 Реакции на события</h2>
         <p class="hint">Режим «текст» — обычное сообщение бота (можно сразу закрепить на 20 минут). Режим «анонс» — цветное системное объявление (закреп недоступен). «Закреп» заменит текущий закреп канала. Внутри каждой карточки — кнопка «⚙ Алерт»: что всплывает на оверлее (медиа, звук, громкость). Файлы для алертов — ниже, карточка «📁 Файлы алертов».</p>
@@ -303,6 +308,91 @@
           <div class="row">
             <button class="act" id="ap-save">Сохранить</button>
             <button class="act ghost" id="ap-test">Тест: закрепить прямо сейчас</button>
+          </div>
+        </div>
+      </div>
+      </div>
+
+      <div id="sub-events-donate" class="hidden">
+        <div class="card da-card">
+          <h2>💰 Донаты: перехват и алерты</h2>
+          <p class="hint">Донат прилетает из любого источника (webhook, опрос 15 сек, вручную) → бот выбирает алерт по сумме и показывает его на оверлее, алерты играют по очереди. Правила сумм: <b>ровно</b> и <b>от–до</b> — точные, бьют приоритетом над <b>от</b>/<b>до</b>/<b>любая</b>; среди равноприоритетных подходящих — <b>случайный</b> выбор (рандомные алерты). Нет подходящего включённого алерта — тихо, таймер донатона работает как раньше. Дублирование в чат — галкой в редакторе алерта (сообщение бота на основном канале).</p>
+          <div class="addrow">
+            <button class="act" id="da-new">＋ Новый алерт</button>
+            <label class="hint">сумма теста по умолчанию, ₽ <input type="number" id="da-test-amount" value="100" min="1" style="width:84px" /></label>
+          </div>
+          <div id="da-list" class="da-list"></div>
+          <h3>🗂 Заготовки</h3>
+          <p class="hint">«В заготовку» в карточке алерта снимает его раскладку. «▶ Применить» создаёт новый алерт с этой раскладкой; в редакторе можно импортировать элементы из другой заготовки/алерта в текущую сцену.</p>
+          <div id="da-presets" class="da-list"></div>
+        </div>
+
+        <div class="card da-card hidden" id="da-editor-card">
+          <h2 id="da-editor-title">✏️ Редактор алерта доната</h2>
+          <p class="hint">Сцена 1920×1080 как в оверлее. Тяни объекты, уголки — размеры, рамка и shift+клик — выделение, магниты подскажут. <b>ctrl+z/y</b> отмена/возврат, <b>ctrl+c/x/v</b> буфер, вставка картинки из системного буфера — просто ctrl+v. Аргументы текста: <code>{user}</code> — ник, <code>{amount}</code> — сумма ₽, <code>{message}</code> — сообщение доната.</p>
+          <div class="evcard">
+            <div class="addrow">
+              <label>имя <input type="text" id="da-name" maxlength="60" placeholder="например: крупный донат" style="width:180px" /></label>
+              <label>правило суммы
+                <select id="da-op">
+                  <option value="any">любая сумма</option>
+                  <option value="from">от N ₽ (сумма ≥ N)</option>
+                  <option value="to">до N ₽ (сумма ≤ N)</option>
+                  <option value="range">от и до (диапазон)</option>
+                  <option value="eq">ровно N ₽ (равно)</option>
+                </select>
+              </label>
+              <span id="da-field-from" class="hidden hint"><label>от, ₽ <input type="number" id="da-from" min="0" step="0.01" style="width:90px" /></label></span>
+              <span id="da-field-to" class="hidden hint"><label>до, ₽ <input type="number" id="da-to" min="0" step="0.01" style="width:90px" /></label></span>
+              <span id="da-field-eq" class="hidden hint"><label>ровно, ₽ <input type="number" id="da-eq" min="0" step="0.01" style="width:90px" /></label></span>
+            </div>
+            <div class="addrow">
+              <label class="hint">висит, сек <input type="number" id="da-duration" min="3" max="30" step="1" style="width:64px" /></label>
+              <label class="hint">появление/уход (fade), сек <input type="number" id="da-fade" min="0.1" max="5" step="0.1" style="width:64px" /></label>
+            </div>
+          </div>
+          <div class="evcard">
+            <label><input type="checkbox" id="da-chat-on" /> дублировать в чат (сообщение бота на основном канале)</label>
+            <label>шаблон чата <input type="text" id="da-chat-template" class="wide" maxlength="200" placeholder="💸 {user} — {amount}₽" /></label>
+            <p class="hint">переменные шаблона: <code>{user}</code>, <code>{amount}</code>, <code>{message}</code>; пусто/выключено — в чат ничего не уходит</p>
+          </div>
+          <div class="rp-row da-toolbar">
+            <button class="act ghost" id="da-add-text" title="текстовая плашка с токенами">📝 + текст</button>
+            <button class="act ghost" id="da-add-backdrop" title="подложка под плашку">🟫 + подложка</button>
+            <button class="act ghost" id="da-add-image" title="картинка или гиф (png/jpg/webp/gif/svg)">🖼 + картинка/гиф</button>
+            <button class="act ghost" id="da-add-video" title="видео (mp4/webm)">🎬 + видео</button>
+            <button class="act ghost" id="da-add-sound" title="звук (mp3/ogg/wav)">🔊 + звук</button>
+            <select id="da-import-elements" title="добавить все элементы другого алерта или заготовки в эту сцену"></select>
+            <button class="act ghost" id="da-import-elements-btn" title="импортировать элементы выбранного алерта/заготовки">⇥ из…</button>
+            <button class="act ghost" id="da-test" title="показать алерт на оверлее с суммой из поля наверху">🧪 Тест</button>
+            <button class="act" id="da-save">💾 Сохранить</button>
+            <button class="act ghost" id="da-close">✕ Закрыть</button>
+          </div>
+          <div id="da-stage"></div>
+          <div class="evcard" style="margin-top:10px">
+            <div class="chips" id="da-objects"></div>
+            <div id="da-props"></div>
+          </div>
+        </div>
+
+        <div class="card da-card">
+          <h2>⬇ Экспорт / ⬆ Импорт</h2>
+          <p class="hint">Формат — наш JSON (совместим между копиями бота): выгрузи алерт или все и поделись файлом или ссылкой на свой хостинг/gist (ссылка должна отдавать .json без авторизации — никаких API с логинами). Лимит импорта 512 КБ; мусор и чужая схема отклоняются с пояснением.</p>
+          <div class="rp-row" style="margin-bottom:8px">
+            <button class="act ghost" id="da-export-all">⬇ Экспорт всех алертов</button>
+            <input type="file" id="da-import-file" accept=".json,application/json" class="hidden" />
+            <button class="act ghost" id="da-import-file-btn">⬆ Импорт из файла</button>
+          </div>
+          <div class="addrow">
+            <input type="text" id="da-import-url" class="wide" placeholder="https://… ссылка на alert.json" maxlength="500" />
+            <button class="act ghost" id="da-import-url-btn">⬆ Загрузить по ссылке</button>
+          </div>
+          <div class="evcard">
+            <label><input type="radio" name="da-import-mode" value="new" checked /> добавить как новый алерт</label>
+            <label><input type="radio" name="da-import-mode" value="replace" /> перезаписать алерт:
+              <select id="da-import-target"></select>
+            </label>
+            <span class="hint" id="da-import-hint"></span>
           </div>
         </div>
       </div>
