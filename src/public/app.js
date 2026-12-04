@@ -1941,12 +1941,28 @@ function wodGuides({ v, h }) {
   }
 }
 
+// текст чипа в списке объектов wod: тот же формат, что и в wodRenderProps
+function wodChipHtml(i) {
+  const o = wodEd.objects[i];
+  if (!o) return '';
+  return `${WOD_TYPE_RU[o.type] ?? o.type}${o.type === 'caption' && o.text ? ` · ${esc(o.text.slice(0, 14))}` : ''}`;
+}
+// точечное обновление текста чипа выделенного объекта — без пересборки Props (фокус жив)
+function wodChipText() {
+  const chips = $('#wod-objects');
+  if (!chips) return;
+  for (const chip of chips.querySelectorAll('.chip[data-i]')) {
+    const i = Number(chip.dataset.i);
+    if (wodSel.has(i)) chip.innerHTML = wodChipHtml(i);
+  }
+}
+
 function wodRenderProps() {
   const chips = $('#wod-objects');
   const props = $('#wod-props');
   if (!chips || !props) return;
   chips.innerHTML = wodEd.objects.map((o, i) =>
-    `<span class="chip${wodSel.has(i) ? ' sel' : ''}" data-i="${i}">${WOD_TYPE_RU[o.type] ?? o.type}${o.type === 'caption' && o.text ? ` · ${esc(o.text.slice(0, 14))}` : ''}</span>`
+    `<span class="chip${wodSel.has(i) ? ' sel' : ''}" data-i="${i}">${wodChipHtml(i)}</span>`
   ).join('');
   if (!wodSel.size) {
     props.innerHTML = '<p class="hint">Клик — выделить · shift+клик — несколько · рамка по пустому месту · ctrl+z/y/c/x/v. «Слово» и «Счётчик» заполняются данными чата сами.</p>';
@@ -2018,7 +2034,9 @@ function wodRenderProps() {
   $('#woded-color')?.addEventListener('input', () => { o.color = $('#woded-color').value; wodRenderStage(); });
   $('#woded-fs')?.addEventListener('pointerdown', wodPushThrottled);
   $('#woded-fs')?.addEventListener('input', () => { o.fontSize = Number($('#woded-fs').value) || 22; wodRenderStage(); });
-  $('#woded-text')?.addEventListener('input', () => { o.text = $('#woded-text').value; wodRenderStage(); wodRenderProps(); });
+  // как в dt: на символ — превью + чип, полный Props на 'change' (фокус не теряется)
+  $('#woded-text')?.addEventListener('input', () => { o.text = $('#woded-text').value; wodRenderStage(); wodChipText(); });
+  $('#woded-text')?.addEventListener('change', () => { wodRenderProps(); });
   $('#woded-radius')?.addEventListener('pointerdown', wodPushThrottled);
   $('#woded-radius')?.addEventListener('input', () => { o.radius = Number($('#woded-radius').value) || 0; wodRenderStage(); });
   $('#woded-bcolor2')?.addEventListener('input', () => { o.borderColor = $('#woded-bcolor2').value; wodRenderStage(); });
@@ -2352,10 +2370,13 @@ function dtDefault() {
 
 function dtNorm(raw) {
   const c = raw ?? {};
+  const defaults = dtDefault();
   const objects = (Array.isArray(c.objects) && c.objects.length
     ? c.objects.filter((o) => o && ['label', 'clock', 'footer', 'backdrop', 'image'].includes(o.type))
     : dtDefault())
     .map((o, i) => ({
+      // миграция: у дефолтных label-0/footer-0 текст однажды стёрся в сохранёнке —
+      // пустой текст восстанавливаем из dtDefault() (один источник правды, как у «↺ Дефолт»)
       id: o.id || `${o.type}-${i}`,
       type: o.type,
       x: Number(o.x) || 0, y: Number(o.y) || 0,
@@ -2364,7 +2385,9 @@ function dtNorm(raw) {
       z: Math.max(0, Math.min(30, Number(o.z ?? 1))),
       image: String(o.image || ''),
       color: String(o.color || ''),
-      text: String(o.text || ''),
+      text: !String(o.text || '') && (o.id === 'label-0' || o.id === 'footer-0')
+        ? String(defaults.find((x) => x.id === o.id && x.type === o.type)?.text ?? '')
+        : String(o.text || ''),
       radius: Math.max(0, Number(o.radius) || 0),
       rotate: Math.max(-15, Math.min(15, Number(o.rotate) || 0)),
       fontSize: Math.max(10, Number(o.fontSize) || 22),
@@ -2501,12 +2524,28 @@ function dtGuides({ v, h }) {
   }
 }
 
+// текст чипа в списке объектов dt: тот же формат, что и в dtRenderProps
+function dtChipHtml(i) {
+  const o = dtEd.objects[i];
+  if (!o) return '';
+  return `${o.visible === false ? '🚫 ' : ''}${DT_TYPE_RU[o.type] ?? o.type}${(o.type === 'label' || o.type === 'footer') && o.text ? ` · ${esc(o.text.slice(0, 14))}` : ''}`;
+}
+// точечное обновление текста чипа выделенного объекта — без пересборки Props
+function dtChipText() {
+  const chips = $('#dt-objects');
+  if (!chips) return;
+  for (const chip of chips.querySelectorAll('.chip[data-i]')) {
+    const i = Number(chip.dataset.i);
+    if (dtSel.has(i)) chip.innerHTML = dtChipHtml(i);
+  }
+}
+
 function dtRenderProps() {
   const chips = $('#dt-objects');
   const props = $('#dt-props');
   if (!chips || !props) return;
   chips.innerHTML = dtEd.objects.map((o, i) =>
-    `<span class="chip${dtSel.has(i) ? ' sel' : ''}" data-i="${i}">${o.visible === false ? '🚫 ' : ''}${DT_TYPE_RU[o.type] ?? o.type}${(o.type === 'label' || o.type === 'footer') && o.text ? ` · ${esc(o.text.slice(0, 14))}` : ''}</span>`
+    `<span class="chip${dtSel.has(i) ? ' sel' : ''}" data-i="${i}">${dtChipHtml(i)}</span>`
   ).join('');
   if (!dtSel.size) {
     props.innerHTML = '<p class="hint">Клик — выделить · shift+клик — несколько · рамка по пустому месту · ctrl+z/y/c/x/v. «Часы» тикают сами — тут только стиль.</p>';
@@ -2581,7 +2620,10 @@ function dtRenderProps() {
   $('#dted-color')?.addEventListener('input', () => { o.color = $('#dted-color').value; dtRenderStage(); });
   $('#dted-fs')?.addEventListener('pointerdown', dtPushThrottled);
   $('#dted-fs')?.addEventListener('input', () => { o.fontSize = Number($('#dted-fs').value) || 22; dtRenderStage(); });
-  $('#dted-text')?.addEventListener('input', () => { o.text = $('#dted-text').value; dtRenderStage(); dtRenderProps(); });
+  // «надпись»: на каждый символ — только превью + текст чипа; полный ре-рендер Props
+  // уничтожал поле вместе с фокусом и кареткой. Полный Props — на 'change' (покой/блур)
+  $('#dted-text')?.addEventListener('input', () => { o.text = $('#dted-text').value; dtRenderStage(); dtChipText(); });
+  $('#dted-text')?.addEventListener('change', () => { dtRenderProps(); });
   $('#dted-radius')?.addEventListener('pointerdown', dtPushThrottled);
   $('#dted-radius')?.addEventListener('input', () => { o.radius = Number($('#dted-radius').value) || 0; dtRenderStage(); });
   $('#dted-bcolor2')?.addEventListener('input', () => { o.borderColor = $('#dted-bcolor2').value; dtRenderStage(); });
@@ -3123,12 +3165,10 @@ const whEngine = EditorEngine.create({
         const num = (id, fn, valText) => {
           const elr = $(id);
           if (!elr) return;
-          elr.addEventListener('input', () => {
-            api.pushThrottled();
-            fn(elr);
-            whSync();
-            api.rerender();
-          });
+          // input → только превью (renderProps пересобирает панель и роняет фокус/драг);
+          // полный rerender — на 'change' (покой/блур)
+          elr.addEventListener('input', () => { api.pushThrottled(); fn(elr); whSync(); api.renderOnly(); });
+          elr.addEventListener('change', () => { whSync(); api.rerender(); });
         };
         num('#whp-w', (el) => { o.w = Math.max(100, Math.min(800, Number(el.value) || 100)); o.h = o.w; });
         num('#whp-ang', (el) => { o.arrowAngle = Math.max(0, Math.min(359, Number(el.value) || 0)); });
@@ -3176,17 +3216,17 @@ const whEngine = EditorEngine.create({
         const num = (id, fn, valText) => {
           const elr = $(id);
           if (!elr) return;
-          elr.addEventListener('input', () => {
-            api.pushThrottled();
-            fn(elr);
-            whSync();
-            api.rerender();
-          });
+          // input → только превью (renderProps пересобирает панель и роняет фокус/драг);
+          // полный rerender — на 'change' (покой/блур)
+          elr.addEventListener('input', () => { api.pushThrottled(); fn(elr); whSync(); api.renderOnly(); });
+          elr.addEventListener('change', () => { whSync(); api.rerender(); });
         };
         num('#whp-fs', (el) => { o.fontSize = Math.max(0, Math.min(150, Number(el.value) || 0)); });
         $('#whp-font')?.addEventListener('change', () => { o.fontFamily = $('#whp-font').value; whSync(); api.rerender(); });
-        $('#whp-color')?.addEventListener('input', () => { o.color = $('#whp-color').value; whSync(); api.rerender(); });
-        $('#whp-op')?.addEventListener('input', () => { o.opacity = Number($('#whp-op').value); $('#whp-op-val').textContent = `${o.opacity}%`; whSync(); api.rerender(); });
+        $('#whp-color')?.addEventListener('input', () => { o.color = $('#whp-color').value; whSync(); api.renderOnly(); });
+        $('#whp-color')?.addEventListener('change', () => { whSync(); api.rerender(); });
+        $('#whp-op')?.addEventListener('input', () => { o.opacity = Number($('#whp-op').value); $('#whp-op-val').textContent = `${o.opacity}%`; whSync(); api.renderOnly(); });
+        $('#whp-op')?.addEventListener('change', () => { whSync(); api.rerender(); });
       },
     },
     // ---------- 🖼 картинка-декор ----------
@@ -3213,19 +3253,23 @@ const whEngine = EditorEngine.create({
         const num = (id, valId, fn, valText) => {
           const elr = $(id);
           if (!elr) return;
+          // input → только превью (renderProps пересобирает панель и роняет фокус/драг);
+          // полный rerender — на 'change' (покой/блур)
           elr.addEventListener('input', () => {
             api.pushThrottled();
             fn(elr);
             const v = $(valId);
             if (v) v.textContent = valText ? valText(elr) : elr.value;
             whSync();
-            api.rerender();
+            api.renderOnly();
           });
+          elr.addEventListener('change', () => { whSync(); api.rerender(); });
         };
         num('#whp-iop', '#whp-iop-val', (el) => { o.opacity = Math.max(0, Math.min(100, Number(el.value) || 0)); });
         num('#whp-bw', '#whp-bw-val', (el) => { o.borderWidth = Math.max(0, Math.min(12, Number(el.value) || 0)); }, (el) => `${el.value}px`);
         num('#whp-radius', null, (el) => { o.radius = Math.max(0, Math.min(120, Number(el.value) || 0)); });
-        $('#whp-b2color')?.addEventListener('input', () => { o.borderColor = $('#whp-b2color').value; whSync(); api.rerender(); });
+        $('#whp-b2color')?.addEventListener('input', () => { o.borderColor = $('#whp-b2color').value; whSync(); api.renderOnly(); });
+        $('#whp-b2color')?.addEventListener('change', () => { whSync(); api.rerender(); });
         const imgSel = $('#whp-img');
         if (imgSel) {
           api('/api/media').then(({ files }) => {
