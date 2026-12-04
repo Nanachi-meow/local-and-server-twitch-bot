@@ -2357,7 +2357,7 @@ $('#wod-image-file').addEventListener('change', async () => {
     if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
     const zMax = Math.max(0, ...wodEd.objects.map((o) => o.z));
     wodPush();
-    wodEd.objects.push({ id: `image-${Date.now()}`, type: 'image', x: 1500, y: 200, w: 340, h: 220, opacity: 100, z: zMax + 1, image: file.name, radius: 0, rotate: 0 });
+    wodEd.objects.push({ id: `image-${Date.now()}`, type: 'image', x: Math.round((WOD_W - 340) / 2), y: Math.round((WOD_H - 220) / 2), w: 340, h: 220, opacity: 100, z: zMax + 1, image: file.name, radius: 0, rotate: 0 });
     wodSelIdx = wodEd.objects.length - 1;
     wodSel = new Set([wodSelIdx]);
     $('#wod-image-file').value = '';
@@ -2932,7 +2932,7 @@ $('#dt-image-file').addEventListener('change', async () => {
     if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
     const zMax = Math.max(0, ...dtEd.objects.map((o) => o.z));
     dtPush();
-    dtEd.objects.push({ id: `image-${Date.now()}`, type: 'image', x: 1500, y: 200, w: 340, h: 220, opacity: 100, z: zMax + 1, image: file.name, radius: 0, rotate: 0 });
+    dtEd.objects.push({ id: `image-${Date.now()}`, type: 'image', x: Math.round((DT_W - 340) / 2), y: Math.round((DT_H - 220) / 2), w: 340, h: 220, opacity: 100, z: zMax + 1, image: file.name, radius: 0, rotate: 0 });
     dtSelIdx = dtEd.objects.length - 1;
     dtSel = new Set([dtSelIdx]);
     $('#dt-image-file').value = '';
