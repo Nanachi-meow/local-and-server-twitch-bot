@@ -2248,18 +2248,102 @@ function wodPaste() {
   toast(`Вставлено: ${pasted.length}`);
 }
 
+// хоткеи редакторов оверлей-вкладки (dt = таймер, wod = слово дня; рулетку wh
+// ведёт EditorEngine своим хендлером — см. hotkeyGate в её конфиге).
+// Сравниваем по e.code — физическая клавиша не зависит от раскладки: на русской
+// ctrl+z приходит с e.key='я', и старая проверка e.key==='z' молча не
+// срабатывала; e.key — запасной дубль, если code пуст. ctrl+shift+z или ctrl+y = redo.
+// Видимость честная: по развернутости <details> секции редактора —
+// offsetParent/clientWidth у закрытой секции в Chromium врут (content-visibility)
+const dtHotkeySectionOpen = (id) => Boolean(document.getElementById(id)?.closest('details')?.open);
 document.addEventListener('keydown', (e) => {
   if (!$('#tab-overlay')?.classList.contains('active')) return;
   if (e.target.closest('input, textarea, select')) return;
   if (!(e.ctrlKey || e.metaKey)) return;
   const key = String(e.key || '').toLowerCase();
-  const dtVisible = (document.getElementById('dt-stage')?.offsetParent ?? null) !== null;
-  if (key === 'z' && !e.shiftKey) { e.preventDefault(); if (dtVisible) dtUndo(); else wodUndo(); }
-  else if (key === 'y' || (key === 'z' && e.shiftKey)) { e.preventDefault(); if (dtVisible) dtRedo(); else wodRedo(); }
-  else if (key === 'c') { e.preventDefault(); if (dtVisible) dtCopy(); else wodCopy(); }
-  else if (key === 'x') { e.preventDefault(); if (dtVisible) dtCopy(true); else wodCopy(true); }
-  else if (key === 'v') { e.preventDefault(); if (dtVisible) dtPaste(); else wodPaste(); }
+  const is = (c, k) => e.code === c || (!e.code && key === k);
+  const dtOpen = dtHotkeySectionOpen('dt-stage');
+  const whOpen = dtHotkeySectionOpen('wh-stage');
+  const wodOpen = dtHotkeySectionOpen('wod-stage');
+  // видимый редактор рулетки обслуживает EditorEngine (undo/redo/буфер — его
+  // hotkey-хендлер, история внутри движка): выходим, чтобы не задвоить действие
+  // и не дёрнуть чужой wodUndo. Одновременно развёрнуты dt и wh — у dt приоритет
+  // (hotkeyGate рулетки в этом случае молчит)
+  if (whOpen && !dtOpen) return;
+  if (is('KeyZ', 'z') && !e.shiftKey) { e.preventDefault(); if (dtOpen) dtUndo(); else if (wodOpen) wodUndo(); }
+  else if (is('KeyY', 'y') || (is('KeyZ', 'z') && e.shiftKey)) { e.preventDefault(); if (dtOpen) dtRedo(); else if (wodOpen) wodRedo(); }
+  else if (is('KeyC', 'c')) { e.preventDefault(); if (dtOpen) dtCopy(); else if (wodOpen) wodCopy(); }
+  else if (is('KeyX', 'x')) { e.preventDefault(); if (dtOpen) dtCopy(true); else if (wodOpen) wodCopy(true); }
+  else if (is('KeyV', 'v')) { e.preventDefault(); deferEditorInternalPaste(() => { if (dtOpen) dtPaste(); else if (wodOpen) wodPaste(); }); }
 });
+
+// ---------- ctrl+v: одно нажатие = одно действие ----------
+// внутренняя вставка буфера — отложенная: если следом придет paste-событие с
+// картинкой из системного буфера, оно отменит таймер и вставит картинку;
+// если нет (там текст или пусто) — сработает обычная вставка редактора
+let editorInternalPasteTimer = 0;
+function deferEditorInternalPaste(fn) {
+  clearTimeout(editorInternalPasteTimer);
+  editorInternalPasteTimer = setTimeout(() => { editorInternalPasteTimer = 0; fn(); }, 25);
+}
+function cancelEditorInternalPaste() {
+  clearTimeout(editorInternalPasteTimer);
+  editorInternalPasteTimer = 0;
+}
+
+// вставка картинки из системного буфера (скриншот/копипаст файла) на видимый
+// редактор: тот же роутинг, что и у ctrl+z/y/c/x/v. В input/textarea — не лезем
+// (нативная вставка текста работает как раньше)
+document.addEventListener('paste', async (e) => {
+  if (e.target.closest('input, textarea, select')) return;
+  const file = [...(e.clipboardData?.files ?? [])].find((f) => /^image\//i.test(f.type));
+  if (!file) return; // текст/прочее из буфера — не наша забота
+  const secOpen = dtHotkeySectionOpen; // тот же критерий видимости, что у хоткеев
+  let insert = null;
+  if ($('#tab-overlay')?.classList.contains('active')) {
+    if (secOpen('dt-stage')) insert = dtInsertClipboardImage;
+    else if (secOpen('wh-stage')) insert = whInsertClipboardImage;
+    else if (secOpen('wod-stage')) insert = wodInsertClipboardImage;
+  } else if ($('#tab-songs')?.classList.contains('active')) insert = plpInsertClipboardImage;
+  else if ($('#tab-autoso')?.classList.contains('active') && secOpen('aso-stage')) insert = asoInsertClipboardImage;
+  if (!insert) return;
+  e.preventDefault();
+  cancelEditorInternalPaste(); // системная картинка важнее внутреннего буфера
+  const raw = file.name || '';
+  const dotExt = raw.includes('.') ? fileExt(raw) : '';
+  const ext = (dotExt || String(file.type.split('/')[1] || 'png').replace('svg+xml', 'svg')).toLowerCase();
+  const name = `paste-${Date.now()}.${ext || 'png'}`;
+  try {
+    const r = await fetch(`/api/media/upload?name=${encodeURIComponent(name)}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file,
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+    insert(name);
+    toast('Картинка из буфера вставлена 🖼 (не забудь сохранить)');
+  } catch (err) { toast(err.message, true); }
+});
+
+// вставка картинки-объекта в центр сцены dt (мелкая сцена 480×170 виджета)
+function dtInsertClipboardImage(name) {
+  dtPush();
+  const zMax = Math.max(0, ...dtEd.objects.map((o) => o.z));
+  dtEd.objects.push({ id: `image-${Date.now()}`, type: 'image', x: 70, y: -25, w: 340, h: 220, opacity: 100, z: zMax + 1, image: name, radius: 0, rotate: 0 });
+  dtSelIdx = dtEd.objects.length - 1;
+  dtSel = new Set([dtSelIdx]);
+  dtRenderStage();
+  dtRenderProps();
+}
+// то же для wod (сцена 440×180)
+function wodInsertClipboardImage(name) {
+  wodPush();
+  const zMax = Math.max(0, ...wodEd.objects.map((o) => o.z));
+  wodEd.objects.push({ id: `image-${Date.now()}`, type: 'image', x: 50, y: -20, w: 340, h: 220, opacity: 100, z: zMax + 1, image: name, radius: 0, rotate: 0 });
+  wodSelIdx = wodEd.objects.length - 1;
+  wodSel = new Set([wodSelIdx]);
+  wodRenderStage();
+  wodRenderProps();
+}
 
 $('#wod-widget-add').addEventListener('click', () => $('#wod-image-file').click());
 $('#wod-image-file').addEventListener('change', async () => {
@@ -3050,8 +3134,17 @@ const whEngine = EditorEngine.create({
   onChange: whSync,
   hotkeyGate: () => {
     const st = $('#wh-stage');
-    return Boolean(st?.closest('details')?.open) && Boolean(st?.offsetParent);
+    // хоткеи рулетки живут только на активной вкладке Оверлея и в развёрнутой
+    // секции. offsetParent/clientWidth у закрытой секции в Chromium врут
+    // (content-visibility держит ненулевые размеры) — честный критерий: details.open
+    if (!$('#tab-overlay')?.classList.contains('active')) return false;
+    if (!st?.closest('details')?.open) return false;
+    // одновременно развёрнут таймер донатона — у него приоритет (его ведёт роутер
+    // hotkey в app.js); так одно нажатие ctrl+z = один undo, а не два по разным
+    // редакторам
+    return !document.getElementById('dt-stage')?.closest('details')?.open;
   },
+  pasteScheduler: deferEditorInternalPaste, // ctrl+v с картинкой из буфера важнее внутреннего
   propsHint: '<p class="hint">Стрелку тянуть прямо в превью: за неё — едет по кругу, за ↻ — вращается сама. Слой картинки ≥6 — над колесом, ≤4 — под.</p>',
   onDblclick: (o, e) => {
     if (e.target.closest('.wh-arrow-mock')) {
@@ -3300,6 +3393,31 @@ const whEngine = EditorEngine.create({
   },
 });
 
+// undo/redo/буфер рулетки — владелец EditorEngine: снимки whEd делает и хранит
+// движок (whEngine.push/undo/redo, кап 60, redo-стек сбрасывается новым жестом,
+// throttled 600мс на слайдеры). Массив движок мутирует честно, in-place
+// (whEd.length = 0; whEd.push(...)), а не реassign-ом — движок держит ссылку на
+// whEd. После undo движок сам зовёт onChange → whSync, так что whOverlay
+// (источник правды для «Сохранить») остаётся актуальным. Обёртки — чтобы
+// остальной код звал undo рулетки по имени, как у dt/wod/plp/aso
+function whPush() { whEngine.push(); }
+function whPushThrottled() { whEngine.pushThrottled(); }
+function whUndo() { if (!whEngine.undo()) toast('Отменять нечего'); }
+function whRedo() { if (!whEngine.redo()) toast('Повторять нечего'); }
+function whCopy(cut = false) { if (!whEngine.copy(cut)) toast('Сначала выдели копируемый объект'); }
+function whPaste() { if (!whEngine.paste()) toast('Буфер пуст', true); }
+
+// вставка картинки из системного буфера: в центр сцены 1920×1080,
+// снимок whPush ДО мутации — ctrl+z снимает и вставку
+function whInsertClipboardImage(name) {
+  whPush();
+  const zMax = Math.max(5, ...whEd.map((x) => x.z ?? 1));
+  whEd.push({ id: `image-${Date.now()}`, type: 'image', x: 760, y: 407, w: 400, h: 267, opacity: 100, z: zMax + 1, image: name, radius: 0, borderColor: '', borderWidth: 0 });
+  whSync();
+  whEngine.select(whEd.length - 1);
+  whEngine.rerender();
+}
+
 /** Загрузка настроек оверлея в редактор (без смены массива — движок держит ссылку).
  *  Если секция ещё скрыта (details закрыт / вкладка не активна) — stage имеет
  *  нулевую ширину и рендер выйдет в левый верхний угол; откладываем до открытия. */
@@ -3327,7 +3445,7 @@ $('#wh-image-file').addEventListener('change', async () => {
     });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
-    whEngine.push();
+    whPush();
     whEd.push({ id: `image-${Date.now()}`, type: 'image', x: 660, y: 120, w: 400, h: 267, opacity: 100, z: Math.max(5, ...whEd.map((x) => x.z ?? 1)) + 1, image: file.name, radius: 0, borderColor: '', borderWidth: 0 });
     $('#wh-image-file').value = '';
     whSync();
@@ -5154,17 +5272,22 @@ function plpPaste() {
   toast(`Вставлено: ${pasted.length}`);
 }
 
-// горячие клавиши редактора — только на вкладке Музыка и не в полях ввода
+// горячие клавиши редактора — только на вкладке Музыка и не в полях ввода.
+// Сравнение по e.code — физическая клавиша не зависит от раскладки (на русской
+// ctrl+z приходит с e.key='я' и старая проверка не срабатывала); e.key — запасной
+// дубль, если code пуст. ctrl+v — отложенный: paste-событие с картинкой из
+// системного буфера может перехватить вставку на себя
 document.addEventListener('keydown', (e) => {
   if (!$('#tab-songs')?.classList.contains('active')) return;
   if (e.target.closest('input, textarea, select')) return;
   if (!(e.ctrlKey || e.metaKey)) return;
   const key = String(e.key || '').toLowerCase();
-  if (key === 'z' && !e.shiftKey) { e.preventDefault(); plpUndo(); }
-  else if (key === 'y' || (key === 'z' && e.shiftKey)) { e.preventDefault(); plpRedo(); }
-  else if (key === 'c') { e.preventDefault(); plpCopy(); }
-  else if (key === 'x') { e.preventDefault(); plpCopy(true); }
-  else if (key === 'v') { e.preventDefault(); plpPaste(); }
+  const is = (c, k) => e.code === c || (!e.code && key === k);
+  if (is('KeyZ', 'z') && !e.shiftKey) { e.preventDefault(); plpUndo(); }
+  else if (is('KeyY', 'y') || (is('KeyZ', 'z') && e.shiftKey)) { e.preventDefault(); plpRedo(); }
+  else if (is('KeyC', 'c')) { e.preventDefault(); plpCopy(); }
+  else if (is('KeyX', 'x')) { e.preventDefault(); plpCopy(true); }
+  else if (is('KeyV', 'v')) { e.preventDefault(); deferEditorInternalPaste(plpPaste); }
 });
 
 $('#plp-objects').addEventListener('click', (e) => {
@@ -5194,6 +5317,17 @@ $('#plp-toggle').addEventListener('click', () => {
     .then(() => { __songsPaused = op === 'pause'; const b = $('#plp-toggle'); b.textContent = __songsPaused ? '▶' : '⏸'; })
     .catch((e) => toast(e.message, true));
 });
+
+// вставка картинки из системного буфера (скриншот) — в центр сцены,
+// снимок plpPush ДО мутации: ctrl+z снимает и вставку
+function plpInsertClipboardImage(name) {
+  const zMax = Math.max(0, ...plp.objects.map((o) => o.z));
+  plpPush();
+  plp.objects.push({ id: `image-${Date.now()}`, type: 'image', x: 660, y: 340, w: 600, h: 400, opacity: 100, z: zMax + 1, hideOnIdle: false, image: name, radius: 0 });
+  plp.sel = plp.objects.length - 1;
+  plpRenderStage();
+  plpRenderProps();
+}
 
 $('#plp-add-image').addEventListener('click', () => $('#plp-image-file').click());
 $('#plp-image-file').addEventListener('change', async () => {
@@ -5705,16 +5839,21 @@ function asoPaste() {
   asoRenderProps();
 }
 
+// горячие клавиши редактора авто-шатаута — как у plp: сравнение по e.code
+// (физическая клавиша, раскладко-независимо), e.key — запасной дубль если code пуст.
+// Гейт по развёрнутой секции: у закрытой <details> undo правил бы невидимое
 document.addEventListener('keydown', (e) => {
   if (!$('#tab-autoso')?.classList.contains('active')) return;
   if (e.target.closest('input, textarea, select')) return;
   if (!(e.ctrlKey || e.metaKey)) return;
+  if (!document.getElementById('aso-stage')?.closest('details')?.open) return;
   const key = String(e.key || '').toLowerCase();
-  if (key === 'z' && !e.shiftKey) { e.preventDefault(); asoUndo(); }
-  else if (key === 'y' || (key === 'z' && e.shiftKey)) { e.preventDefault(); asoRedo(); }
-  else if (key === 'c') { e.preventDefault(); asoCopy(); }
-  else if (key === 'x') { e.preventDefault(); asoCopy(true); }
-  else if (key === 'v') { e.preventDefault(); asoPaste(); }
+  const is = (c, k) => e.code === c || (!e.code && key === k);
+  if (is('KeyZ', 'z') && !e.shiftKey) { e.preventDefault(); asoUndo(); }
+  else if (is('KeyY', 'y') || (is('KeyZ', 'z') && e.shiftKey)) { e.preventDefault(); asoRedo(); }
+  else if (is('KeyC', 'c')) { e.preventDefault(); asoCopy(); }
+  else if (is('KeyX', 'x')) { e.preventDefault(); asoCopy(true); }
+  else if (is('KeyV', 'v')) { e.preventDefault(); deferEditorInternalPaste(asoPaste); }
 });
 
 $('#aso-widget-test').addEventListener('click', async () => {
@@ -5733,6 +5872,17 @@ $('#aso-widget-addbanner').addEventListener('click', () => {
   asoRenderProps();
   toast('Баннер добавлен: на стриме в него ляжет баннер канала человека 🏞');
 });
+// вставка картинки из системного буфера — в центр сцены; asoPush ДО мутации
+function asoInsertClipboardImage(name) {
+  const zMax = Math.max(0, ...aso.objects.map((o) => o.z));
+  asoPush();
+  aso.objects.push({ id: `image-${Date.now()}`, type: 'image', x: 700, y: 350, w: 500, h: 320, opacity: 100, z: zMax + 1, image: name, radius: 0 });
+  aso.sel = aso.objects.length - 1;
+  aso.selSet = new Set([aso.sel]);
+  asoRenderStage();
+  asoRenderProps();
+}
+
 $('#aso-widget-add').addEventListener('click', () => $('#aso-image-file').click());
 $('#aso-image-file').addEventListener('change', async () => {
   const file = $('#aso-image-file')?.files?.[0];

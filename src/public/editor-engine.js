@@ -462,12 +462,19 @@ window.EditorEngine = (() => {
       if (cfg.hotkeyGate && !cfg.hotkeyGate()) return;
       if (e.target.closest('input, textarea, select')) return;
       if (!(e.ctrlKey || e.metaKey)) return;
+      // сравниваем по e.code — физическая клавиша не зависит от раскладки
+      // (на русской ctrl+z приходит с e.key='я' и старая проверка e.key==='z'
+      // молча не срабатывала); e.key — запасной дубль, если code пуст
       const key = String(e.key || '').toLowerCase();
-      if (key === 'z' && !e.shiftKey) { e.preventDefault(); undo(); }
-      else if (key === 'y' || (key === 'z' && e.shiftKey)) { e.preventDefault(); redo(); }
-      else if (key === 'c') { e.preventDefault(); copy(); }
-      else if (key === 'x') { e.preventDefault(); copy(true); }
-      else if (key === 'v') { e.preventDefault(); paste(); }
+      const is = (c, k) => e.code === c || (!e.code && key === k);
+      if (is('KeyZ', 'z') && !e.shiftKey) { e.preventDefault(); undo(); }
+      else if (is('KeyY', 'y') || (is('KeyZ', 'z') && e.shiftKey)) { e.preventDefault(); redo(); }
+      else if (is('KeyC', 'c')) { e.preventDefault(); copy(); }
+      else if (is('KeyX', 'x')) { e.preventDefault(); copy(true); }
+      // внутренняя вставка — отложенная, если виджет ставит cfg.pasteScheduler:
+      // он даёт шанс paste-событию с картинкой из системного буфера (скриншот)
+      // взять ctrl+v на себя — один v = одно действие
+      else if (is('KeyV', 'v')) { e.preventDefault(); if (cfg.pasteScheduler) cfg.pasteScheduler(paste); else paste(); }
     });
 
     // ---------- api ----------
@@ -483,6 +490,10 @@ window.EditorEngine = (() => {
       select: (i) => { selSet.clear(); if (objects[i]) selSet.add(i); sel = i; render(); renderProps(); },
       getSelection: () => new Set(selSet),
       undo, redo,
+      // буфер виджета — для внешних хоткей-роутеров (у движка свой на документе,
+      // гейтится hotkeyGate; экспорт нужен, если виджет хочет звать их по имени)
+      copy: (cut = false) => copy(cut),
+      paste,
     };
 
     return api;
