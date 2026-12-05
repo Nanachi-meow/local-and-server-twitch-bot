@@ -66,6 +66,21 @@ async function api(url, options = {}) {
   return json;
 }
 
+// ---------------- черновики редакторов: F5 без молчаливой потери (№16) ----------------
+// 'dt' | 'wod' | 'plp' | 'aso' | 'wh' | 'da' — у каждого свой «тумблер грязи»:
+// ставится на любой жест изменения (push-снимок истории/редактирование),
+// снимается кнопкой «Сохранить …» СООТВЕТСТВУЮЩЕГО редактора.
+const editorDirty = new Set();
+function editorDirtyOn(name) { editorDirty.add(name); }
+function editorDirtyOff(name) { editorDirty.delete(name); }
+function isEditorDirty() { return editorDirty.size > 0; }
+window.addEventListener('beforeunload', (e) => {
+  if (!isEditorDirty()) return;
+  // в активном редакторе есть несохранённые изменения — просим подтверждение
+  e.preventDefault();
+  e.returnValue = '';
+});
+
 // ---------------- вкладки ----------------
 
 $$('.tab').forEach((btn) => {
@@ -343,6 +358,9 @@ function renderState(st) {
 // ---------------- быстрый опрос ----------------
 
 let pollBusy = false;
+let pollDown = false; // индикатор обрыва уже висит в шапке
+let pollDownToastAt = 0; // тост об обрыве не чаще раза в минуту (не спамим при моргании)
+
 async function poll() {
   if (pollBusy) return;
   pollBusy = true;
@@ -353,8 +371,21 @@ async function poll() {
     ]);
     renderState(st);
     renderLogs(logsData);
+    if (pollDown) { // связь вернулась — индикатор гаснет
+      pollDown = false;
+      $('#chip-panel').classList.add('hidden');
+    }
   } catch (e) {
-    // панель недоступна — покажем один раз
+    // бот/панель недоступны (рестарт, сеть): честный статус вместо молчания —
+    // чип в шапке на всё время обрыва + один тост на обрыв (не на каждый тик)
+    pollDown = true;
+    const chip = $('#chip-panel');
+    chip.textContent = '⚠ бот недоступен — переподключаюсь…';
+    chip.classList.remove('hidden');
+    if (Date.now() - pollDownToastAt > 60_000) {
+      pollDownToastAt = Date.now();
+      toast('Бот недоступен — переподключаюсь…', true);
+    }
   } finally {
     pollBusy = false;
   }
@@ -1279,7 +1310,12 @@ function renderAso() {
   $('#aso-default').value = a.defaultTemplate ?? '';
   asoLoad(window.__settings?.shoutoutOverlay);
   const body = $('#aso-body');
-  body.innerHTML = (a.users ?? []).map((u) => `
+  const users = a.users ?? [];
+  if (!users.length) {
+    body.innerHTML = '<tr><td colspan="3" class="hint">Список пуст — добавь стримеров ниже</td></tr>';
+    return;
+  }
+  renderRows(body, users, (u) => `
     <tr data-login="${esc(u.login)}">
       <td class="cellname"><b>@${esc(u.login)}</b></td>
       <td class="cellresp"><input class="aso-text" value="${esc(u.text || '')}" maxlength="400" /></td>
@@ -1288,12 +1324,50 @@ function renderAso() {
         <button class="act aso-save-row" title="сохранить текст">💾</button>
         <button class="act ghost aso-del" title="убрать из списка">🗑</button>
       </td>
-    </tr>`).join('') || '<tr><td colspan="3" class="hint">Список пуст — добавь стримеров ниже</td></tr>';
+    </tr>`);
 }
 
 function currentAsoUsers() {
   return (window.__settings?.autoShoutouts?.users ?? []).map((u) => ({ ...u }));
 }
+
+/**
+ * №5: пересборка tbody «мимо» строки, которую юзер редактирует прямо сейчас
+ * (activeElement — input/select/textarea внутри tbody). Живой узел вынимается
+ * из DOM до innerHTML и возвращается на своё место — фокус, каретка и
+ * напечатанный текст переживают перерисовку. ключ строки: data-id (таймеры)
+ * или data-login (шатауты); у наград строки без ключа — позиция в списке.
+ */
+function renderRows(body, items, rowHtml) {
+  const a = document.activeElement;
+  const live = (a && body.contains(a) && a.matches?.('input, select, textarea'))
+    ? a.closest('tr') : null;
+  if (!live) {
+    body.innerHTML = items.map(rowHtml).join('');
+    return;
+  }
+  const key = live.dataset?.id ?? live.dataset?.login ?? null;
+  const pos = Array.from(body.children).indexOf(live);
+  live.remove(); // на время innerHTML строка живёт вне tbody
+  body.innerHTML = items.map(rowHtml).join('');
+  let idx = key
+    ? items.findIndex((x) => String(x.id) === key || String(x.login) === key)
+    : -1;
+  if (idx === -1) idx = (pos >= 0 && pos < items.length) ? pos : -1;
+  if (idx >= 0) body.children[idx]?.replaceWith(live);
+  // ключа больше нет в данных (строку удалили другим путём) — узел уходит с фокусом
+}
+
+// №5: путь сохранения перестраивает ТОЛЬКО свои таблицы. Ключ патча → секция,
+// которую он реально меняет; чужие tbody не трогаем — иначе печатаемый
+// в их строках ввод умирает молча. Прямых зависимостей нет — ничего не рендерим.
+const SETTINGS_SECTION_RENDERERS = {
+  autoShoutouts: () => renderAso(),
+  shoutoutOverlay: () => renderAso(), // раскладка виджета шатаута живёт в этой же карточке
+  autoPin: () => renderAutoPin(),
+  timers: () => renderTimers(),
+  redemptions: () => renderRedemptions(),
+};
 
 async function putSettings(patch) {
   const st = await api('/api/settings', { method: 'PUT', body: JSON.stringify(patch) });
@@ -1304,10 +1378,7 @@ async function putSettings(patch) {
     delete st.warnings;
   }
   window.__settings = st;
-  renderAso();
-  renderAutoPin();
-  renderTimers();
-  renderRedemptions();
+  for (const key of Object.keys(patch ?? {})) SETTINGS_SECTION_RENDERERS[key]?.();
   return st; // важно: модалка алерта и другие вызовы кладут это в window.__settings
 }
 
@@ -1405,7 +1476,12 @@ function renderTimers() {
   $('#t-enabled').checked = Boolean(t.enabled);
   $('#t-onlylive').checked = t.onlyWhenLive !== false;
   const body = $('#t-body');
-  body.innerHTML = (t.items ?? []).map((x) => `
+  const items = t.items ?? [];
+  if (!items.length) {
+    body.innerHTML = '<tr><td colspan="7" class="hint">Таймеров нет — добавь первый ниже</td></tr>';
+    return;
+  }
+  renderRows(body, items, (x) => `
     <tr data-id="${esc(x.id)}">
       <td class="cellname"><input class="t-name" value="${esc(x.name || '')}" maxlength="40" /></td>
       <td class="cellresp"><input class="t-text" value="${esc(x.text || '')}" maxlength="400" /></td>
@@ -1418,7 +1494,7 @@ function renderTimers() {
         <button class="act t-save-row" title="сохранить">💾</button>
         <button class="act ghost t-del" title="удалить">🗑</button>
       </td>
-    </tr>`).join('') || '<tr><td colspan="7" class="hint">Таймеров нет — добавь первый ниже</td></tr>';
+    </tr>`);
 }
 
 function currentTimers() {
@@ -1489,26 +1565,46 @@ $('#t-body').addEventListener('click', async (e) => {
 
 // ---------------- награды канала (Channel Points) ----------------
 
+// №11-UI: в списке только действия, которые сервер реально исполняет (песня —
+// по маппингу, колесо — по настройке «кручение наградой»). Мем/TTS/команду
+// сервер пока не исполняет — из выпадающих списков их спрятали, чтобы не
+// назначали нерабочее; полную реализацию см. TODO-бэклог (№11).
 const RW_ACTIONS = [
   ['song', '🎵 песня'],
-  ['meme', '🎬 мем'],
   ['wheel', '🎡 колесо'],
-  ['say', '🗣 TTS'],
-  ['command', '⌨️ команда'],
 ];
+// назначенные раньше нерабочие значения НЕ трогаем (данные юзера неприкосновенны):
+// в таблице они помечаются «в разработке» и остаются в сохраняемом списке
+const RW_ACTIONS_PENDING = new Map([
+  ['meme', '🎬 мем (в разработке)'],
+  ['say', '🗣 TTS (в разработке)'],
+  ['command', '⌨️ команда (в разработке)'],
+]);
+function rwActionOptions(action) {
+  return RW_ACTIONS.map(([v, l]) => `<option value="${v}"${action === v ? ' selected' : ''}>${l}</option>`)
+    + (RW_ACTIONS_PENDING.has(action)
+      ? `<option value="${esc(action)}" selected>${RW_ACTIONS_PENDING.get(action)}</option>`
+      : '');
+}
 
 function renderRedemptions() {
   const st = window.__settings?.redemptions;
   if (!st) return;
   $('#rw-cooldown').value = st.cooldown ?? 30;
   $('#rw-enabled').checked = st.enabled !== false;
-  $('#rw-body').innerHTML = (st.mappings ?? []).map((m) => `
+  const body = $('#rw-body');
+  const items = st.mappings ?? [];
+  if (!items.length) {
+    body.innerHTML = '<tr><td colspan="4" class="hint">наград нет — добавь ниже (название должно совпадать с наградой на Twitch)</td></tr>';
+    return;
+  }
+  renderRows(body, items, (m) => `
     <tr class="rw-row" data-action="${esc(m.action ?? 'song')}">
       <td class="cellresp"><input class="rw-name" value="${esc(m.rewardName ?? '')}" maxlength="100" placeholder="как награда называется на Twitch" /></td>
-      <td class="cellmode"><select class="rw-action">${RW_ACTIONS.map(([v, l]) => `<option value="${v}"${m.action === v ? ' selected' : ''}>${l}</option>`).join('')}</select></td>
+      <td class="cellmode"><select class="rw-action">${rwActionOptions(m.action)}</select></td>
       <td class="cellon"><input class="rw-enabled" type="checkbox" ${m.enabled !== false ? 'checked' : ''} /></td>
       <td><button class="act ghost rw-del" title="убрать награду">🗑</button></td>
-    </tr>`).join('') || '<tr><td colspan="4" class="hint">наград нет — добавь ниже (название должно совпадать с наградой на Twitch)</td></tr>';
+    </tr>`);
 }
 
 function collectRedemptions() {
@@ -1526,8 +1622,8 @@ function collectRedemptions() {
 
 $('#rw-save').addEventListener('click', async () => {
   try {
+    // putSettings({redemptions: …}) сам перестроит таблицу этой же секции
     await putSettings({ redemptions: collectRedemptions() });
-    renderRedemptions();
     toast('Награды канала сохранены ✅');
   } catch (e) { toast(e.message, true); }
 });
@@ -1536,7 +1632,7 @@ $('#rw-add').addEventListener('click', () => {
   $('#rw-body').insertAdjacentHTML('beforeend', `
     <tr class="rw-row">
       <td class="cellresp"><input class="rw-name" placeholder="${esc($('#rw-add-name').value.trim() || 'заказать песню')}" maxlength="100" /></td>
-      <td class="cellmode"><select class="rw-action">${RW_ACTIONS.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select></td>
+      <td class="cellmode"><select class="rw-action">${rwActionOptions('song')}</select></td>
       <td class="cellon"><input class="rw-enabled" type="checkbox" checked /></td>
       <td><button class="act ghost rw-del">🗑</button></td>
     </tr>`);
@@ -1816,6 +1912,7 @@ const WOD_OX = 110; // зона виджета в сцене редактора
 const WOD_OY = 45;
 
 function wodPush() {
+  editorDirtyOn('wod'); // №16: жест изменения черновика — F5 предупредит
   wodHist.push(JSON.stringify(wodEd.objects));
   if (wodHist.length > 60) wodHist.shift();
   wodRedoStack.length = 0;
@@ -2388,6 +2485,7 @@ $('#wod-enabled').addEventListener('change', async () => {
 $('#wod-save').addEventListener('click', async () => {
   try {
     await putSettings({ wordOfDay: { enabled: $('#wod-enabled').checked, corner: $('#wod-corner').value, objects: wodEd.objects } });
+    editorDirtyOff('wod'); // черновик стал сохранением (№16)
     toast('«Слово дня» сохранено ✅');
     loadWordOfDayCurrent();
   } catch (e) { toast(e.message, true); }
@@ -2489,6 +2587,7 @@ const DT_OX = 110; // зона виджета в сцене редактора
 const DT_OY = 45;
 
 function dtPush() {
+  editorDirtyOn('dt'); // №16: жест изменения черновика — F5 предупредит
   dtHist.push(JSON.stringify(dtEd.objects));
   if (dtHist.length > 60) dtHist.shift();
   dtRedoStack.length = 0;
@@ -2955,6 +3054,7 @@ $('#dt-widget-reset').addEventListener('click', () => {
 $('#dt-save-layout').addEventListener('click', async () => {
   try {
     await putSettings({ donaTimer: { enabled: $('#dt-enabled').checked, objects: dtEd.objects } });
+    editorDirtyOff('dt'); // черновик стал сохранением (№16)
     toast('Раскладка таймера сохранена ✅');
   } catch (e) { toast(e.message, true); }
 });
@@ -3097,8 +3197,12 @@ function whEdNorm(o = {}) {
   return objects;
 }
 
-/** Объекты редактора → настройки оверлея (whOverlay — источник правды для сохранения). */
-function whSync() {
+/** Объекты редактора → настройки оверлея (whOverlay — источник правды для сохранения).
+ * markDirty=false — вызов из НЕ-жестов: тумблер «вкл» и сама кнопка «Сохранить»
+ * не должны поднимать метку «грязи» (№16). Все остальные вызовы (двигания,
+ * правки свойств, undo/redo — идут через этот же whSync) — поднимают. */
+function whSync(markDirty = true) {
+  if (markDirty) editorDirtyOn('wh');
   const wheel = whEd.find((x) => x.type === 'wheel');
   const text = whEd.find((x) => x.type === 'text');
   const images = whEd.filter((x) => x.type === 'image');
@@ -3342,7 +3446,7 @@ const whEngine = EditorEngine.create({
           <div class="am-sound-row"><span class="hint">углы</span><input type="number" id="whp-radius" min="0" max="120" value="${o.radius || 0}" style="width:56px" /></div>
         </label>
         <label>картинка <select id="whp-img"></select></label>
-        <div class="am-sound-row"><input type="file" id="whp-img-file" accept="image/png,image/jpeg,image/webp/image/gif,image/svg+xml" style="max-width:220px" /><button class="act ghost" id="whp-img-up" title="загрузить и поставить сюда">⬆</button></div>`,
+        <div class="am-sound-row"><input type="file" id="whp-img-file" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml" style="max-width:220px" /><button class="act ghost" id="whp-img-up" title="загрузить и поставить сюда">⬆</button></div>`,
       bind: (o, api) => {
         const num = (id, valId, fn, valText) => {
           const elr = $(id);
@@ -3557,7 +3661,7 @@ $('#wh-body').addEventListener('wheel', (e) => {
 // тумблер «включено» применяется сразу (без «Сохранить») — F5 не вернёт старое состояние
 $('#wh-enabled').addEventListener('change', async () => {
   try {
-    whSync();
+    whSync(false); // тумблер — не жест черновика (значение сразу уезжает на сервер)
     await putSettings({ wheel: { enabled: $('#wh-enabled').checked } });
     toast($('#wh-enabled').checked ? 'Рулетка включена 🎡' : 'Рулетка выключена');
   } catch (e) { toast(e.message, true); }
@@ -3565,7 +3669,7 @@ $('#wh-enabled').addEventListener('change', async () => {
 
 $('#wh-save').addEventListener('click', async () => {
   try {
-    whSync(); // объекты редактора → в настройки оверлея
+    whSync(false); // объекты редактора → в настройки оверлея (это и есть сохранение)
     await putSettings({
       wheel: {
         enabled: $('#wh-enabled').checked,
@@ -3581,6 +3685,7 @@ $('#wh-save').addEventListener('click', async () => {
         },
       },
     });
+    editorDirtyOff('wh'); // черновик стал сохранением (№16)
     toast('Рулетка сохранена ✅');
   } catch (e) { toast(e.message, true); }
 });
@@ -4794,6 +4899,7 @@ const plpRedoStack = [];
 let plpLastPush = 0;
 
 function plpPush() {
+  editorDirtyOn('plp'); // №16: жест изменения черновика — F5 предупредит
   plpHist.push(JSON.stringify(plp.objects));
   if (plpHist.length > 60) plpHist.shift();
   plpRedoStack.length = 0;
@@ -5374,6 +5480,7 @@ $('#plp-template').addEventListener('click', () => {
 $('#plp-save').addEventListener('click', async () => {
   try {
     await putSettings({ songs: { playerCfg: { v: 2, objects: plp.objects } } });
+    editorDirtyOff('plp'); // черновик стал сохранением (№16)
     toast('Раскладка сохранена — открытый плеер в OBS обновится сразу ✅');
   } catch (e) { toast(e.message, true); }
 });
@@ -5434,6 +5541,7 @@ function asoNorm(raw) {
 function asoK() { const s = $('#aso-stage'); return s ? s.clientWidth / 1920 : 0.25; }
 
 function asoPush() {
+  editorDirtyOn('aso'); // №16: жест изменения черновика — F5 предупредит
   asoHist.push(JSON.stringify(aso.objects));
   if (asoHist.length > 60) asoHist.shift();
   asoRedoStack.length = 0;
@@ -5598,7 +5706,6 @@ function asoRenderProps() {
   let html = `
     ${row('прозрачность', `<input type="range" id="aso-op" min="0" max="100" value="${o.opacity}" /><span class="hint" id="aso-op-val">${o.opacity}%</span>`)}
     <p class="hint">размер — ручкой ↘ в превью</p>
-    ${row('прозрачность', `<input type="range" id="aso-op" min="0" max="100" value="${o.opacity}" /><span class="hint" id="aso-op-val">${o.opacity}%</span></div>`)}
     <div class="rp-row">
       <label class="hint">слой:</label>
       <button class="act ghost" id="aso-zup" title="поднять">▲</button>
@@ -5908,6 +6015,7 @@ $('#aso-image-file').addEventListener('change', async () => {
 $('#aso-widget-save').addEventListener('click', async () => {
   try {
     await putSettings({ shoutoutOverlay: { v: 1, duration: Number($('#aso-duration').value) || 10, objects: aso.objects } });
+    editorDirtyOff('aso'); // черновик стал сохранением (№16)
     toast('Раскладка виджета шатаута сохранена ✅');
   } catch (e) { toast(e.message, true); }
 });
@@ -6742,6 +6850,7 @@ $('#da-save').addEventListener('click', async () => {
   if (!list.some((x) => x.id === a.id)) list.push(a);
   try {
     await putSettings({ donateAlerts: { alerts: list } });
+    editorDirtyOff('da'); // черновик стал сохранением (№16)
     toast('Алерт сохранён ✅');
     $('#da-editor-title').textContent = `✏️ Редактор алерта — ${a.name}`;
     daRender();
@@ -6844,7 +6953,7 @@ const daEngine = EditorEngine.create({
   props: $('#da-props'),
   objects: daObj.objects,
   k: daK,
-  onChange: () => {}, // черновик живёт до «💾 Сохранить»
+  onChange: () => editorDirtyOn('da'), // №16: жест движка (двигание, undo, удаление) — черновик «грязный»
   hotkeyGate: daEditorOpen,
   pasteScheduler: deferEditorInternalPaste,
   propsHint: '<p class="hint">Токены текста: {user} — ник, {amount} — сумма ₽, {message} — сообщение доната.</p>',
@@ -7041,6 +7150,17 @@ const daEngine = EditorEngine.create({
     },
   },
 });
+
+// №16: props-поля донат-редактора пишут через api.push/pushThrottled движка —
+// накрываем их своей меткой «грязи» (bind зовёт методы по объекту api, поэтому
+// подмена свойства видна и ему); кнопки виджета зовут daEngine.push напрямую —
+// им достаётся та же обёртка
+{
+  const pushRaw = daEngine.push.bind(daEngine);
+  const pushThrRaw = daEngine.pushThrottled.bind(daEngine);
+  daEngine.push = () => { editorDirtyOn('da'); pushRaw(); };
+  daEngine.pushThrottled = () => { editorDirtyOn('da'); pushThrRaw(); };
+}
 
 // ---------- экспорт / импорт ----------
 
