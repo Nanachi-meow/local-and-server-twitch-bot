@@ -11,7 +11,8 @@
  *
  *  Виджет подключается КОНФИГОМ (см. templates/editor/README.md):
  *    EditorEngine.create({ stage, chips, props, objects, k, onChange,
- *      hotkeyGate, onDblclick, types: { <имя>: { label, render, props,
+ *      hotkeyGate, onDblclick, chipText, zone, pasteScheduler, propsHint,
+ *      types: { <имя>: { label, render, props,
  *      bind, resize, handles, copyable } } })
  *
  *  Тип объекта:
@@ -25,8 +26,18 @@
  *    handles: [{ selector, drag(o, api, ev) }] — свои хэндлы прямо в объекте
  *    copyable             — можно ли копировать/вырезать (default true)
  *  api для хуков: k, selected(), scenes(ev)->{sx,sy}, dx(ev), dy(ev),
- *    rerender(), refreshProps(), push(), pushThrottled(), changed(),
- *    hint(text) — бейдж-подсказка над объектом на время жеста
+ *    rerender(), refreshProps(), refreshChipText(), push(), pushThrottled(),
+ *    changed(), hint(text) — бейдж-подсказка над объектом на время жеста
+ *
+ *  chipText(o) → html — своя подпись чипа (вместо движковой «label + имя
+ *    картинки»); api.refreshChipText() обновляет её у выделенных чипов
+ *    ТОЧЕЧНО — без пересборки Props, фокус поля жив (паттерн
+ *    dtChipText/wodChipText из app.js).
+ *
+ *  zone: { ox, oy, w, h, label? } — опц.: сцена с внутренней виджет-зоной
+ *    (таймер донатона / слово дня). Координаты объектов локальны зоне:
+ *    рендер прибавляет ox/oy, клампы драга/ресайза и оси магнита — из зоны.
+ *    Без zone поведение прежнее (1920×1080, клампы -500..2500, оси 960/540).
  * ═══════════════════════════════════════════════════════════════════════════ */
 window.EditorEngine = (() => {
   const SNAP = 14; // зона магнита, px сцены
@@ -35,6 +46,7 @@ window.EditorEngine = (() => {
     const stage = cfg.stage;
     if (!stage) throw new Error('EditorEngine: нет stage');
     const types = cfg.types || {};
+    const zone = cfg.zone || null; // { ox, oy, w, h, label? } — виджет-зона в сцене
     const el = (sel) => document.querySelector(sel);
     const chipsEl = cfg.chips;
     const propsEl = cfg.props;
@@ -90,14 +102,26 @@ window.EditorEngine = (() => {
     function render() {
       const kk = k();
       stage.innerHTML = '';
+      // зона виджета (сцены dt/wod): рисуем ориентир до объектов — координаты
+      // объектов локальны зоне, прибавляем ox/oy
+      if (zone) {
+        const z = document.createElement('div');
+        z.className = 'plp-widget-zone';
+        z.style.left = `${zone.ox * kk}px`;
+        z.style.top = `${zone.oy * kk}px`;
+        z.style.width = `${zone.w * kk}px`;
+        z.style.height = `${zone.h * kk}px`;
+        if (zone.label) z.dataset.label = zone.label;
+        stage.appendChild(z);
+      }
       const sorted = objects.map((o, i) => ({ o, i })).sort((a, b) => (a.o.z ?? 0) - (b.o.z ?? 0));
       for (const { o, i } of sorted) {
         const t = typeOf(o);
         const div = document.createElement('div');
         div.className = `plp-obj plp-${o.type}${selSet.has(i) ? ' sel' : ''}`;
         div.dataset.i = i;
-        div.style.left = `${o.x * kk}px`;
-        div.style.top = `${o.y * kk}px`;
+        div.style.left = `${(zone ? zone.ox + o.x : o.x) * kk}px`;
+        div.style.top = `${(zone ? zone.oy + o.y : o.y) * kk}px`;
         div.style.width = `${Math.max(4, o.w) * kk}px`;
         div.style.height = `${Math.max(4, o.h) * kk}px`;
         div.style.opacity = String(Math.max(0, Math.min(1, (o.opacity ?? 100) / 100)));
@@ -127,8 +151,9 @@ window.EditorEngine = (() => {
     // ---------- магнит ----------
     function targetsFor(excludeSet) {
       const others = objects.filter((_, j) => !excludeSet.has(j));
-      const flatX = [{ pos: 960, kind: 'scene' }];
-      const flatY = [{ pos: 540, kind: 'scene' }];
+      // ось «сцены»: центр зоны для виджет-зон (как у dt/wod), ось 1920×1080 — для сцен остальных редакторов
+      const flatX = [{ pos: zone ? zone.w / 2 : 960, kind: 'scene' }];
+      const flatY = [{ pos: zone ? zone.h / 2 : 540, kind: 'scene' }];
       for (const t of others) {
         flatX.push({ pos: t.x, kind: 'obj' }, { pos: t.x + t.w / 2, kind: 'obj' }, { pos: t.x + t.w, kind: 'obj' });
         flatY.push({ pos: t.y, kind: 'obj' }, { pos: t.y + t.h / 2, kind: 'obj' }, { pos: t.y + t.h, kind: 'obj' });
@@ -151,13 +176,13 @@ window.EditorEngine = (() => {
       if (guideV) {
         const g = document.createElement('div');
         g.className = `plp-guide plp-guide-v ${guideV.kind === 'scene' ? 'plp-g-scene' : 'plp-g-obj'}`;
-        g.style.left = `${guideV.pos * kk}px`;
+        g.style.left = `${((zone ? zone.ox : 0) + guideV.pos) * kk}px`;
         stage.appendChild(g);
       }
       if (guideH) {
         const g = document.createElement('div');
         g.className = `plp-guide plp-guide-h ${guideH.kind === 'scene' ? 'plp-g-scene' : 'plp-g-obj'}`;
-        g.style.top = `${guideH.pos * kk}px`;
+        g.style.top = `${((zone ? zone.oy : 0) + guideH.pos) * kk}px`;
         stage.appendChild(g);
       }
     }
@@ -273,10 +298,14 @@ window.EditorEngine = (() => {
         guideH = gy ? gy.target : null;
         const shiftX = (gx ? gx.shift : 0);
         const shiftY = (gy ? gy.shift : 0);
+        // клампы драга: у виджет-зоны — не дальше зоны минус/плюс её отступ (как было у dt/wod),
+        // у обычных сцен — прежние границы -500..2500
+        const mx0 = zone ? -zone.ox : -500, mx1 = zone ? zone.w + zone.ox : 2500;
+        const my0 = zone ? -zone.oy : -500, my1 = zone ? zone.h + zone.oy : 2500;
         for (const [i, s] of starts) {
           const o = objects[i];
-          o.x = Math.round(Math.max(-500, Math.min(2500, s.x + dx + shiftX)));
-          o.y = Math.round(Math.max(-500, Math.min(2500, s.y + dy + shiftY)));
+          o.x = Math.round(Math.max(mx0, Math.min(mx1, s.x + dx + shiftX)));
+          o.y = Math.round(Math.max(my0, Math.min(my1, s.y + dy + shiftY)));
         }
       } else if (mode === 'resize') {
         const o = objects[idx];
@@ -284,8 +313,11 @@ window.EditorEngine = (() => {
         const t = typeOf(o);
         if (t?.resize) t.resize(o, s, dx, dy);
         else {
-          o.w = Math.round(Math.max(20, Math.min(2500, s.w + dx)));
-          o.h = Math.round(Math.max(20, Math.min(2500, s.h + dy)));
+          // клампы ресайза по умолчанию: виджет-зона — чуть шире зоны, обычная сцена — 2500
+          const mw = zone ? zone.w + 200 : 2500;
+          const mh = zone ? zone.h + 200 : 2500;
+          o.w = Math.round(Math.max(20, Math.min(mw, s.w + dx)));
+          o.h = Math.round(Math.max(20, Math.min(mh, s.h + dy)));
         }
       }
       changed();
@@ -303,8 +335,9 @@ window.EditorEngine = (() => {
         } else if (band && (band.w > 3 || band.h > 3)) {
           if (!bandShift) selSet.clear();
           const kk = k();
+          const OX = zone ? zone.ox : 0, OY = zone ? zone.oy : 0;
           for (const [i, o] of objects.entries()) {
-            const r = { x: o.x * kk, y: o.y * kk, w: o.w * kk, h: o.h * kk };
+            const r = { x: (OX + o.x) * kk, y: (OY + o.y) * kk, w: o.w * kk, h: o.h * kk };
             if (r.x < band.x + band.w && r.x + r.w > band.x && r.y < band.y + band.h && r.y + r.h > band.y) selSet.add(i);
           }
           if (selSet.size) sel = [...selSet].at(-1);
@@ -334,12 +367,26 @@ window.EditorEngine = (() => {
     propsEl?.addEventListener('pointerdown', pushThrottled);
 
     // ---------- чипсы ----------
+    function chipLabel(o) {
+      // своя подпись чипа (виджет сам экранирует свои вставки) — или движковый дефолт
+      if (cfg.chipText) return cfg.chipText(o);
+      const t = typeOf(o);
+      return `${t?.label ?? o.type}${o.type === 'image' && o.image ? ` · ${o.image}` : ''}`;
+    }
     function renderChips() {
       if (!chipsEl) return;
-      chipsEl.innerHTML = objects.map((o, i) => {
-        const t = typeOf(o);
-        return `<span class="chip${selSet.has(i) ? ' sel' : ''}" data-i="${i}">${t?.label ?? o.type}${o.type === 'image' && o.image ? ` · ${o.image}` : ''}</span>`;
-      }).join('') || '<span class="hint">объектов нет</span>';
+      chipsEl.innerHTML = objects.map((o, i) =>
+        `<span class="chip${selSet.has(i) ? ' sel' : ''}" data-i="${i}">${chipLabel(o)}</span>`
+      ).join('') || '<span class="hint">объектов нет</span>';
+    }
+    // точечное обновление подписи выделенных чипов — без пересборки Props (фокус жив;
+    // паттерн dtChipText/wodChipText из app.js)
+    function refreshChipText() {
+      if (!chipsEl) return;
+      for (const chip of chipsEl.querySelectorAll('.chip[data-i]')) {
+        const i = Number(chip.dataset.i);
+        if (selSet.has(i)) chip.innerHTML = chipLabel(objects[i]);
+      }
     }
     chipsEl?.addEventListener('click', (e) => {
       const chip = e.target.closest('.chip[data-i]');
@@ -485,6 +532,7 @@ window.EditorEngine = (() => {
       rerender: () => { render(); renderProps(); },
       renderOnly: render,
       renderProps,
+      refreshChipText,
       push, pushThrottled, changed,
       setHint, clearHint,
       select: (i) => { selSet.clear(); if (objects[i]) selSet.add(i); sel = i; render(); renderProps(); },

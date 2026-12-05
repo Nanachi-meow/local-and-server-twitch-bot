@@ -368,6 +368,17 @@ input[type='number']::-webkit-outer-spin-button { -webkit-appearance: none; marg
 .plp-guide-h { left: 0; right: 0; height: 0; border-top: 1px dashed #3b82f6; }
 .plp-guide-v.plp-g-obj { border-left-color: #f59e0b; }
 .plp-guide-h.plp-g-obj { border-top-color: #f59e0b; }
+/* виджет-зона в сценах редакторов (EditorEngine: dt/wod): ориентир, не объект;
+   подпись — через data-label движка (attr() в content) */
+.plp-widget-zone {
+  position: absolute; border: 1px dashed var(--accent); border-radius: 8px;
+  pointer-events: none; opacity: .5;
+}
+.plp-widget-zone::after {
+  content: attr(data-label);
+  position: absolute; top: 2px; left: 8px;
+  font-size: 10px; color: var(--accent); opacity: .9;
+}
 
 /* рамка выделения «как на рабочем столе»
    общий класс: движковые редакторы (wh, da) создают рамку EditorEngine'ом по class="plp-band",
