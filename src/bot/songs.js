@@ -341,12 +341,14 @@ export class SongsManager {
  *   • в таблице наград канала (Награды → маппинги) ей назначено действие «song».
  * Раньше маппинги со действие song игнорировались — покупки награды молча
  * пропадали, если в музыке стоял способ «командой».
+ * Режим награды: 'reward' (только наградой) | 'both' (наградой и командой) —
+ * в обоих совпадение по имени заказывает трек; 'command' награду по имени игнорирует.
  * Возвращает 'mode' | 'mapping' | null (источник совпадения — для логов).
  */
 export function songRewardSource(songsCfg, rewardTitle, mappingAction) {
   const evReward = String(rewardTitle ?? '').trim().toLowerCase();
   if (!evReward) return null;
-  if (songsCfg?.requestMode === 'reward'
+  if ((songsCfg?.requestMode === 'reward' || songsCfg?.requestMode === 'both')
     && String(songsCfg?.rewardName ?? '').trim().toLowerCase() === evReward) return 'mode';
   if (mappingAction === 'song') return 'mapping';
   return null;

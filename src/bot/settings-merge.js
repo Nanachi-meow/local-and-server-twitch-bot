@@ -34,7 +34,13 @@ export function mergeSongs(cur, a, ctx = {}, warnings = []) {
   if (a.volume !== undefined) cur.volume = Math.max(0, Math.min(100, Math.round(Number(a.volume) || 0)));
   if (a.nowTemplate !== undefined) cur.nowTemplate = String(a.nowTemplate).slice(0, 200);
   // способ заказов + ограничения + доступ
-  if (a.requestMode !== undefined) cur.requestMode = a.requestMode === 'reward' ? 'reward' : 'command';
+  // способ приёма заказов: command | reward | both (наградой и командой).
+  // Мусор не применяется и НЕ молча превращается в дефолт — прежнее значение
+  // живых настроек остаётся, конфликт уходит в warnings (как с commandName).
+  if (a.requestMode !== undefined) {
+    if (['command', 'reward', 'both'].includes(a.requestMode)) cur.requestMode = a.requestMode;
+    else warnings.push(`Способ заказов «${a.requestMode}» не принят: оставлен прежний (${cur.requestMode ?? 'command'})`);
+  }
   if (a.rewardName !== undefined) cur.rewardName = String(a.rewardName).trim().slice(0, 100);
   // имя команды заказа: буквы/цифры/_/-, без конфликтов с другими встроенными и кастомными.
   // «музыка» — исключение: заказу разрешено закрыть это имя тенью (матчер ремапит

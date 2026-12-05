@@ -279,7 +279,7 @@ async function onWheelRedemption(event) {
 /**
  * Заказ музыки через награду канала.
  * Награда считается заказом музыки, если она совпала с настройкой
- * «заказ наградой» (settings.songs.requestMode === 'reward', имя совпало)
+ * «заказ наградой» (settings.songs.requestMode === 'reward' || 'both', имя совпало)
  * ИЛИ в таблице наград канала ей назначено действие «song» (маппинги).
  * Заказ не прошёл (чс/лимиты/доступ) — редемпция отменяется, Twitch возвращает баллы.
  * Нужен токен стримера со скоупом channel:manage:redemptions (иначе вернётся 403 — просто запишем в лог).
@@ -292,7 +292,9 @@ async function onSongRedemption(event) {
   const { parseVideoId, requestAllowed, cancelRedemption, songRewardSource } = await import('./bot/songs.js');
   const source = songRewardSource(scfg, evReward, mappingAction);
   if (!source) return;
-  if (source === 'mapping' && scfg.requestMode !== 'reward') {
+  // лог-подсказка только когда способ «командой»: в 'reward'/'both' награда —
+  // ожидаемый канал заказов, а маппинг просто дублирует имя
+  if (source === 'mapping' && scfg.requestMode === 'command') {
     logSystem(`Награда «${evReward}» заказана музыкой по маппингу наград (способ заказов в музыке — командой)`, 'info');
   }
 

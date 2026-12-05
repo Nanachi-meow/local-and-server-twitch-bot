@@ -4325,11 +4325,12 @@ async function loadSongsTab() {
   sgSetSvcDown(false);
 }
 
-/** видимость полей зависит от способа заказов: награда — имя, команда — кулдаун */
+/** видимость полей зависит от способа заказов: награда — имя, команда — кулдаун;
+ * 'both' («наградой и командой») включает оба канала — показываем оба поля */
 function sgSyncModeRows() {
   const mode = $('#sg-mode').value;
-  $('#sg-reward-row').classList.toggle('hidden', mode !== 'reward');
-  $('#sg-cd-row').classList.toggle('hidden', mode !== 'command');
+  $('#sg-reward-row').classList.toggle('hidden', mode !== 'reward' && mode !== 'both');
+  $('#sg-cd-row').classList.toggle('hidden', mode !== 'command' && mode !== 'both');
 }
 $('#sg-mode').addEventListener('change', sgSyncModeRows);
 

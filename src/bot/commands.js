@@ -782,7 +782,8 @@ export class CommandEngine {
           if (!engine.songs) { await engine.say(session, 'Плеер не настроен'); return; }
           const cfg = engine.songs.cfg();
           if (!cfg.enabled) { await engine.say(session, 'Музыка сейчас выключена 🎵❌'); return; }
-          // способ приёма заказов: только через награду канала
+          // способ приёма заказов: редирект только при чистом 'reward';
+          // 'command' и 'both' ('наградой и командой') пускают команду дальше
           if (cfg.requestMode === 'reward') {
             const rn = cfg.rewardName || 'заказать песню';
             await engine.say(session, `Заказы музыки — через награду канала «${rn}» за баллы 🎵`);
@@ -1312,7 +1313,7 @@ export function loadSettings() {
         perUser: 2,      // максимум треков юзера в очереди подряд
         volume: 60,      // громкость плеера (0–100) — применяется в /music
         nowTemplate: '♪ {title} — заказал {by}', // что показывать на оверлее
-        requestMode: 'command', // 'command' (через !ср) | 'reward' (наградой за баллы)
+        requestMode: 'command', // 'command' (через !ср) | 'reward' (наградой за баллы) | 'both' (наградой и командой)
         rewardName: '',        // название награды-заказа (для requestMode='reward')
         commandCooldown: 0,    // сек между заказами одного зрителя (0 = без кулдауна)
         commandName: 'ср',     // имя команды заказа — меняется в панели (синоим «ср»)

@@ -432,6 +432,22 @@ ok('музыка: режим награды — команда перенапр�
 songsSettings.songs.requestMode = 'command';
 songsSettings.songs.rewardName = '';
 
+// режим 'both' («наградой и командой»): оба канала заказов работают ОДНОВРЕМЕННО —
+// командный гейт не редиректит, наградный принимает по имени награды
+ok('музыка: both — награда по имени заказывает трек',
+  songRewardSource({ requestMode: 'both', rewardName: 'заказать песню' }, 'ЗАКАЗАТЬ ПЕСНЮ', null) === 'mode');
+ok('музыка: both — чужая награда без song-маппинга — игнор',
+  songRewardSource({ requestMode: 'both', rewardName: 'заказать песню' }, 'колесо', null) === null);
+ok('музыка: command — награда по-прежнему игнорируется (как раньше)',
+  songRewardSource({ requestMode: 'command', rewardName: 'заказать песню' }, 'ЗАКАЗАТЬ ПЕСНЮ', null) === null);
+songsSettings.songs.requestMode = 'both';
+const bothBefore = sent.length;
+await engine.handleChatMessage({ userId: '61', login: 'bothgirl', displayName: 'BothGirl', text: '!ср https://youtu.be/bth44455512', badges: [] });
+ok('музыка: both — команда заказывает (без редиректа «через награду»)',
+  sent.length > bothBefore && !sent.at(-1).includes('через награду')
+  && (sent.at(-1).includes('в очереди') || sent.at(-1).includes('включаю сейчас')));
+songsSettings.songs.requestMode = 'command';
+
 // возврат баллов: отмена редемпции через helix стримера
 const refundCalls = [];
 const fakeBcHelixRefund = {
@@ -2748,6 +2764,20 @@ ok('obs: ошибка переключения подсказывает дост
   mergeSongs(mgWarnCur, { commandName: 'трек' }, { builtins: {}, customNames: [] }, mgWarns);
   ok('слёт музыки: свободное имя команды применяется', mgWarnCur.commandName === 'трек' && mgWarns.length === 1);
 
+  // requestMode: 'command' | 'reward' | 'both'; мусор не применяется молча —
+  // прежнее значение живых настроек остаётся, конфликт уходит в warnings
+  const mgModeWarns = [];
+  const mgModeCur = { requestMode: 'reward', rewardName: 'заказать песню' };
+  mergeSongs(mgModeCur, { requestMode: 'both' }, {}, mgModeWarns);
+  ok('слёт музыки: requestMode «both» применяется', mgModeCur.requestMode === 'both' && mgModeWarns.length === 0);
+  mergeSongs(mgModeCur, { requestMode: 'мусор' }, {}, mgModeWarns);
+  ok('слёт музыки: мусорный requestMode не применяется — прежний остаётся, warning честный',
+    mgModeCur.requestMode === 'both' && mgModeWarns.length === 1);
+  mergeSongs(mgModeCur, { requestMode: 'command' }, {}, mgModeWarns);
+  mergeSongs(mgModeCur, { requestMode: 'reward' }, {}, mgModeWarns);
+  ok('слёт музыки: command/reward проходят валидацию как раньше',
+    mgModeCur.requestMode === 'reward' && mgModeWarns.length === 1);
+
   // 3) остальные секции: тонкий патч одного поля не рушит остальное
   const mgDt = { enabled: false, baseMinutes: 120, label: 'старый лейбл', accent: '#123456', objects: [{ id: 'o1', type: 'clock', x: 5 }] };
   mergeDonaTimer(mgDt, { enabled: true });
@@ -2793,6 +2823,12 @@ ok('obs: ошибка переключения подсказывает дост
   const reUser = loadSettings();
   const keptUser = Object.entries(userS).every(([k, v]) => JSON.stringify(reUser.songs[k]) === JSON.stringify(v));
   ok('слёт музыки: юзерские значения не сбрасываются дефолтами при загрузке', keptUser);
+
+  // requestMode 'both' переживает сейв полным файлом + re-read (дефолт не затирает)
+  const bothS = structuredClone(userS);
+  bothS.requestMode = 'both';
+  saveJson(SETTINGS_FILE, { ...loadSettings(), songs: bothS });
+  ok('слёт музыки: requestMode «both» переживает фейковый рестарт', loadSettings().songs.requestMode === 'both');
 
   // 5) ЧС через SongsManager (живая мутация settings.songs) + немедленный сейв,
   //    ровно как это делает server.js после blacklist-add
