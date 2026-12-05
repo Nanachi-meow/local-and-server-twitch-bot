@@ -2345,13 +2345,12 @@ function wodPaste() {
   toast(`Вставлено: ${pasted.length}`);
 }
 
-// хоткеи редакторов оверлей-вкладки (dt = таймер, wod = слово дня; рулетку wh
-// ведёт EditorEngine своим хендлером — см. hotkeyGate в её конфиге).
-// Сравниваем по e.code — физическая клавиша не зависит от раскладки: на русской
-// ctrl+z приходит с e.key='я', и старая проверка e.key==='z' молча не
-// срабатывала; e.key — запасной дубль, если code пуст. ctrl+shift+z или ctrl+y = redo.
-// Видимость честная: по развернутости <details> секции редактора —
-// offsetParent/clientWidth у закрытой секции в Chromium врут (content-visibility)
+// хоткеи редактора «Слово дня» (wod — пока самописный): сравниваем по e.code —
+// физическая клавиша не зависит от раскладки: на русской ctrl+z приходит с
+// e.key='я', и старая проверка e.key==='z' молча не срабатывала; e.key —
+// запасной дубль, если code пуст. ctrl+shift+z или ctrl+y = redo.
+// Рулетка (wh) и таймер (dt) обслуживают свои хоткеи движковыми hotkeyGate;
+// приоритеты прежние: dt > wh > wod — открытый вышел молчит
 const dtHotkeySectionOpen = (id) => Boolean(document.getElementById(id)?.closest('details')?.open);
 document.addEventListener('keydown', (e) => {
   if (!$('#tab-overlay')?.classList.contains('active')) return;
@@ -2359,19 +2358,15 @@ document.addEventListener('keydown', (e) => {
   if (!(e.ctrlKey || e.metaKey)) return;
   const key = String(e.key || '').toLowerCase();
   const is = (c, k) => e.code === c || (!e.code && key === k);
-  const dtOpen = dtHotkeySectionOpen('dt-stage');
+  const dtOpen2 = dtHotkeySectionOpen('dt-stage');
   const whOpen = dtHotkeySectionOpen('wh-stage');
   const wodOpen = dtHotkeySectionOpen('wod-stage');
-  // видимый редактор рулетки обслуживает EditorEngine (undo/redo/буфер — его
-  // hotkey-хендлер, история внутри движка): выходим, чтобы не задвоить действие
-  // и не дёрнуть чужой wodUndo. Одновременно развёрнуты dt и wh — у dt приоритет
-  // (hotkeyGate рулетки в этом случае молчит)
-  if (whOpen && !dtOpen) return;
-  if (is('KeyZ', 'z') && !e.shiftKey) { e.preventDefault(); if (dtOpen) dtUndo(); else if (wodOpen) wodUndo(); }
-  else if (is('KeyY', 'y') || (is('KeyZ', 'z') && e.shiftKey)) { e.preventDefault(); if (dtOpen) dtRedo(); else if (wodOpen) wodRedo(); }
-  else if (is('KeyC', 'c')) { e.preventDefault(); if (dtOpen) dtCopy(); else if (wodOpen) wodCopy(); }
-  else if (is('KeyX', 'x')) { e.preventDefault(); if (dtOpen) dtCopy(true); else if (wodOpen) wodCopy(true); }
-  else if (is('KeyV', 'v')) { e.preventDefault(); deferEditorInternalPaste(() => { if (dtOpen) dtPaste(); else if (wodOpen) wodPaste(); }); }
+  if (dtOpen2 || !wodOpen || whOpen) return; // dt-движок и wh-движок ведут свои; wod — здесь
+  if (is('KeyZ', 'z') && !e.shiftKey) { e.preventDefault(); wodUndo(); }
+  else if (is('KeyY', 'y') || (is('KeyZ', 'z') && e.shiftKey)) { e.preventDefault(); wodRedo(); }
+  else if (is('KeyC', 'c')) { e.preventDefault(); wodCopy(); }
+  else if (is('KeyX', 'x')) { e.preventDefault(); wodCopy(true); }
+  else if (is('KeyV', 'v')) { e.preventDefault(); deferEditorInternalPaste(wodPaste); }
 });
 
 // ---------- ctrl+v: одно нажатие = одно действие ----------
@@ -2438,15 +2433,13 @@ document.addEventListener('paste', async (e) => {
   } catch (err) { toast(err.message, true); }
 });
 
-// вставка картинки-объекта в центр сцены dt (мелкая сцена 480×170 виджета)
+// вставка картинки-объекта из системного буфера в сцену dt (мелкая сцена 480×170 виджета)
 function dtInsertClipboardImage(name) {
-  dtPush();
+  dtEngine.push();
   const zMax = Math.max(0, ...dtEd.objects.map((o) => o.z));
   dtEd.objects.push({ id: `image-${Date.now()}`, type: 'image', x: 70, y: -25, w: 340, h: 220, opacity: 100, z: zMax + 1, image: name, radius: 0, rotate: 0 });
-  dtSelIdx = dtEd.objects.length - 1;
-  dtSel = new Set([dtSelIdx]);
-  dtRenderStage();
-  dtRenderProps();
+  dtEngine.rerender();
+  dtEngine.select(dtEd.objects.length - 1);
 }
 // то же для wod (сцена 440×180)
 function wodInsertClipboardImage(name) {
@@ -2543,19 +2536,19 @@ $('#wod-reset').addEventListener('click', async () => {
 });
 
 // ---------------- ⏱ «Таймер донатона»: редактор раскладки ----------------
-// виджет по центру сверху: сцена = сам виджет 480×170 (координаты локальные)
-// типы объектов: label (надпись) / clock (часы HH:MM:SS) / footer (нижняя строка) /
-//               backdrop (подложка) / image (картинка)
+// виджет по центру сверху: сцена = сам виджет 480×170 (координаты локальные),
+// внутри карты-редактора — виджет-зона со смещением (ox,oy): движку отдаём
+// zone-конфиг, он сам сдвигает координаты, клампит по зоне и рисует ориентир.
+// Рамка/магниты/история/копипаст/слои/хоткеи — editor-engine.js; dt подключает
+// только свои типы: label / clock / footer / backdrop / image
 
 const DT_W = 480;
 const DT_H = 170;
+const DT_OX = 110; // зона виджета в сцене редактора
+const DT_OY = 45;
 
-let dtEd = { objects: [], enabled: false };
+let dtEd = { objects: [], enabled: false }; // objects — живой массив: движок держит ссылку
 const DT_TYPE_RU = { label: '🏷 надпись', clock: '⏱ часы', footer: '📝 нижняя строка', backdrop: '🟪 подложка', image: '🖼 картинка' };
-const dtHist = [];
-const dtRedoStack = [];
-let dtLastPush = 0;
-let dtClipboard = [];
 
 function dtDefault() {
   // карточка по центру сверху: подложка на весь виджет + надпись/часы/строка
@@ -2599,443 +2592,199 @@ function dtNorm(raw) {
 }
 
 function dtK() { return 1; } // виджет маленький: превью = реальный размер
-const DT_OX = 110; // зона виджета в сцене редактора
-const DT_OY = 45;
 
-function dtPush() {
-  editorDirtyOn('dt'); // №16: жест изменения черновика — F5 предупредит
-  dtHist.push(JSON.stringify(dtEd.objects));
-  if (dtHist.length > 60) dtHist.shift();
-  dtRedoStack.length = 0;
-  dtLastPush = Date.now();
+// живое превью dt: скрытые объекты — четверть прозрачности + пунктир (как в самописном)
+function dtObjAura(o, div, api) {
+  div.style.opacity = String(o.visible === false ? (o.opacity / 100) * 0.25 : o.opacity / 100);
+  div.style.borderRadius = `${o.radius * api.k()}px`;
+  div.style.transform = o.rotate ? `rotate(${o.rotate}deg)` : '';
+  div.style.outline = o.visible === false ? '2px dashed #f59e0b' : '';
+  div.title = o.visible === false ? 'скрыт (не виден на стриме)' : '';
 }
-function dtPushThrottled() { if (Date.now() - dtLastPush > 600) dtPush(); }
-function dtUndo() {
-  if (!dtHist.length) { toast('Отменять нечего'); return; }
-  dtRedoStack.push(JSON.stringify(dtEd.objects));
-  dtEd.objects = JSON.parse(dtHist.pop());
-  dtSel = new Set();
-  dtSelIdx = -1;
-  dtRenderStage();
-  dtRenderProps();
-}
-function dtRedo() {
-  if (!dtRedoStack.length) { toast('Повторять нечего'); return; }
-  dtHist.push(JSON.stringify(dtEd.objects));
-  dtEd.objects = JSON.parse(dtRedoStack.pop());
-  dtSel = new Set();
-  dtSelIdx = -1;
-  dtRenderStage();
-  dtRenderProps();
+// текстовый мок (надпись/часы/нижняя строка): стиль общий, содержимое — по типу
+function dtTextMock(o, div, api, text, centered) {
+  div.style.color = o.color || '#ffffff';
+  div.style.fontSize = `${o.fontSize * api.k()}px`;
+  if (o.fontFamily) div.style.fontFamily = o.fontFamily;
+  div.style.fontWeight = '700';
+  div.style.display = 'flex';
+  div.style.alignItems = 'center';
+  if (centered) div.style.justifyContent = 'center';
+  div.style.overflow = 'hidden';
+  div.style.whiteSpace = 'pre-wrap';
+  div.textContent = text;
 }
 
-let dtSel = new Set();
-let dtSelIdx = 0;
-
-function dtRenderStage() {
-  const stage = $('#dt-stage');
-  if (!stage) return;
-  const sorted = dtEd.objects.map((o, i) => ({ o, i })).sort((a, b) => (a.o.z ?? 0) - (b.o.z ?? 0));
-  stage.innerHTML = '<div id="dt-zone"></div>';
-  for (const { o, i } of sorted) {
-    const div = document.createElement('div');
-    div.className = `plp-obj plp-${o.type}${dtSel.has(i) ? ' sel' : ''}`;
-    div.dataset.i = i;
-    div.style.left = `${Math.round(DT_OX + o.x * dtK())}px`;
-    div.style.top = `${Math.round(DT_OY + o.y * dtK())}px`;
-    div.style.width = `${o.w * dtK()}px`;
-    div.style.height = `${o.h * dtK()}px`;
-    div.style.opacity = String(o.visible === false ? (o.opacity / 100) * 0.25 : o.opacity / 100);
-    div.style.borderRadius = `${o.radius * dtK()}px`;
-    div.style.transform = o.rotate ? `rotate(${o.rotate}deg)` : '';
-    div.style.outline = o.visible === false ? '2px dashed #f59e0b' : '';
-    div.title = o.visible === false ? 'скрыт (не виден на стриме)' : '';
-    if (o.borderWidth) div.style.border = `${o.borderWidth}px solid ${o.borderColor || '#8b5cf6'}`;
-    const fillText = o.type === 'label'
-      ? (o.text || 'стрим закончится через')
-      : o.type === 'clock'
-        ? '1:23:45'
-        : o.type === 'footer'
-          ? (o.text || 'продлить стрим: 30₽ за минуту')
-          : '';
-    if (o.type === 'label' || o.type === 'clock' || o.type === 'footer') {
-      div.style.color = o.color || '#ffffff';
-      div.style.fontSize = `${o.fontSize * dtK()}px`;
-      if (o.fontFamily) div.style.fontFamily = o.fontFamily;
-      div.style.fontWeight = '700';
-      div.style.display = 'flex';
-      div.style.alignItems = 'center';
-      div.style.justifyContent = 'center';
-      div.style.overflow = 'hidden';
-      div.style.whiteSpace = 'pre-wrap';
-      div.textContent = fillText;
-    } else if (o.type === 'backdrop') {
-      if (o.image) div.style.backgroundImage = `url(/media/${encodeURIComponent(o.image)})`;
-      else div.style.backgroundColor = o.color || '#0c0a19';
-    } else if (o.type === 'image' && o.image) {
-      div.style.backgroundImage = `url(/media/${encodeURIComponent(o.image)})`;
-    }
-    if (dtSel.size === 1 && i === dtSelIdx) {
-      const h = document.createElement('div');
-      h.className = 'plp-resize';
-      div.appendChild(h);
-    }
-    stage.appendChild(div);
-  }
-}
-
-function dtSnap(nx, ny, self) {
-  const others = dtEd.objects.filter((_, j) => !dtSel.has(j));
-  const anchorsX = [nx, nx + self.w / 2, nx + self.w];
-  const anchorsY = [ny, ny + self.h / 2, ny + self.h];
-  const targetsX = [{ pos: DT_W / 2, kind: 'scene' }, ...others.flatMap((t) => [{ pos: t.x, kind: 'obj' }, { pos: t.x + t.w / 2, kind: 'obj' }, { pos: t.x + t.w, kind: 'obj' }])];
-  const targetsY = [{ pos: DT_H / 2, kind: 'scene' }, ...others.flatMap((t) => [{ pos: t.y, kind: 'obj' }, { pos: t.y + t.h / 2, kind: 'obj' }, { pos: t.y + t.h, kind: 'obj' }])];
-  let bestX = null;
-  for (const a of anchorsX) for (const t of targetsX) {
-    const d = t.pos - a;
-    if (Math.abs(d) <= 14 && (!bestX || Math.abs(d) < Math.abs(bestX.shift))) bestX = { shift: d, target: t };
-  }
-  let bestY = null;
-  for (const a of anchorsY) for (const t of targetsY) {
-    const d = t.pos - a;
-    if (Math.abs(d) <= 14 && (!bestY || Math.abs(d) < Math.abs(bestY.shift))) bestY = { shift: d, target: t };
-  }
-  return { x: nx + (bestX ? bestX.shift : 0), y: ny + (bestY ? bestY.shift : 0), guides: { v: bestX ? bestX.target : null, h: bestY ? bestY.target : null } };
-}
-
-function dtGuides({ v, h }) {
-  $('#dt-guide-v')?.remove();
-  $('#dt-guide-h')?.remove();
-  if (!v && !h) return;
-  const stage = $('#dt-stage');
-  if (v) {
-    const g = document.createElement('div');
-    g.id = 'dt-guide-v';
-    g.className = `plp-guide plp-guide-v ${v.kind === 'scene' ? 'plp-g-scene' : 'plp-g-obj'}`;
-    g.style.left = `${DT_OX + v.pos * dtK()}px`;
-    stage.appendChild(g);
-  }
-  if (h) {
-    const g = document.createElement('div');
-    g.id = 'dt-guide-h';
-    g.className = `plp-guide plp-guide-h ${h.kind === 'scene' ? 'plp-g-scene' : 'plp-g-obj'}`;
-    g.style.top = `${DT_OY + h.pos * dtK()}px`;
-    stage.appendChild(g);
-  }
-}
-
-// текст чипа в списке объектов dt: тот же формат, что и в dtRenderProps
-function dtChipHtml(i) {
-  const o = dtEd.objects[i];
-  if (!o) return '';
-  return `${o.visible === false ? '🚫 ' : ''}${DT_TYPE_RU[o.type] ?? o.type}${(o.type === 'label' || o.type === 'footer') && o.text ? ` · ${esc(o.text.slice(0, 14))}` : ''}`;
-}
-// точечное обновление текста чипа выделенного объекта — без пересборки Props
-function dtChipText() {
-  const chips = $('#dt-objects');
-  if (!chips) return;
-  for (const chip of chips.querySelectorAll('.chip[data-i]')) {
-    const i = Number(chip.dataset.i);
-    if (dtSel.has(i)) chip.innerHTML = dtChipHtml(i);
-  }
-}
-
-function dtRenderProps() {
-  const chips = $('#dt-objects');
-  const props = $('#dt-props');
-  if (!chips || !props) return;
-  chips.innerHTML = dtEd.objects.map((o, i) =>
-    `<span class="chip${dtSel.has(i) ? ' sel' : ''}" data-i="${i}">${dtChipHtml(i)}</span>`
-  ).join('');
-  if (!dtSel.size) {
-    props.innerHTML = '<p class="hint">Клик — выделить · shift+клик — несколько · рамка по пустому месту · ctrl+z/y/c/x/v. «Часы» тикают сами — тут только стиль.</p>';
-    return;
-  }
-  if (dtSel.size > 1) {
-    props.innerHTML = `
-      <p class="hint">выделено: ${dtSel.size} — тащатся вместе</p>
-      <div class="rp-row">
-        <button class="act ghost" id="dted-zup">▲ слой</button>
-        <button class="act ghost" id="dted-zdown">▼ слой</button>
-        <button class="act ghost" id="dted-del">🗑 удалить выбранное</button>
-      </div>`;
-    $('#dted-zup').addEventListener('click', () => { for (const i of dtSel) dtEd.objects[i].z = Math.min(30, dtEd.objects[i].z + 1); dtRenderStage(); dtRenderProps(); });
-    $('#dted-zdown').addEventListener('click', () => { for (const i of dtSel) dtEd.objects[i].z = Math.max(0, dtEd.objects[i].z - 1); dtRenderStage(); dtRenderProps(); });
-    $('#dted-del').addEventListener('click', () => {
-      dtPush();
-      dtEd.objects = dtEd.objects.filter((_, i) => !dtSel.has(i));
-      dtSel = new Set();
-      dtSelIdx = -1;
-      dtRenderStage();
-      dtRenderProps();
-    });
-    return;
-  }
-  const o = dtEd.objects[dtSelIdx];
-  if (!o) { props.innerHTML = ''; return; }
-  const row = (label, html) => `<label>${label}<div class="am-sound-row">${html}</div></label>`;
-  let html = `
-    <label class="hint"><input type="checkbox" id="dted-visible" ${o.visible === false ? '' : 'checked'} /> видимый на стриме</label>
-    ${row('прозрачность', `<input type="range" id="dted-op" min="0" max="100" value="${o.opacity}" /><span class="hint" id="dted-op-val">${o.opacity}%</span>`)}
-    ${row('поворот', `<input type="range" id="dted-rot" min="-15" max="15" value="${o.rotate}" /><span class="hint" id="dted-rot-val">${o.rotate}°</span>`)}
-    <div class="rp-row">
-      <label class="hint">слой:</label>
-      <button class="act ghost" id="dted-zup" title="поднять">▲</button>
-      <span class="hint">z=${o.z}</span>
-      <button class="act ghost" id="dted-zdown" title="опустить">▼</button>`;
-  if (o.type === 'label' || o.type === 'clock' || o.type === 'footer') {
-    html += row('текст', `<span class="hint">цвет</span><input type="color" id="dted-color" value="${esc(o.color || '#ffffff')}" /><span class="hint">шрифт</span><input type="number" id="dted-fs" min="10" max="120" value="${o.fontSize}" style="width:56px" />`);
-    html += row('семейство шрифта', `<select id="dted-font" style="max-width:260px">${fontOptions(o.fontFamily)}</select>`);
-  }
-  if (o.type === 'label' || o.type === 'footer') {
-    html += `<label>надпись <input type="text" id="dted-text" class="wide" maxlength="60" value="${esc(o.text || '')}" /></label>`;
-  }
-  if (o.type === 'clock') {
-    html += '<p class="hint">Время подставляется само: HH:MM:SS (часы — только если больше часа).</p>';
-  }
-  html += row('закругление', `<input type="number" id="dted-radius" min="0" max="120" value="${o.radius}" style="width:56px" />`);
-  html += row('грань (обводка)', `<span class="hint">цвет</span><input type="color" id="dted-bcolor2" value="${esc(o.borderColor || '#8b5cf6')}" /><span class="hint">толщ</span><input type="range" id="dted-bw" min="0" max="12" value="${o.borderWidth}" style="width:90px" /><span class="hint" id="dted-bw-val">${o.borderWidth}px</span>`);
-  if (o.type === 'backdrop' || o.type === 'image') {
-    html += o.type === 'backdrop' ? `<label>цвет <input type="color" id="dted-bcolor" value="${esc(o.color || '#0c0a19')}" style="width:46px" /></label>` : '';
-    html += `<label>картинка <select id="dted-img"></select></label>
-      <div class="am-sound-row"><input type="file" id="dted-img-file" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml" style="max-width:220px" /><button class="act ghost" id="dted-img-up">⬆</button></div>`;
-  }
-  html += `<button class="act ghost" id="dted-del">🗑 Удалить объект</button></div>`;
-  props.innerHTML = html;
-
-  $('#dted-visible')?.addEventListener('change', () => { dtPushThrottled(); o.visible = $('#dted-visible').checked; dtRenderStage(); });
-  $('#dted-font')?.addEventListener('change', () => { o.fontFamily = $('#dted-font').value; dtRenderStage(); });
-  $('#dted-op').addEventListener('input', () => {
-    o.opacity = Number($('#dted-op').value);
-    $('#dted-op-val').textContent = `${o.opacity}%`;
-    dtRenderStage();
-  });
-  $('#dted-rot').addEventListener('input', () => {
-    o.rotate = Number($('#dted-rot').value);
-    $('#dted-rot-val').textContent = `${o.rotate}°`;
-    dtRenderStage();
-  });
-  $('#dted-zup').addEventListener('click', () => { o.z = Math.min(30, o.z + 1); dtRenderStage(); dtRenderProps(); });
-  $('#dted-zdown').addEventListener('click', () => { o.z = Math.max(0, o.z - 1); dtRenderStage(); dtRenderProps(); });
-  $('#dted-color')?.addEventListener('input', () => { o.color = $('#dted-color').value; dtRenderStage(); });
-  $('#dted-fs')?.addEventListener('pointerdown', dtPushThrottled);
-  $('#dted-fs')?.addEventListener('input', () => { o.fontSize = Number($('#dted-fs').value) || 22; dtRenderStage(); });
-  // «надпись»: на каждый символ — только превью + текст чипа; полный ре-рендер Props
-  // уничтожал поле вместе с фокусом и кареткой. Полный Props — на 'change' (покой/блур)
-  $('#dted-text')?.addEventListener('input', () => { o.text = $('#dted-text').value; dtRenderStage(); dtChipText(); });
-  $('#dted-text')?.addEventListener('change', () => { dtRenderProps(); });
-  $('#dted-radius')?.addEventListener('pointerdown', dtPushThrottled);
-  $('#dted-radius')?.addEventListener('input', () => { o.radius = Number($('#dted-radius').value) || 0; dtRenderStage(); });
-  $('#dted-bcolor2')?.addEventListener('input', () => { o.borderColor = $('#dted-bcolor2').value; dtRenderStage(); });
-  $('#dted-bw')?.addEventListener('input', () => {
-    o.borderWidth = Number($('#dted-bw').value) || 0;
-    $('#dted-bw-val').textContent = `${o.borderWidth}px`;
-    dtRenderStage();
-  });
-  $('#dted-bcolor')?.addEventListener('input', () => { o.color = $('#dted-bcolor').value; dtRenderStage(); });
-  $('#dted-del').addEventListener('click', () => {
-    dtPush();
-    dtEd.objects.splice(dtSelIdx, 1);
-    dtSelIdx = Math.max(-1, dtSelIdx - 1);
-    dtSel = dtSelIdx >= 0 ? new Set([dtSelIdx]) : new Set();
-    dtRenderStage();
-    dtRenderProps();
-  });
-
-  const imgSel = $('#dted-img');
-  if (imgSel) {
-    api('/api/media').then(({ files }) => {
-      const images = files.filter((f) => ['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg', 'apng'].includes(fileExt(f)));
-      imgSel.innerHTML = ['<option value="">— не задано —</option>',
-        ...images.map((f) => `<option value="${esc(f)}" ${o.image === f ? 'selected' : ''}>${esc(f)}</option>`)].join('');
-    }).catch(() => {});
-    imgSel.addEventListener('change', () => { dtPush(); o.image = imgSel.value; dtRenderStage(); dtRenderProps(); });
-    $('#dted-img-up').addEventListener('click', async () => {
-      const file = $('#dted-img-file')?.files?.[0];
-      if (!file) { toast('Сначала выбери картинку', true); return; }
-      const r = await fetch(`/api/media/upload?name=${encodeURIComponent(file.name)}`, {
-        method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file,
-      });
-      const j = await r.json().catch(() => ({}));
-      if (!r.ok) { toast(j.error || `HTTP ${r.status}`, true); return; }
-      dtPush();
-      o.image = file.name;
-      toast('Картинка загружена ✅');
-      dtRenderStage();
-      dtRenderProps();
-    });
-  }
-}
-
-// drag/рамка/магнит — своя сцена (как у wod/plp)
-(() => {
-  const stage = $('#dt-stage');
-  if (!stage) return;
-  let mode = null;
-  let idx = -1;
-  let grabX = 0, grabY = 0;
-  let starts = null;
-  let band = null;
-  let bandShift = false;
-  let moved = false;
-  let pendingGuides = null;
-
-  const snapshot = () => {
-    starts = new Map();
-    for (const i of dtSel) starts.set(i, { ...dtEd.objects[i] });
-  };
-
-  stage.addEventListener('pointerdown', (e) => {
-    const handle = e.target.closest('.plp-resize');
-    const obj = e.target.closest('.plp-obj');
-    grabX = e.clientX; grabY = e.clientY;
-    moved = false;
-    stage.setPointerCapture?.(e.pointerId);
-    if (!obj) {
-      mode = 'band';
-      bandShift = e.shiftKey;
-      band = { x: e.clientX, y: e.clientY, w: 0, h: 0 };
-      dtGuides({ v: null, h: null });
-      e.preventDefault();
-      return;
-    }
-    idx = Number(obj.dataset.i);
-    dtSelIdx = idx;
-    if (e.shiftKey) {
-      if (dtSel.has(idx)) dtSel.delete(idx);
-      else dtSel.add(idx);
-    } else if (!dtSel.has(idx)) {
-      dtSel = new Set([idx]);
-    }
-    if (!dtSel.size) dtSel = new Set([idx]);
-    dtSelIdx = dtSel.has(idx) ? idx : [...dtSel][0];
-    mode = (handle && dtSel.size === 1) ? 'resize' : 'move';
-    snapshot();
-    dtPush();
-    dtRenderStage();
-    dtRenderProps();
-    e.preventDefault();
-  });
-
-  stage.addEventListener('pointermove', (e) => {
-    if (!mode) return;
-    const k = dtK();
-    moved = true;
-    if (mode === 'band') {
-      const r = stage.getBoundingClientRect();
-      band = {
-        x: Math.min(grabX, e.clientX) - r.left,
-        y: Math.min(grabY, e.clientY) - r.top,
-        w: Math.abs(e.clientX - grabX),
-        h: Math.abs(e.clientY - grabY),
-      };
-      $('#dt-band')?.remove();
-      const b = document.createElement('div');
-      b.id = 'dt-band';
-      b.style.left = `${band.x}px`;
-      b.style.top = `${band.y}px`;
-      b.style.width = `${band.w}px`;
-      b.style.height = `${band.h}px`;
-      stage.appendChild(b);
-      return;
-    }
-    const dx = (e.clientX - grabX) / k;
-    const dy = (e.clientY - grabY) / k;
-    if (mode === 'move') {
-      const anchor = starts.get(idx);
-      if (!anchor) return;
-      const snap = dtSnap(anchor.x + dx, anchor.y + dy, anchor);
-      const shiftX = snap.x - (anchor.x + dx);
-      const shiftY = snap.y - (anchor.y + dy);
-      for (const [i, s] of starts) {
-        const o = dtEd.objects[i];
-        o.x = Math.round(Math.max(-110, Math.min(DT_W + 110, s.x + dx + shiftX)));
-        o.y = Math.round(Math.max(-45, Math.min(DT_H + 45, s.y + dy + shiftY)));
-      }
-      pendingGuides = snap.guides;
-    } else {
-      const o = dtEd.objects[idx];
-      const s = starts.get(idx);
-      o.w = Math.round(Math.max(20, Math.min(DT_W + 200, s.w + dx)));
-      o.h = Math.round(Math.max(20, Math.min(DT_H + 200, s.h + dy)));
-    }
-    dtRenderStage();
-    dtRenderProps();
-    if (pendingGuides) { dtGuides(pendingGuides); pendingGuides = null; }
-  });
-
-  const stop = () => {
-    if (mode === 'band') {
-      $('#dt-band')?.remove();
-      if (!moved && !bandShift) {
-        dtSel = new Set();
-        dtSelIdx = -1;
-      } else if (band && (band.w > 3 || band.h > 3)) {
-        dtSel = new Set();
-        const k = dtK();
-        for (const [i, o] of dtEd.objects.entries()) {
-          const r = { x: DT_OX + o.x * k, y: DT_OY + o.y * k, w: o.w * k, h: o.h * k };
-          if (r.x < band.x + band.w && r.x + r.w > band.x && r.y < band.y + band.h && r.y + r.h > band.y) dtSel.add(i);
-        }
-        if (dtSel.size) dtSelIdx = [...dtSel].at(-1);
-      }
-      dtRenderStage();
-      dtRenderProps();
-    }
-    mode = null;
-    starts = null;
-    band = null;
-    dtGuides({ v: null, h: null });
-  };
-  stage.addEventListener('pointerup', stop);
-  stage.addEventListener('pointercancel', stop);
-})();
-
-$('#dt-objects').addEventListener('click', (e) => {
-  const chip = e.target.closest('.chip[data-i]');
-  if (!chip) return;
-  const i = Number(chip.dataset.i);
-  if (e.shiftKey) {
-    if (dtSel.has(i)) dtSel.delete(i);
-    else dtSel.add(i);
-  } else dtSel = new Set([i]);
-  dtSelIdx = i;
-  dtRenderStage();
-  dtRenderProps();
+const dtEngine = EditorEngine.create({
+  stage: $('#dt-stage'),
+  chips: $('#dt-objects'),
+  props: $('#dt-props'),
+  objects: dtEd.objects,
+  k: dtK,
+  zone: { // виджет-зона 480×170 со смещением (110,45): координаты локальны зоне
+    ox: DT_OX, oy: DT_OY, w: DT_W, h: DT_H,
+    label: 'зона виджета 480×170 — просто ориентир, не объект',
+  },
+  onChange: () => editorDirtyOn('dt'), // №16: жест движка — черновик «грязный»
+  hotkeyGate: () => $('#tab-overlay')?.classList.contains('active')
+    && Boolean(document.getElementById('dt-stage')?.closest('details')?.open),
+  pasteScheduler: deferEditorInternalPaste, // ctrl+v с картинкой из буфера важнее внутреннего
+  chipText: (o) => `${o.visible === false ? '🚫 ' : ''}${DT_TYPE_RU[o.type] ?? o.type}${(o.type === 'label' || o.type === 'footer') && o.text ? ` · ${esc(o.text.slice(0, 14))}` : ''}`,
+  propsHint: '<p class="hint">«Часы» тикают сами — тут только стиль.</p>',
+  types: {
+    // 🏷 надпись над часами (текст настраивается и подтягивается из панели выше)
+    label: {
+      label: '🏷 надпись',
+      render: (o, div, api) => {
+        dtObjAura(o, div, api);
+        dtTextMock(o, div, api, o.text || 'стрим закончится через');
+      },
+      props: (o) => dtPropsText(o, true),
+      bind: (o, api) => dtBindText(o, api, true),
+    },
+    // ⏱ часы HH:MM:SS — время подставляется само
+    clock: {
+      label: '⏱ часы',
+      render: (o, div, api) => {
+        dtObjAura(o, div, api);
+        dtTextMock(o, div, api, '1:23:45', true);
+      },
+      props: (o) => dtPropsText(o, false) + '<p class="hint">Время подставляется само: HH:MM:SS (часы — только если больше часа).</p>',
+      bind: (o, api) => dtBindText(o, api, false),
+    },
+    // 📝 нижняя строка
+    footer: {
+      label: '📝 нижняя строка',
+      render: (o, div, api) => {
+        dtObjAura(o, div, api);
+        dtTextMock(o, div, api, o.text || 'продлить стрим: 30₽ за минуту');
+      },
+      props: (o) => dtPropsText(o, true),
+      bind: (o, api) => dtBindText(o, api, true),
+    },
+    // 🟪 подложка: цвет или картинка-фон
+    backdrop: {
+      label: '🟪 подложка',
+      render: (o, div, api) => {
+        dtObjAura(o, div, api);
+        if (o.image) div.style.backgroundImage = `url(/media/${encodeURIComponent(o.image)})`;
+        else div.style.backgroundColor = o.color || '#0c0a19';
+      },
+      props: (o) => dtPropsPlain(o) + dtLooksBottom(o, true),
+      bind: (o, api) => { dtBindPlain(o, api); dtBindLooks(o, api, true); },
+    },
+    // 🖼 картинка-декор
+    image: {
+      label: '🖼 картинка',
+      render: (o, div, api) => {
+        dtObjAura(o, div, api);
+        if (o.image) div.style.backgroundImage = `url(/media/${encodeURIComponent(o.image)})`;
+      },
+      props: (o) => dtPropsPlain(o) + dtLooksBottom(o, false),
+      bind: (o, api) => { dtBindPlain(o, api); dtBindLooks(o, api, false); },
+    },
+  },
 });
 
-$('#dt-props').addEventListener('pointerdown', dtPushThrottled);
-
-function dtCopy(cut = false) {
-  if (!dtSel.size) { toast('Сначала выдели объект(ы)', true); return; }
-  dtClipboard = [...dtSel].map((i) => JSON.parse(JSON.stringify(dtEd.objects[i])));
-  if (cut) {
-    dtPush();
-    dtEd.objects = dtEd.objects.filter((_, i) => !dtSel.has(i));
-    dtSel = new Set();
-    dtSelIdx = -1;
-    dtRenderStage();
-    dtRenderProps();
-    toast(`Вырезано: ${dtClipboard.length}`);
-  } else toast(`Скопировано: ${dtClipboard.length}`);
+// №16: props-поля dt пишут через api.push/pushThrottled движка — накрываем их
+// своей меткой «грязи» (паттерн донат-алертов); кнопки зовут dtEngine.push
+// напрямую — им достаётся та же обёртка
+{
+  const pushRaw = dtEngine.push.bind(dtEngine);
+  const pushThrRaw = dtEngine.pushThrottled.bind(dtEngine);
+  dtEngine.push = () => { editorDirtyOn('dt'); pushRaw(); };
+  dtEngine.pushThrottled = () => { editorDirtyOn('dt'); pushThrRaw(); };
 }
-function dtPaste() {
-  if (!dtClipboard?.length) { toast('Буфер пуст', true); return; }
-  dtPush();
-  const pasted = [];
-  for (const [n, o] of dtClipboard.entries()) {
-    const c = { ...o, x: o.x + 30, y: o.y + 30 };
-    c.id = `${c.type}-${Date.now()}-${n}`;
-    dtEd.objects.push(c);
-    pasted.push(dtEd.objects.length - 1);
+
+// ---------- пропсы dt (общий каркас у всех типов) ----------
+function dtPropsPlain(o) {
+  return `
+    <label class="hint"><input type="checkbox" id="dted-visible" ${o.visible === false ? '' : 'checked'} /> видимый на стриме</label>
+    <label>прозрачность<div class="am-sound-row"><input type="range" id="dted-op" min="0" max="100" value="${o.opacity}" /><span class="hint" id="dted-op-val">${o.opacity}%</span></div></label>
+    <label>поворот<div class="am-sound-row"><input type="range" id="dted-rot" min="-15" max="15" value="${o.rotate}" /><span class="hint" id="dted-rot-val">${o.rotate}°</span></div></label>
+    <label>закругление<div class="am-sound-row"><input type="number" id="dted-radius" min="0" max="120" value="${o.radius}" style="width:56px" /></div></label>
+    <label>грань (обводка)<div class="am-sound-row"><span class="hint">цвет</span><input type="color" id="dted-bcolor2" value="${esc(o.borderColor || '#8b5cf6')}" /><span class="hint">толщ</span><input type="range" id="dted-bw" min="0" max="12" value="${o.borderWidth}" style="width:90px" /><span class="hint" id="dted-bw-val">${o.borderWidth}px</span></div></label>`;
+}
+function dtBindPlain(o, api) {
+  $('#dted-visible')?.addEventListener('change', () => { o.visible = $('#dted-visible').checked; api.renderOnly(); });
+  eeBindNum(api, '#dted-op', (el) => { o.opacity = Math.max(0, Math.min(100, Number(el.value) || 0)); }, '#dted-op-val', (el) => `${el.value}%`);
+  eeBindNum(api, '#dted-rot', (el) => { o.rotate = Math.max(-15, Math.min(15, Number(el.value) || 0)); }, '#dted-rot-val', (el) => `${el.value}°`);
+  eeBindNum(api, '#dted-radius', (el) => { o.radius = Math.max(0, Math.min(120, Number(el.value) || 0)); });
+  eeBindNum(api, '#dted-bw', (el) => { o.borderWidth = Math.max(0, Math.min(12, Number(el.value) || 0)); }, '#dted-bw-val', (el) => `${el.value}px`);
+  $('#dted-bcolor2')?.addEventListener('input', () => { o.borderColor = $('#dted-bcolor2').value; api.renderOnly(); });
+  $('#dted-bcolor2')?.addEventListener('change', () => api.rerender());
+}
+// для текстовых (label/clock/footer): тот же каркас, но с блоком шрифта и полем «надпись»
+// (порядок полей — как в самописном: видимость/прозрачность/поворот, шрифт, надпись, углы, грань)
+function dtPropsText(o, withTextField) {
+  return `
+    <label class="hint"><input type="checkbox" id="dted-visible" ${o.visible === false ? '' : 'checked'} /> видимый на стриме</label>
+    <label>прозрачность<div class="am-sound-row"><input type="range" id="dted-op" min="0" max="100" value="${o.opacity}" /><span class="hint" id="dted-op-val">${o.opacity}%</span></div></label>
+    <label>поворот<div class="am-sound-row"><input type="range" id="dted-rot" min="-15" max="15" value="${o.rotate}" /><span class="hint" id="dted-rot-val">${o.rotate}°</span></div></label>
+    <label>текст<div class="am-sound-row"><span class="hint">цвет</span><input type="color" id="dted-color" value="${esc(o.color || '#ffffff')}" /><span class="hint">шрифт</span><input type="number" id="dted-fs" min="10" max="120" value="${o.fontSize}" style="width:56px" /></div></label>
+    <label>семейство шрифта<div class="am-sound-row"><select id="dted-font" style="max-width:260px">${fontOptions(o.fontFamily)}</select></div></label>
+    ${withTextField ? `<label>надпись <input type="text" id="dted-text" class="wide" maxlength="60" value="${esc(o.text || '')}" /></label>` : ''}
+    <label>закругление<div class="am-sound-row"><input type="number" id="dted-radius" min="0" max="120" value="${o.radius}" style="width:56px" /></div></label>
+    <label>грань (обводка)<div class="am-sound-row"><span class="hint">цвет</span><input type="color" id="dted-bcolor2" value="${esc(o.borderColor || '#8b5cf6')}" /><span class="hint">толщ</span><input type="range" id="dted-bw" min="0" max="12" value="${o.borderWidth}" style="width:90px" /><span class="hint" id="dted-bw-val">${o.borderWidth}px</span></div></label>`;
+}
+function dtBindText(o, api, withTextField) {
+  dtBindPlain(o, api);
+  eeBindNum(api, '#dted-fs', (el) => { o.fontSize = Math.max(10, Number(el.value) || 22); });
+  $('#dted-font')?.addEventListener('change', () => { o.fontFamily = $('#dted-font').value; api.rerender(); });
+  $('#dted-color')?.addEventListener('input', () => { o.color = $('#dted-color').value; api.renderOnly(); });
+  if (withTextField) {
+    // «надпись»: на каждый символ — только превью + текст чипа (фокус/каретка живы);
+    // полный ре-рендер Props — на 'change' (покой/блур)
+    $('#dted-text')?.addEventListener('input', () => {
+      api.pushThrottled();
+      o.text = $('#dted-text').value;
+      api.renderOnly();
+      api.refreshChipText();
+    });
+    $('#dted-text')?.addEventListener('change', () => api.rerender());
   }
-  dtSel = new Set(pasted);
-  dtSelIdx = pasted.at(-1);
-  dtRenderStage();
-  dtRenderProps();
-  toast(`Вставлено: ${pasted.length}`);
+}
+// низ пропсов backdrop/image: цвет подложки + картинка
+function dtLooksBottom(o, withColor) {
+  return `
+    ${withColor ? `<label>цвет <input type="color" id="dted-bcolor" value="${esc(o.color || '#0c0a19')}" style="width:46px" /></label>` : ''}
+    <label>картинка <select id="dted-img"></select></label>
+    <div class="am-sound-row"><input type="file" id="dted-img-file" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml" style="max-width:220px" /><button class="act ghost" id="dted-img-up">⬆</button></div>`;
+}
+function dtBindLooks(o, api, withColor) {
+  if (withColor) {
+    $('#dted-bcolor')?.addEventListener('input', () => { o.color = $('#dted-bcolor').value; api.renderOnly(); });
+    $('#dted-bcolor')?.addEventListener('change', () => api.rerender());
+  }
+  const imgSel = $('#dted-img');
+  if (!imgSel) return;
+  api('/api/media').then(({ files }) => {
+    const images = files.filter((f) => ['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg', 'apng'].includes(fileExt(f)));
+    imgSel.innerHTML = ['<option value="">— не задано —</option>',
+      ...images.map((f) => `<option value="${esc(f)}" ${o.image === f ? 'selected' : ''}>${esc(f)}</option>`)].join('');
+  }).catch(() => {});
+  imgSel.addEventListener('change', () => { api.push(); o.image = imgSel.value; api.rerender(); });
+  $('#dted-img-up')?.addEventListener('click', async () => {
+    const file = $('#dted-img-file')?.files?.[0];
+    if (!file) { toast('Сначала выбери картинку', true); return; }
+    const r = await fetch(`/api/media/upload?name=${encodeURIComponent(file.name)}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file,
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { toast(j.error || `HTTP ${r.status}`, true); return; }
+    api.push();
+    o.image = file.name;
+    toast('Картинка загружена ✅');
+    api.rerender();
+  });
 }
 
+// драг/рамка/магнит/история/копипаст/чипсы/слои/хоткеи — движковая часть; zone
+// задаёт и сдвиг координат (ox/oy), и клампы драга/ресайза, и ось магнита
+
+// пропсы dt: фокус-гарды и точечное обновление чипов — в типовых bind (dtBind*)
+
+// ---------- тулбар виджета ----------
 $('#dt-widget-add').addEventListener('click', () => $('#dt-image-file').click());
 $('#dt-image-file').addEventListener('change', async () => {
   const file = $('#dt-image-file')?.files?.[0];
@@ -3047,23 +2796,21 @@ $('#dt-image-file').addEventListener('change', async () => {
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
     const zMax = Math.max(0, ...dtEd.objects.map((o) => o.z));
-    dtPush();
+    dtEngine.push();
+    // «+картинка» встаёт в центр виджет-зоны
     dtEd.objects.push({ id: `image-${Date.now()}`, type: 'image', x: Math.round((DT_W - 340) / 2), y: Math.round((DT_H - 220) / 2), w: 340, h: 220, opacity: 100, z: zMax + 1, image: file.name, radius: 0, rotate: 0 });
-    dtSelIdx = dtEd.objects.length - 1;
-    dtSel = new Set([dtSelIdx]);
     $('#dt-image-file').value = '';
-    dtRenderStage();
-    dtRenderProps();
+    dtEngine.rerender();
+    dtEngine.select(dtEd.objects.length - 1);
     toast('Элемент добавлен 🖼');
   } catch (e) { toast(e.message, true); }
 });
 $('#dt-widget-reset').addEventListener('click', () => {
-  dtPush();
-  dtEd.objects = dtDefault();
-  dtSelIdx = 0;
-  dtSel = new Set([0]);
-  dtRenderStage();
-  dtRenderProps();
+  dtEngine.push();
+  dtEd.objects.length = 0; // массив не меняем на новый — движок держит ссылку
+  dtEd.objects.push(...dtDefault());
+  dtEngine.rerender();
+  dtEngine.select(0);
   toast('Дефолтная раскладка (не забудь сохранить)');
 });
 
@@ -3077,12 +2824,15 @@ $('#dt-save-layout').addEventListener('click', async () => {
 
 async function loadDonaTimerLayout() {
   const st = await api('/api/settings');
-  dtEd = dtNorm(st.donaTimer ?? {});
+  const n = dtNorm(st.donaTimer ?? {});
+  dtEd.objects.length = 0; // массив не меняем на новый — движок держит ссылку
+  dtEd.objects.push(...n.objects);
+  dtEd.enabled = n.enabled;
   $('#dt-enabled').checked = dtEd.enabled;
-  dtSelIdx = 0;
-  dtSel = new Set(dtEd.objects.length ? [0] : []);
-  dtRenderStage();
-  dtRenderProps();
+  // dtK() = 1 и размеры зоны фиксированы: скрытая секция не искажает превью,
+  // рендерим сразу (как делал самописный редактор; select при пустой сцене — noop)
+  dtEngine.rerender();
+  if (dtEd.objects.length) dtEngine.select(0);
 }
 loadDonaTimerLayout().catch(() => {});
 
