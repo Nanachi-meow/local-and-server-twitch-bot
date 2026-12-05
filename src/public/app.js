@@ -93,7 +93,7 @@ $$('.tab').forEach((btn) => {
     // вкладка была скрыта — превью раскладки музыки рисовалось с нулевой шириной; перерисуем
     // 🤖 баллы канала Twitch: грузим один раз при первом открытии дашборда (не в poll())
     if (btn.dataset.tab === 'dashboard') requestAnimationFrame(() => loadBotPoints());
-    if (btn.dataset.tab === 'songs') requestAnimationFrame(() => { plpRenderStage(); plpRenderProps(); });
+    if (btn.dataset.tab === 'songs') requestAnimationFrame(() => { plpEngine.rerender(); });
     if (btn.dataset.tab === 'autoso') requestAnimationFrame(() => { asoEngine.rerender(); });
     if (btn.dataset.tab === 'overlay') requestAnimationFrame(() => { wodRenderStage(); wodRenderProps(); whEdLoad(whOverlay); });
   });
@@ -2388,6 +2388,22 @@ function cancelEditorInternalPaste() {
   editorInternalPasteTimer = 0;
 }
 
+// фокус-гарды полей пропсов движковых редакторов (паттерн daBindNum донат-алертов):
+// input — только превью (Props не пересобирается, фокус/каретка живы),
+// change — полный rerender. Используют aso/plp/wod/dt
+function eeBindNum(api, id, fn, valId, fmt) {
+  const elr = $(id);
+  if (!elr) return;
+  elr.addEventListener('input', () => {
+    api.pushThrottled();
+    fn(elr);
+    const v = $(valId);
+    if (v) v.textContent = fmt ? fmt(elr) : elr.value;
+    api.renderOnly();
+  });
+  elr.addEventListener('change', () => api.rerender());
+}
+
 // вставка картинки из системного буфера (скриншот/копипаст файла) на видимый
 // редактор: тот же роутинг, что и у ctrl+z/y/c/x/v. В input/textarea — не лезем
 // (нативная вставка текста работает как раньше)
@@ -4456,7 +4472,7 @@ $('#cw-test-broad').addEventListener('click', () => cwTest('broadcaster'));
         requestAnimationFrame(() => {
           if ($('#wh-stage') && d.contains($('#wh-stage'))) whEdLoad(whOverlay);
           if ($('#wod-stage') && d.contains($('#wod-stage'))) { wodRenderStage(); wodRenderProps(); }
-          if ($('#plp-stage') && d.contains($('#plp-stage'))) { plpRenderStage(); plpRenderProps(); }
+          if ($('#plp-stage') && d.contains($('#plp-stage'))) plpEngine.rerender();
           if ($('#aso-stage') && d.contains($('#aso-stage'))) asoEngine.rerender();
         });
       }
@@ -4936,43 +4952,11 @@ $('#sg-test').addEventListener('click', async () => {
 });
 
 // ---------------- 📐 редактор раскладки OBS-плеера (слои объектов) ----------------
-// всё в px сцены OBS 1920×1080; превью честно масштабируется: k = width/1920
+// всё в px сцены OBS 1920×1080; превью честно масштабируется: k = width/1920.
+// Рамка/магниты/история/копипаст/слои/хоткеи — движок editor-engine.js (как у
+// рулетки/донат-алертов/шатаута); plp подключает только свои типы объектов
 
-let plp = { objects: [], sel: 0, selSet: new Set(), clipboard: [] }; // selSet — мультивыделение (shift+клик); sel — последний кликнутый
-
-// ---------- история: ctrl+z / ctrl+y ----------
-const plpHist = [];
-const plpRedoStack = [];
-let plpLastPush = 0;
-
-function plpPush() {
-  editorDirtyOn('plp'); // №16: жест изменения черновика — F5 предупредит
-  plpHist.push(JSON.stringify(plp.objects));
-  if (plpHist.length > 60) plpHist.shift();
-  plpRedoStack.length = 0;
-  plpLastPush = Date.now();
-}
-function plpPushThrottled() {
-  if (Date.now() - plpLastPush > 600) plpPush(); // один снимок на «жест» (ползунок тащат сотней input-ов)
-}
-function plpUndo() {
-  if (!plpHist.length) { toast('Отменять нечего'); return; }
-  plpRedoStack.push(JSON.stringify(plp.objects));
-  plp.objects = JSON.parse(plpHist.pop());
-  plp.selSet = new Set();
-  plp.sel = -1;
-  plpRenderStage();
-  plpRenderProps();
-}
-function plpRedo() {
-  if (!plpRedoStack.length) { toast('Повторять нечего'); return; }
-  plpHist.push(JSON.stringify(plp.objects));
-  plp.objects = JSON.parse(plpRedoStack.pop());
-  plp.selSet = new Set();
-  plp.sel = -1;
-  plpRenderStage();
-  plpRenderProps();
-}
+let plp = { objects: [] }; // objects — живой массив: движок держит ссылку
 
 const PLP_TYPE_RU = { video: '📺 видео', marquee: '🎬 строка', backdrop: '🟪 подложка', image: '🖼 картинка' };
 
@@ -5022,443 +5006,139 @@ function plpMarqueeText() {
   return '♪ так будет выглядеть бегущая строка — заказал кто-то';
 }
 
-function plpRenderStage() {
-  const stage = $('#plp-stage');
-  if (!stage) return;
-  const k = plpK();
-  const sorted = plp.objects.map((o, i) => ({ o, i })).sort((a, b) => (a.o.z ?? 0) - (b.o.z ?? 0));
-  stage.innerHTML = '';
-  for (const { o, i } of sorted) {
-    const div = document.createElement('div');
-    div.className = `plp-obj plp-${o.type}${plp.selSet.has(i) ? ' sel' : ''}`;
-    div.dataset.i = i;
-    div.style.left = `${o.x * k}px`;
-    div.style.top = `${o.y * k}px`;
-    div.style.width = `${o.w * k}px`;
-    div.style.height = `${o.h * k}px`;
-    div.style.opacity = String(o.opacity / 100);
-    if (o.borderWidth) div.style.border = `${o.borderWidth * k}px solid ${o.borderColor || '#8b5cf6'}`;
-    if (o.type === 'video') {
-      div.style.borderRadius = `${Math.max(6, Math.round(o.w * 0.055)) * k}px`;
-      const cur = window.__songsState?.current;
-      div.style.backgroundImage = cur?.id ? `url(https://i.ytimg.com/vi/${cur.id}/hqdefault.jpg)` : '';
-    } else if (o.type === 'marquee') {
-      div.style.color = o.color || '#ffffff';
-      div.style.fontSize = `${o.fontSize * k}px`;
-      if (o.fontFamily) div.style.fontFamily = o.fontFamily;
-      const t = plpMarqueeText();
-      div.innerHTML = `<div class="pl-track" style="animation-duration:${o.speed}s"><span>${esc(t)}</span><span>${esc(t)}</span></div>`;
-    } else if (o.type === 'backdrop') {
-      div.style.borderRadius = `${o.radius * k}px`;
-      if (o.image) {
-        div.style.backgroundImage = `url(/media/${encodeURIComponent(o.image)})`;
-      } else {
-        const m = String(o.color || '#0c0a19').match(/^#?([0-9a-f]{6})$/i);
-        div.style.backgroundColor = m
-          ? `rgba(${parseInt(m[1].slice(0, 2), 16)}, ${parseInt(m[1].slice(2, 4), 16)}, ${parseInt(m[1].slice(4, 6), 16)}, 1)`
-          : (o.color || '#0c0a19');
-        div.style.opacity = String(o.opacity / 100);
-      }
-    } else if (o.type === 'image') {
-      div.style.borderRadius = `${o.radius * k}px`;
-      if (o.image) div.style.backgroundImage = `url(/media/${encodeURIComponent(o.image)})`;
-    }
-    if (plp.selSet.size === 1 && i === plp.sel) {
-      const h = document.createElement('div');
-      h.className = 'plp-resize';
-      div.appendChild(h);
-    }
-    stage.appendChild(div);
-  }
-}
-
-// ---------- «магнит»: прилипание центров/краёв к осям и к другим объектам ----------
-const PLP_SNAP = 14; // зона магнита, px сцены
-
-function plpSnap(nx, ny, self) {
-  const others = plp.objects.filter((_, j) => !plp.selSet.has(j));
-  const anchorsX = [nx, nx + self.w / 2, nx + self.w]; // левый/центр/правый край
-  const anchorsY = [ny, ny + self.h / 2, ny + self.h];
-  const targetsX = [{ pos: 960, kind: 'scene' }, ...others.flatMap((t) => [{ pos: t.x, kind: 'obj' }, { pos: t.x + t.w / 2, kind: 'obj' }, { pos: t.x + t.w, kind: 'obj' }])]; // ось сцены + края/центры других
-  const targetsY = [{ pos: 540, kind: 'scene' }, ...others.flatMap((t) => [{ pos: t.y, kind: 'obj' }, { pos: t.y + t.h / 2, kind: 'obj' }, { pos: t.y + t.h, kind: 'obj' }])];
-  let bestX = null;
-  for (const a of anchorsX) for (const t of targetsX) {
-    const d = t.pos - a;
-    if (Math.abs(d) <= PLP_SNAP && (!bestX || Math.abs(d) < Math.abs(bestX.shift))) bestX = { shift: d, target: t };
-  }
-  let bestY = null;
-  for (const a of anchorsY) for (const t of targetsY) {
-    const d = t.pos - a;
-    if (Math.abs(d) <= PLP_SNAP && (!bestY || Math.abs(d) < Math.abs(bestY.shift))) bestY = { shift: d, target: t };
-  }
-  return {
-    x: nx + (bestX ? bestX.shift : 0),
-    y: ny + (bestY ? bestY.shift : 0),
-    guides: { v: bestX ? bestX.target : null, h: bestY ? bestY.target : null },
-  };
-}
-
-// направляющие: синий пунктир — прилипание к оси сцены, оранжевый — к объекту.
-// рисуются ТОЛЬКО когда реально прилипли
-function plpGuides({ v, h }) {
-  $('#plp-guide-v')?.remove();
-  $('#plp-guide-h')?.remove();
-  if (!v && !h) return;
-  const stage = $('#plp-stage');
-  const k = plpK();
-  if (v) {
-    const g = document.createElement('div');
-    g.id = 'plp-guide-v';
-    g.className = `plp-guide plp-guide-v ${v.kind === 'scene' ? 'plp-g-scene' : 'plp-g-obj'}`;
-    g.style.left = `${v.pos * k}px`;
-    stage.appendChild(g);
-  }
-  if (h) {
-    const g = document.createElement('div');
-    g.id = 'plp-guide-h';
-    g.className = `plp-guide plp-guide-h ${h.kind === 'scene' ? 'plp-g-scene' : 'plp-g-obj'}`;
-    g.style.top = `${h.pos * k}px`;
-    stage.appendChild(g);
-  }
-}
-
-// ---------- drag/resize/рамка мышкой прямо в превью ----------
-(() => {
-  const stage = $('#plp-stage');
-  let mode = null; // 'move' | 'resize' | 'band' (рамка как на рабочем столе)
-  let idx = -1; // объект, за который взялись (якорь для магнита)
-  let grabX = 0, grabY = 0;
-  let starts = null; // снимок позиций ВЫДЕЛЕННЫХ (группа тащится целиком)
-  let band = null; // rect рамки в координатах превью
-  let bandShift = false;
-  let moved = false;
-  let pendingGuides = null; // направляющие рисуем после перерисовки превью
-
-  function snapshot() {
-    starts = new Map();
-    for (const i of plp.selSet) starts.set(i, { ...plp.objects[i] });
-  }
-
-  stage.addEventListener('pointerdown', (e) => {
-    const handle = e.target.closest('.plp-resize');
-    const obj = e.target.closest('.plp-obj');
-    grabX = e.clientX; grabY = e.clientY;
-    moved = false;
-    stage.setPointerCapture?.(e.pointerId);
-
-    if (!obj) {
-      // пустое место: короткий клик очистит выделение, потянешь — рамка «как в винде»
-      mode = 'band';
-      bandShift = e.shiftKey;
-      band = { x: e.clientX, y: e.clientY, w: 0, h: 0 };
-      plpGuides({ v: null, h: null });
-      e.preventDefault();
-      return;
-    }
-
-    idx = Number(obj.dataset.i);
-    plp.sel = idx;
-    if (e.shiftKey) {
-      // шифт+клик: добавить/убрать в выделение без очистки
-      if (plp.selSet.has(idx)) plp.selSet.delete(idx);
-      else plp.selSet.add(idx);
-    } else if (!plp.selSet.has(idx)) {
-      plp.selSet = new Set([idx]);
-    }
-    if (!plp.selSet.size) plp.selSet = new Set([idx]);
-    plp.sel = plp.selSet.has(idx) ? idx : [...plp.selSet][0];
-
-    if (handle && plp.selSet.size === 1) mode = 'resize';
-    else mode = 'move';
-    snapshot();
-    plpPush(); // снимок до жеста — для ctrl+z
-    plpRenderStage();
-    plpRenderProps();
-    e.preventDefault();
-  });
-
-  function bandRect(e) {
-    const r = stage.getBoundingClientRect();
-    const x0 = Math.min(grabX, e.clientX) - r.left;
-    const y0 = Math.min(grabY, e.clientY) - r.top;
-    const x1 = Math.max(grabX, e.clientX) - r.left;
-    const y1 = Math.max(grabY, e.clientY) - r.top;
-    return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
-  }
-
-  stage.addEventListener('pointermove', (e) => {
-    if (!mode) return;
-    const k = plpK();
-    moved = true;
-
-    if (mode === 'band') {
-      band = bandRect(e);
-      $('#plp-band')?.remove();
-      const b = document.createElement('div');
-      b.id = 'plp-band';
-      b.style.left = `${band.x}px`;
-      b.style.top = `${band.y}px`;
-      b.style.width = `${band.w}px`;
-      b.style.height = `${band.h}px`;
-      stage.appendChild(b);
-      return;
-    }
-
-    const dx = (e.clientX - grabX) / k;
-    const dy = (e.clientY - grabY) / k;
-
-    if (mode === 'move') {
-      const anchor = starts.get(idx);
-      if (!anchor) return;
-      const rawX = anchor.x + dx;
-      const rawY = anchor.y + dy;
-      const snap = plpSnap(rawX, rawY, anchor); // магнит считаем по якорю
-      pendingGuides = snap.guides; // нарисуем ПОСЛЕ перерисовки, иначе innerHTML их сотрёт
-      const shiftX = snap.x - rawX; // прилипание переносим всей группе — она едет монолитно
-      const shiftY = snap.y - rawY;
-      for (const [i, s] of starts) {
-        const o = plp.objects[i];
-        o.x = Math.round(Math.max(-500, Math.min(2500, s.x + dx + shiftX)));
-        o.y = Math.round(Math.max(-500, Math.min(2500, s.y + dy + shiftY)));
-      }
-    } else {
-      const o = plp.objects[idx];
-      const s = starts.get(idx);
-      o.w = Math.round(Math.max(20, Math.min(2500, s.w + dx)));
-      if (o.type === 'video') o.h = Math.round(o.w * 9 / 16); // форма не меняется
-      else o.h = Math.round(Math.max(20, Math.min(2500, s.h + dy)));
-      if (o.type === 'marquee') o.h = o.fontSize + 16;
-    }
-    plpRenderStage();
-    plpRenderProps();
-    if (pendingGuides) { plpGuides(pendingGuides); pendingGuides = null; }
-  });
-
-  const stop = (e) => {
-    if (mode === 'band') {
-      $('#plp-band')?.remove();
-      // клик по пустому (без движения) — снять выделение; потянули — выбрать рамкой
-      if (!moved && !bandShift) {
-        plp.selSet = new Set();
-        plp.sel = -1;
-      } else if (band && (band.w > 3 || band.h > 3)) {
-        if (!bandShift) plp.selSet = new Set();
-        const k = plpK();
-        for (const [i, o] of plp.objects.entries()) {
-          const r = { x: o.x * k, y: o.y * k, w: o.w * k, h: o.h * k };
-          if (r.x < band.x + band.w && r.x + r.w > band.x && r.y < band.y + band.h && r.y + r.h > band.y) plp.selSet.add(i);
+const plpEngine = EditorEngine.create({
+  stage: $('#plp-stage'),
+  chips: $('#plp-objects'),
+  props: $('#plp-props'),
+  objects: plp.objects,
+  k: plpK,
+  onChange: () => editorDirtyOn('plp'), // №16: жест движка — черновик «грязный»
+  hotkeyGate: () => $('#tab-songs')?.classList.contains('active'),
+  pasteScheduler: deferEditorInternalPaste, // ctrl+v с картинкой из буфера важнее внутреннего
+  chipText: (o) => `${PLP_TYPE_RU[o.type] ?? o.type}${o.type === 'image' && o.image ? ` · ${esc(o.image)}` : ''}`,
+  types: {
+    // 📺 видео: превью — обложка текущего трека, ресайз держит 16:9
+    video: {
+      label: '📺 видео',
+      render: (o, div, api) => {
+        div.style.borderRadius = `${Math.max(6, Math.round(o.w * 0.055)) * api.k()}px`;
+        const cur = window.__songsState?.current;
+        div.style.backgroundImage = cur?.id ? `url(https://i.ytimg.com/vi/${cur.id}/hqdefault.jpg)` : '';
+      },
+      resize: (o, s, dx) => { // 16:9 — форма не меняется
+        o.w = Math.round(Math.max(20, Math.min(2500, s.w + dx)));
+        o.h = Math.round(o.w * 9 / 16);
+      },
+      props: plpPropsPlain,
+      bind: plpBindPlain,
+    },
+    // 🎬 бегущая строка: высота = кегль + 16, ширина тянется ручкой
+    marquee: {
+      label: '🎬 строка',
+      render: (o, div, api) => {
+        div.style.color = o.color || '#ffffff';
+        div.style.fontSize = `${o.fontSize * api.k()}px`;
+        if (o.fontFamily) div.style.fontFamily = o.fontFamily;
+        const t = plpMarqueeText();
+        div.innerHTML = `<div class="pl-track" style="animation-duration:${o.speed}s"><span>${esc(t)}</span><span>${esc(t)}</span></div>`;
+      },
+      resize: (o, s, dx) => { // ширина тянется, высота всегда = кегль + 16
+        o.w = Math.round(Math.max(20, Math.min(2500, s.w + dx)));
+        o.h = o.fontSize + 16;
+      },
+      props: (o) => plpPropsPlain(o) + `
+        <label>строка <div class="am-sound-row"><span class="hint">цвет</span><input type="color" id="plp-color" value="${esc(o.color || '#ffffff')}" /><span class="hint">шрифт</span><input type="number" id="plp-fs" min="10" max="60" value="${o.fontSize}" style="width:56px" /><span class="hint">круг, сек</span><input type="number" id="plp-speed" min="5" max="300" value="${o.speed}" style="width:56px" /></div></label>
+        <label>семейство шрифта <div class="am-sound-row"><select id="plp-font" style="max-width:260px">${fontOptions(o.fontFamily)}</select></div></label>`,
+      bind: (o, api) => {
+        plpBindPlain(o, api);
+        eeBindNum(api, '#plp-fs', (el) => { o.fontSize = Math.max(10, Number(el.value) || 22); o.h = o.fontSize + 16; });
+        eeBindNum(api, '#plp-speed', (el) => { o.speed = Math.max(5, Number(el.value) || 30); });
+        $('#plp-color')?.addEventListener('input', () => { o.color = $('#plp-color').value; api.renderOnly(); });
+        $('#plp-color')?.addEventListener('change', () => api.rerender());
+        $('#plp-font')?.addEventListener('change', () => { o.fontFamily = $('#plp-font').value; api.rerender(); });
+      },
+    },
+    // 🟪 подложка: цвет или картинка-фон
+    backdrop: {
+      label: '🟪 подложка',
+      render: (o, div, api) => {
+        div.style.borderRadius = `${o.radius * api.k()}px`;
+        if (o.image) {
+          div.style.backgroundImage = `url(/media/${encodeURIComponent(o.image)})`;
+        } else {
+          const m = String(o.color || '#0c0a19').match(/^#?([0-9a-f]{6})$/i);
+          div.style.backgroundColor = m
+            ? `rgba(${parseInt(m[1].slice(0, 2), 16)}, ${parseInt(m[1].slice(2, 4), 16)}, ${parseInt(m[1].slice(4, 6), 16)}, 1)`
+            : (o.color || '#0c0a19');
         }
-        if (plp.selSet.size) plp.sel = [...plp.selSet].at(-1);
-      }
-      plpRenderStage();
-      plpRenderProps();
-    }
-    mode = null;
-    starts = null;
-    band = null;
-    plpGuides({ v: null, h: null });
-  };
-  stage.addEventListener('pointerup', stop);
-  stage.addEventListener('pointercancel', stop);
-})();
+      },
+      props: (o) => plpPropsPlain(o) + plpLookRows(o, true),
+      bind: (o, api) => { plpBindPlain(o, api); plpBindLook(o, api, true); },
+    },
+    // 🖼 картинка-декор
+    image: {
+      label: '🖼 картинка',
+      render: (o, div, api) => {
+        div.style.borderRadius = `${o.radius * api.k()}px`;
+        if (o.image) div.style.backgroundImage = `url(/media/${encodeURIComponent(o.image)})`;
+      },
+      props: (o) => plpPropsPlain(o) + plpLookRows(o, false),
+      bind: (o, api) => { plpBindPlain(o, api); plpBindLook(o, api, false); },
+    },
+  },
+});
 
-// любые контролы свойств: снимок истории при первом касании (жест=одноundo)
-$('#plp-props').addEventListener('pointerdown', plpPushThrottled);
-
-// ---------- свойства выделенного (одного или группы) ----------
-function plpRenderProps() {
-  const chips = $('#plp-objects');
-  const props = $('#plp-props');
-  if (!chips || !props) return;
-  chips.innerHTML = plp.objects.map((o, i) =>
-    `<span class="chip${plp.selSet.has(i) ? ' sel' : ''}" data-i="${i}">${PLP_TYPE_RU[o.type] ?? o.type}${o.type === 'image' && o.image ? ` · ${esc(o.image)}` : ''}</span>`
-  ).join('') || '<span class="hint">объектов нет</span>';
-
-  if (!plp.selSet.size) {
-    props.innerHTML = '<p class="hint">Клик — выделить объект · shift+клик — несколько · потяни по пустому месту — рамка выделения, как на рабочем столе.<br>Хоткеи: <b>ctrl+z</b> отменить · <b>ctrl+y</b> вернуть · <b>ctrl+c/x/v</b> копировать/вырезать/вставить.</p>';
-    return;
+// общие поля пропсов plp: прозрачность, «прятать в простое», грань (слой/удаление добавит движок)
+function plpPropsPlain(o) {
+  return `
+    <label>прозрачность<div class="am-sound-row"><input type="range" id="plp-op" min="0" max="100" value="${o.opacity}" /><span class="hint" id="plp-op-val">${o.opacity}%</span></div></label>
+    <label>грань (обводка)<div class="am-sound-row"><span class="hint">цвет</span><input type="color" id="plp-b2color" value="${esc(o.borderColor || '#8b5cf6')}" /><span class="hint">толщ</span><input type="range" id="plp-bw" min="0" max="12" value="${o.borderWidth ?? 0}" style="width:90px" /><span class="hint" id="plp-bw-val">${o.borderWidth ?? 0}px</span></div></label>
+    <p class="hint">размер — ручкой ↘ в превью</p>
+    <label class="hint"><input type="checkbox" id="plp-idle" ${o.hideOnIdle ? 'checked' : ''} /> прятать, когда ничего не играет</label>`;
+}
+function plpBindPlain(o, api) {
+  eeBindNum(api, '#plp-op', (el) => { o.opacity = Math.max(0, Math.min(100, Number(el.value) || 0)); }, '#plp-op-val', (el) => `${el.value}%`);
+  eeBindNum(api, '#plp-bw', (el) => { o.borderWidth = Math.max(0, Math.min(12, Number(el.value) || 0)); }, '#plp-bw-val', (el) => `${el.value}px`);
+  $('#plp-b2color')?.addEventListener('input', () => { o.borderColor = $('#plp-b2color').value; api.renderOnly(); });
+  $('#plp-b2color')?.addEventListener('change', () => api.rerender());
+  $('#plp-idle')?.addEventListener('change', () => { o.hideOnIdle = $('#plp-idle').checked; }); // видно только на стриме — превью не трогаем
+}
+// поля «вида» у подложки/картинки: углы, цвет (подложка), файл
+function plpLookRows(o, withColor) {
+  return `
+    <label>вид <div class="am-sound-row"><span class="hint">углы</span><input type="number" id="plp-radius" min="0" max="120" value="${o.radius}" style="width:56px" />${withColor ? `<span class="hint">цвет</span><input type="color" id="plp-bcolor" value="${esc(o.color || '#0c0a19')}" />` : ''}</div></label>
+    <label>картинка <select id="plp-img"></select></label>
+    <div class="am-sound-row"><input type="file" id="plp-img-file" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml" style="max-width:220px" /><button class="act ghost" id="plp-img-up" title="загрузить и поставить сюда">⬆</button></div>`;
+}
+function plpBindLook(o, api, withColor) {
+  eeBindNum(api, '#plp-radius', (el) => { o.radius = Math.max(0, Math.min(120, Number(el.value) || 0)); });
+  if (withColor) {
+    $('#plp-bcolor')?.addEventListener('input', () => { o.color = $('#plp-bcolor').value; api.renderOnly(); });
+    $('#plp-bcolor')?.addEventListener('change', () => api.rerender());
   }
-
-  // группа: общие поля без деталей
-  if (plp.selSet.size > 1) {
-    props.innerHTML = `
-      <p class="hint">выделено: ${plp.selSet.size} — тащатся вместе, магнит считается по тому, за который взялся</p>
-      <label>прозрачность всем
-        <div class="am-sound-row"><input type="range" id="plp-op" min="0" max="100" value="${plp.objects[plp.sel]?.opacity ?? 100}" /><span class="hint" id="plp-op-val">${plp.objects[plp.sel]?.opacity ?? 100}%</span></div>
-      </label>
-      <div class="rp-row">
-        <button class="act ghost" id="plp-zup" title="поднять всем">▲ слой</button>
-        <button class="act ghost" id="plp-zdown" title="опустить всем">▼ слой</button>
-        <button class="act ghost" id="plp-del">🗑 удалить выбранное</button>
-      </div>`;
-    $('#plp-op').addEventListener('input', () => {
-      const v = Number($('#plp-op').value);
-      $('#plp-op-val').textContent = `${v}%`;
-      for (const i of plp.selSet) plp.objects[i].opacity = v;
-      plpRenderStage();
-    });
-    $('#plp-zup').addEventListener('click', () => { for (const i of plp.selSet) plp.objects[i].z = Math.min(30, plp.objects[i].z + 1); plpRenderStage(); plpRenderProps(); });
-    $('#plp-zdown').addEventListener('click', () => { for (const i of plp.selSet) plp.objects[i].z = Math.max(0, plp.objects[i].z - 1); plpRenderStage(); plpRenderProps(); });
-    $('#plp-del').addEventListener('click', () => {
-      plpPush();
-      plp.objects = plp.objects.filter((_, i) => !plp.selSet.has(i));
-      plp.selSet = new Set();
-      plp.sel = -1;
-      plpRenderStage();
-      plpRenderProps();
-    });
-    return;
-  }
-
-  const o = plp.objects[plp.sel];
-  if (!o) { props.innerHTML = ''; return; }
-
-  const row = (label, html) => `<label>${label}<div class="am-sound-row">${html}</div></label>`;
-  let html = `
-    ${row('прозрачность', `<input type="range" id="plp-op" min="0" max="100" value="${o.opacity}" /><span class="hint" id="plp-op-val">${o.opacity}%</span>`)}
-    ${row('грань (обводка)', `<span class="hint">цвет</span><input type="color" id="plp-b2color" value="${esc(o.borderColor || '#8b5cf6')}" /><span class="hint">толщ</span><input type="range" id="plp-bw" min="0" max="12" value="${o.borderWidth ?? 0}" style="width:90px" /><span class="hint" id="plp-bw-val">${o.borderWidth ?? 0}px</span>`)}
-    <div class="rp-row">
-      <label class="hint">размер — ручкой ↘ в превью · слой: сверху 🡒</label>
-      <button class="act ghost" id="plp-zup" title="поднять слой">▲</button>
-      <span class="hint">z=${o.z}</span>
-      <button class="act ghost" id="plp-zdown" title="опустить слой">▼</button>
-      <label class="hint"><input type="checkbox" id="plp-idle" ${o.hideOnIdle ? 'checked' : ''} /> прятать, когда ничего не играет</label>
-    </div>`;
-  if (o.type === 'marquee') {
-    html += row('строка', `<span class="hint">цвет</span><input type="color" id="plp-color" value="${esc(o.color || '#ffffff')}" /><span class="hint">шрифт</span><input type="number" id="plp-fs" min="10" max="60" value="${o.fontSize}" style="width:56px" /><span class="hint">круг, сек</span><input type="number" id="plp-speed" min="5" max="300" value="${o.speed}" style="width:56px" />`);
-    html += row('семейство шрифта', `<select id="plp-font" style="max-width:260px">${fontOptions(o.fontFamily)}</select>`);
-  }
-  if (o.type === 'backdrop' || o.type === 'image') {
-    html += row('вид', `<span class="hint">углы</span><input type="number" id="plp-radius" min="0" max="120" value="${o.radius}" style="width:56px" />${o.type === 'backdrop' ? `<span class="hint">цвет</span><input type="color" id="plp-bcolor" value="${esc(o.color || '#0c0a19')}" />` : ''}`);
-    html += `<label>картинка <select id="plp-img"></select></label>
-      <div class="am-sound-row"><input type="file" id="plp-img-file" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml" style="max-width:220px" /><button class="act ghost" id="plp-img-up" title="загрузить и поставить сюда">⬆</button></div>`;
-  }
-  if (o.type === 'image') {
-    html += `<div class="row"><button class="act ghost" id="plp-del" title="удалить этот элемент">🗑 Удалить элемент</button></div>`;
-  }
-  props.innerHTML = html;
-
-  // слушатели полей
-  $('#plp-op')?.addEventListener('input', () => {
-    o.opacity = Number($('#plp-op').value);
-    $('#plp-op-val').textContent = `${o.opacity}%`;
-    plpRenderStage();
-  });
-  $('#plp-zup')?.addEventListener('click', () => { o.z = Math.min(30, o.z + 1); plpRenderStage(); plpRenderProps(); });
-  $('#plp-zdown')?.addEventListener('click', () => { o.z = Math.max(0, o.z - 1); plpRenderStage(); plpRenderProps(); });
-  $('#plp-idle')?.addEventListener('change', () => { o.hideOnIdle = $('#plp-idle').checked; });
-  $('#plp-color')?.addEventListener('input', () => { o.color = $('#plp-color').value; plpRenderStage(); });
-  $('#plp-fs')?.addEventListener('input', () => { o.fontSize = Number($('#plp-fs').value) || 22; o.h = o.fontSize + 16; plpRenderStage(); });
-  $('#plp-font')?.addEventListener('change', () => { o.fontFamily = $('#plp-font').value; plpRenderStage(); });
-  $('#plp-speed')?.addEventListener('input', () => { o.speed = Number($('#plp-speed').value) || 30; plpRenderStage(); });
-  $('#plp-radius')?.addEventListener('input', () => { o.radius = Number($('#plp-radius').value) || 0; plpRenderStage(); });
-  $('#plp-b2color')?.addEventListener('input', () => { o.borderColor = $('#plp-b2color').value; plpRenderStage(); });
-  $('#plp-bw')?.addEventListener('input', () => {
-    o.borderWidth = Number($('#plp-bw').value) || 0;
-    $('#plp-bw-val').textContent = `${o.borderWidth}px`;
-    plpRenderStage();
-  });
-  $('#plp-bcolor')?.addEventListener('input', () => { o.color = $('#plp-bcolor').value; plpRenderStage(); });
-
   const imgSel = $('#plp-img');
-  if (imgSel) {
-    api('/api/media').then(({ files }) => {
-      const images = files.filter((f) => ['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg', 'apng'].includes(fileExt(f)));
-      imgSel.innerHTML = ['<option value="">— не задано —</option>',
-        ...images.map((f) => `<option value="${esc(f)}" ${o.image === f ? 'selected' : ''}>${esc(f)}</option>`)].join('');
-    }).catch(() => {});
-    imgSel.addEventListener('change', () => { o.image = imgSel.value; plpRenderStage(); plpRenderProps(); });
-    $('#plp-img-up')?.addEventListener('click', async () => {
-      const file = $('#plp-img-file')?.files?.[0];
-      if (!file) { toast('Сначала выбери картинку', true); return; }
-      try {
-        const r = await fetch(`/api/media/upload?name=${encodeURIComponent(file.name)}`, {
-          method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file,
-        });
-        const j = await r.json().catch(() => ({}));
-        if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
-        o.image = file.name;
-        toast('Картинка загружена и поставлена на элемент ✅');
-        plpRenderStage();
-        plpRenderProps();
-      } catch (e) { toast(e.message, true); }
-    });
-  }
-  $('#plp-del')?.addEventListener('click', () => {
-    plpPush();
-    plp.objects.splice(plp.sel, 1);
-    plp.sel = Math.max(0, plp.sel - 1);
-    plp.selSet = new Set(plp.sel >= 0 ? [plp.sel] : []);
-    plpRenderStage();
-    plpRenderProps();
+  if (!imgSel) return;
+  api('/api/media').then(({ files }) => {
+    const images = files.filter((f) => ['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg', 'apng'].includes(fileExt(f)));
+    imgSel.innerHTML = ['<option value="">— не задано —</option>',
+      ...images.map((f) => `<option value="${esc(f)}" ${o.image === f ? 'selected' : ''}>${esc(f)}</option>`)].join('');
+  }).catch(() => {});
+  imgSel.addEventListener('change', () => { api.push(); o.image = imgSel.value; api.rerender(); });
+  $('#plp-img-up')?.addEventListener('click', async () => {
+    const file = $('#plp-img-file')?.files?.[0];
+    if (!file) { toast('Сначала выбери картинку', true); return; }
+    try {
+      const r = await fetch(`/api/media/upload?name=${encodeURIComponent(file.name)}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file,
+      });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+      o.image = file.name;
+      toast('Картинка загружена и поставлена на элемент ✅');
+      api.rerender();
+    } catch (e) { toast(e.message, true); }
   });
 }
-
-// ---------- копирование: ctrl+c / ctrl+x / ctrl+v ----------
-function plpCopy(cut = false) {
-  if (!plp.selSet.size) { toast('Сначала выдели объект(ы)', true); return; }
-  plp.clipboard = [...plp.selSet].map((i) => JSON.parse(JSON.stringify(plp.objects[i])));
-  if (cut) {
-    plpPush();
-    plp.objects = plp.objects.filter((_, i) => !plp.selSet.has(i));
-    plp.selSet = new Set();
-    plp.sel = -1;
-    plpRenderStage();
-    plpRenderProps();
-    toast(`Вырезано: ${plp.clipboard.length}`);
-  } else toast(`Скопировано: ${plp.clipboard.length}`);
-}
-
-function plpPaste() {
-  if (!plp.clipboard?.length) { toast('Буфер пуст — сначала копируй (ctrl+c)', true); return; }
-  plpPush();
-  const pasted = [];
-  for (const [n, o] of plp.clipboard.entries()) {
-    const c = { ...o, x: o.x + 30, y: o.y + 30 };
-    c.id = `${c.type}-${Date.now()}-${n}`;
-    plp.objects.push(c);
-    pasted.push(plp.objects.length - 1);
-  }
-  plp.selSet = new Set(pasted);
-  plp.sel = pasted.at(-1);
-  plpRenderStage();
-  plpRenderProps();
-  toast(`Вставлено: ${pasted.length}`);
-}
-
-// горячие клавиши редактора — только на вкладке Музыка и не в полях ввода.
-// Сравнение по e.code — физическая клавиша не зависит от раскладки (на русской
-// ctrl+z приходит с e.key='я' и старая проверка не срабатывала); e.key — запасной
-// дубль, если code пуст. ctrl+v — отложенный: paste-событие с картинкой из
-// системного буфера может перехватить вставку на себя
-document.addEventListener('keydown', (e) => {
-  if (!$('#tab-songs')?.classList.contains('active')) return;
-  if (e.target.closest('input, textarea, select')) return;
-  if (!(e.ctrlKey || e.metaKey)) return;
-  const key = String(e.key || '').toLowerCase();
-  const is = (c, k) => e.code === c || (!e.code && key === k);
-  if (is('KeyZ', 'z') && !e.shiftKey) { e.preventDefault(); plpUndo(); }
-  else if (is('KeyY', 'y') || (is('KeyZ', 'z') && e.shiftKey)) { e.preventDefault(); plpRedo(); }
-  else if (is('KeyC', 'c')) { e.preventDefault(); plpCopy(); }
-  else if (is('KeyX', 'x')) { e.preventDefault(); plpCopy(true); }
-  else if (is('KeyV', 'v')) { e.preventDefault(); deferEditorInternalPaste(plpPaste); }
-});
-
-$('#plp-objects').addEventListener('click', (e) => {
-  const chip = e.target.closest('.chip[data-i]');
-  if (!chip) return;
-  const i = Number(chip.dataset.i);
-  if (e.shiftKey) {
-    if (plp.selSet.has(i)) plp.selSet.delete(i);
-    else plp.selSet.add(i);
-    plp.sel = plp.selSet.has(i) ? i : plp.sel;
-  } else {
-    plp.selSet = new Set([i]);
-    plp.sel = i;
-  }
-  plpRenderStage();
-  plpRenderProps();
-});
 
 // ---------- тулбар редактора ----------
 $('#plp-skip').addEventListener('click', async () => {
@@ -5473,14 +5153,13 @@ $('#plp-toggle').addEventListener('click', () => {
 });
 
 // вставка картинки из системного буфера (скриншот) — в центр сцены,
-// снимок plpPush ДО мутации: ctrl+z снимает и вставку
+// снимок ДО мутации: ctrl+z снимает и вставку
 function plpInsertClipboardImage(name) {
   const zMax = Math.max(0, ...plp.objects.map((o) => o.z));
-  plpPush();
+  plpEngine.push();
   plp.objects.push({ id: `image-${Date.now()}`, type: 'image', x: 660, y: 340, w: 600, h: 400, opacity: 100, z: zMax + 1, hideOnIdle: false, image: name, radius: 0 });
-  plp.sel = plp.objects.length - 1;
-  plpRenderStage();
-  plpRenderProps();
+  plpEngine.rerender();
+  plpEngine.select(plp.objects.length - 1);
 }
 
 $('#plp-add-image').addEventListener('click', () => $('#plp-image-file').click());
@@ -5494,12 +5173,11 @@ $('#plp-image-file').addEventListener('change', async () => {
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
     const zMax = Math.max(0, ...plp.objects.map((o) => o.z));
-    plpPush();
+    plpEngine.push();
     plp.objects.push({ id: `image-${Date.now()}`, type: 'image', x: 660, y: 340, w: 600, h: 400, opacity: 100, z: zMax + 1, hideOnIdle: false, image: file.name, radius: 0 });
-    plp.sel = plp.objects.length - 1;
     $('#plp-image-file').value = '';
-    plpRenderStage();
-    plpRenderProps();
+    plpEngine.rerender();
+    plpEngine.select(plp.objects.length - 1);
     toast('Элемент добавлен — двигай его в превью 🖼');
   } catch (e) { toast(e.message, true); }
 });
@@ -5533,12 +5211,16 @@ $('#plp-save').addEventListener('click', async () => {
 });
 
 function plpLoad(cfg, songsState) {
-  plp = plpNorm(cfg);
-  plp.sel = 0;
-  plp.selSet = new Set(plp.objects.length ? [0] : []);
+  const n = plpNorm(cfg);
+  plp.objects.length = 0; // массив не меняем на новый — движок держит ссылку
+  plp.objects.push(...n.objects);
   window.__songsState = songsState ?? null;
-  plpRenderStage();
-  plpRenderProps();
+  // скрытая вкладка: stage нулевой ширины — превью не рисуем, перерисует хук вкладки
+  const st = $('#plp-stage');
+  if (st && st.clientWidth > 0 && st.offsetParent) {
+    plpEngine.rerender();
+    plpEngine.select(0);
+  }
 }
 
 // ---------------- 📺 редактор оверлей-виджета шатаута (аватар + текст) ----------------
@@ -5589,20 +5271,7 @@ function asoText() {
   return window.__settings?.autoShoutouts?.defaultTemplate || 'Стример {target} у нас в чате! Поддержим: twitch.tv/{target_login} ❤️';
 }
 
-// фокус-гарды полей (паттерн daBindNum донат-редактора): input — только превью,
-// change — полный rerender; пересборка Props не роняет фокус во время набора
-function asoBindNum(api, id, fn, valId, fmt) {
-  const elr = $(id);
-  if (!elr) return;
-  elr.addEventListener('input', () => {
-    api.pushThrottled();
-    fn(elr);
-    const v = $(valId);
-    if (v) v.textContent = fmt ? fmt(elr) : elr.value;
-    api.renderOnly();
-  });
-  elr.addEventListener('change', () => api.rerender());
-}
+// фокус-гарды полей: общий хелпер eeBindNum живёт рядом с deferEditorInternalPaste
 
 const asoEngine = EditorEngine.create({
   stage: $('#aso-stage'),
@@ -5663,7 +5332,7 @@ const asoEngine = EditorEngine.create({
       props: asoPropsText,
       bind: (o, api) => {
         asoCommonBind(o, api);
-        asoBindNum(api, '#aso-fs', (el) => { o.fontSize = Math.max(10, Number(el.value) || 22); });
+        eeBindNum(api, '#aso-fs', (el) => { o.fontSize = Math.max(10, Number(el.value) || 22); });
         $('#aso-font')?.addEventListener('change', () => { o.fontFamily = $('#aso-font').value; api.rerender(); });
         $('#aso-color')?.addEventListener('input', () => { o.color = $('#aso-color').value; api.renderOnly(); });
       },
@@ -5728,9 +5397,9 @@ function asoPropsWithImage(o, withColor) {
 
 // слушатели общих полей (прозрачность/закругление/грань) + контекстных картинок
 function asoCommonBind(o, api) {
-  asoBindNum(api, '#aso-op', (el) => { o.opacity = Math.max(0, Math.min(100, Number(el.value) || 0)); }, '#aso-op-val', (el) => `${el.value}%`);
-  asoBindNum(api, '#aso-radius', (el) => { o.radius = Math.max(0, Math.min(120, Number(el.value) || 0)); });
-  asoBindNum(api, '#aso-bw', (el) => { o.borderWidth = Math.max(0, Math.min(12, Number(el.value) || 0)); }, '#aso-bw-val', (el) => `${el.value}px`);
+  eeBindNum(api, '#aso-op', (el) => { o.opacity = Math.max(0, Math.min(100, Number(el.value) || 0)); }, '#aso-op-val', (el) => `${el.value}%`);
+  eeBindNum(api, '#aso-radius', (el) => { o.radius = Math.max(0, Math.min(120, Number(el.value) || 0)); });
+  eeBindNum(api, '#aso-bw', (el) => { o.borderWidth = Math.max(0, Math.min(12, Number(el.value) || 0)); }, '#aso-bw-val', (el) => `${el.value}px`);
   $('#aso-b2color')?.addEventListener('input', () => { o.borderColor = $('#aso-b2color').value; api.renderOnly(); });
   $('#aso-b2color')?.addEventListener('change', () => api.rerender());
 }
