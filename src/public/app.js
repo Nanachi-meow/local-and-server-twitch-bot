@@ -94,7 +94,7 @@ $$('.tab').forEach((btn) => {
     // 🤖 баллы канала Twitch: грузим один раз при первом открытии дашборда (не в poll())
     if (btn.dataset.tab === 'dashboard') requestAnimationFrame(() => loadBotPoints());
     if (btn.dataset.tab === 'songs') requestAnimationFrame(() => { plpRenderStage(); plpRenderProps(); });
-    if (btn.dataset.tab === 'autoso') requestAnimationFrame(() => { asoRenderStage(); asoRenderProps(); });
+    if (btn.dataset.tab === 'autoso') requestAnimationFrame(() => { asoEngine.rerender(); });
     if (btn.dataset.tab === 'overlay') requestAnimationFrame(() => { wodRenderStage(); wodRenderProps(); whEdLoad(whOverlay); });
   });
 });
@@ -4457,7 +4457,7 @@ $('#cw-test-broad').addEventListener('click', () => cwTest('broadcaster'));
           if ($('#wh-stage') && d.contains($('#wh-stage'))) whEdLoad(whOverlay);
           if ($('#wod-stage') && d.contains($('#wod-stage'))) { wodRenderStage(); wodRenderProps(); }
           if ($('#plp-stage') && d.contains($('#plp-stage'))) { plpRenderStage(); plpRenderProps(); }
-          if ($('#aso-stage') && d.contains($('#aso-stage'))) { asoRenderStage(); asoRenderProps(); }
+          if ($('#aso-stage') && d.contains($('#aso-stage'))) asoEngine.rerender();
         });
       }
     });
@@ -5542,14 +5542,12 @@ function plpLoad(cfg, songsState) {
 }
 
 // ---------------- 📺 редактор оверлей-виджета шатаута (аватар + текст) ----------------
-// тот же UX, что у музыкального: drag, магнит, рамка, shift, ctrl+z/y/c/x/v
+// движок (рамка/магниты/история/копипаст/слои/хоткеи) — editor-engine.js, как у
+// рулетки и донат-алертов; aso подключает только СВОИ типы объектов.
+// Специфика: resize аватара держит квадрат (h=w), подписи чипов с именем картинки
 
-let aso = { objects: [], sel: 0, selSet: new Set(), duration: 8 };
+let aso = { objects: [], duration: 8 }; // objects — живой массив: движок держит ссылку
 const ASO_TYPE_RU = { avatar: '👤 аватар', banner: '🏞 баннер', text: '📝 текст', backdrop: '🟪 подложка', image: '🖼 картинка' };
-const asoHist = [];
-const asoRedoStack = [];
-let asoLastPush = 0;
-let asoClipboard = [];
 
 function asoDefault() {
   // базовый шаблон (отредактирован стримером): подложка + круглая аватарка + текст ниже
@@ -5587,430 +5585,189 @@ function asoNorm(raw) {
 
 function asoK() { const s = $('#aso-stage'); return s ? s.clientWidth / 1920 : 0.25; }
 
-function asoPush() {
-  editorDirtyOn('aso'); // №16: жест изменения черновика — F5 предупредит
-  asoHist.push(JSON.stringify(aso.objects));
-  if (asoHist.length > 60) asoHist.shift();
-  asoRedoStack.length = 0;
-  asoLastPush = Date.now();
-}
-function asoPushThrottled() { if (Date.now() - asoLastPush > 600) asoPush(); }
-
-function asoUndo() {
-  if (!asoHist.length) { toast('Отменять нечего'); return; }
-  asoRedoStack.push(JSON.stringify(aso.objects));
-  aso.objects = JSON.parse(asoHist.pop());
-  aso.selSet = new Set();
-  aso.sel = -1;
-  asoRenderStage();
-  asoRenderProps();
-}
-function asoRedo() {
-  if (!asoRedoStack.length) { toast('Повторять нечего'); return; }
-  asoHist.push(JSON.stringify(aso.objects));
-  aso.objects = JSON.parse(asoRedoStack.pop());
-  aso.selSet = new Set();
-  aso.sel = -1;
-  asoRenderStage();
-  asoRenderProps();
-}
-
 function asoText() {
   return window.__settings?.autoShoutouts?.defaultTemplate || 'Стример {target} у нас в чате! Поддержим: twitch.tv/{target_login} ❤️';
 }
 
-function asoRenderStage() {
-  const stage = $('#aso-stage');
-  if (!stage) return;
-  const k = asoK();
-  const sorted = aso.objects.map((o, i) => ({ o, i })).sort((a, b) => (a.o.z ?? 0) - (b.o.z ?? 0));
-  stage.innerHTML = '';
-  for (const { o, i } of sorted) {
-    const div = document.createElement('div');
-    div.className = `plp-obj plp-${o.type}${aso.selSet.has(i) ? ' sel' : ''}`;
-    div.dataset.i = i;
-    div.style.left = `calc(50% + ${Math.round((o.x - 960) * k)}px)`;
-    div.style.top = `calc(50% + ${Math.round((o.y - 540) * k)}px)`;
-    div.style.width = `${o.w * k}px`;
-    div.style.height = `${o.h * k}px`;
-    div.style.opacity = String(o.opacity / 100);
-    div.style.borderRadius = `${o.radius * k}px`;
-    if (o.borderWidth) div.style.border = `${o.borderWidth * k}px solid ${o.borderColor || '#8b5cf6'}`;
-    if (o.type === 'avatar') {
-      div.style.background = 'rgba(139, 92, 246, .25)';
-      div.style.display = 'flex';
-      div.style.alignItems = 'center';
-      div.style.justifyContent = 'center';
-      div.style.fontSize = `${Math.min(o.w, o.h) * k * 0.5}px`;
-      div.innerHTML = '🧑';
-    } else if (o.type === 'banner') {
-      div.style.background = 'rgba(139, 92, 246, .18)';
-      div.style.display = 'flex';
-      div.style.alignItems = 'center';
-      div.style.justifyContent = 'center';
-      div.style.fontSize = `${Math.min(o.w, o.h) * k * 0.5}px`;
-      div.innerHTML = '🏞';
-    } else if (o.type === 'text') {
-      div.style.color = o.color || '#ffffff';
-      div.style.fontSize = `${o.fontSize * k}px`;
-      if (o.fontFamily) div.style.fontFamily = o.fontFamily;
-      div.style.fontWeight = '700';
-      div.style.display = 'flex';
-      div.style.alignItems = 'center';
-      div.style.overflow = 'hidden';
-      div.style.whiteSpace = 'pre-wrap';
-      div.textContent = asoText();
-    } else if (o.type === 'backdrop') {
-      if (o.image) div.style.backgroundImage = `url(/media/${encodeURIComponent(o.image)})`;
-      else div.style.backgroundColor = o.color || '#0c0a19';
-    } else if (o.type === 'image') {
-      if (o.image) div.style.backgroundImage = `url(/media/${encodeURIComponent(o.image)})`;
-    }
-    if (aso.selSet.size === 1 && i === aso.sel) {
-      const h = document.createElement('div');
-      h.className = 'plp-resize';
-      div.appendChild(h);
-    }
-    stage.appendChild(div);
-  }
+// фокус-гарды полей (паттерн daBindNum донат-редактора): input — только превью,
+// change — полный rerender; пересборка Props не роняет фокус во время набора
+function asoBindNum(api, id, fn, valId, fmt) {
+  const elr = $(id);
+  if (!elr) return;
+  elr.addEventListener('input', () => {
+    api.pushThrottled();
+    fn(elr);
+    const v = $(valId);
+    if (v) v.textContent = fmt ? fmt(elr) : elr.value;
+    api.renderOnly();
+  });
+  elr.addEventListener('change', () => api.rerender());
 }
 
-function asoSnap(nx, ny, self) {
-  const others = aso.objects.filter((_, j) => !aso.selSet.has(j));
-  const anchorsX = [nx, nx + self.w / 2, nx + self.w];
-  const anchorsY = [ny, ny + self.h / 2, ny + self.h];
-  const targetsX = [{ pos: 960, kind: 'scene' }, ...others.flatMap((t) => [{ pos: t.x, kind: 'obj' }, { pos: t.x + t.w / 2, kind: 'obj' }, { pos: t.x + t.w, kind: 'obj' }])];
-  const targetsY = [{ pos: 540, kind: 'scene' }, ...others.flatMap((t) => [{ pos: t.y, kind: 'obj' }, { pos: t.y + t.h / 2, kind: 'obj' }, { pos: t.y + t.h, kind: 'obj' }])];
-  let bestX = null;
-  for (const a of anchorsX) for (const t of targetsX) {
-    const d = t.pos - a;
-    if (Math.abs(d) <= 14 && (!bestX || Math.abs(d) < Math.abs(bestX.shift))) bestX = { shift: d, target: t };
-  }
-  let bestY = null;
-  for (const a of anchorsY) for (const t of targetsY) {
-    const d = t.pos - a;
-    if (Math.abs(d) <= 14 && (!bestY || Math.abs(d) < Math.abs(bestY.shift))) bestY = { shift: d, target: t };
-  }
-  return { x: nx + (bestX ? bestX.shift : 0), y: ny + (bestY ? bestY.shift : 0), guides: { v: bestX ? bestX.target : null, h: bestY ? bestY.target : null } };
+const asoEngine = EditorEngine.create({
+  stage: $('#aso-stage'),
+  chips: $('#aso-objects'),
+  props: $('#aso-props'),
+  objects: aso.objects,
+  k: asoK,
+  onChange: () => editorDirtyOn('aso'), // №16: жест движка — черновик «грязный»
+  hotkeyGate: () => $('#tab-autoso')?.classList.contains('active')
+    && Boolean(document.getElementById('aso-stage')?.closest('details')?.open),
+  pasteScheduler: deferEditorInternalPaste, // ctrl+v с картинкой из буфера важнее внутреннего
+  chipText: (o) => `${ASO_TYPE_RU[o.type] ?? o.type}${o.type === 'image' && o.image ? ` · ${esc(o.image)}` : ''}`,
+  propsHint: '<p class="hint">На стриме виджет всплывает при шатауте и исчезает сам.</p>',
+  types: {
+    // 👤 аватар: круглый мок, растягивается квадратом
+    avatar: {
+      label: '👤 аватар',
+      render: (o, div, api) => asoMockBase(o, div, api, () => {
+        div.style.background = 'rgba(139, 92, 246, .25)';
+        div.innerHTML = '🧑';
+        div.style.alignItems = 'center';
+        div.style.justifyContent = 'center';
+        div.style.fontSize = `${Math.min(o.w, o.h) * api.k() * 0.5}px`;
+      }),
+      resize: (o, s, dx) => { // аватар — всегда квадрат (h = w), как в самописном aso
+        o.w = Math.round(Math.max(20, Math.min(2500, s.w + dx)));
+        o.h = o.w;
+      },
+      props: (o) => asoPropsPlain(o),
+      bind: (o, api) => asoCommonBind(o, api),
+    },
+    // 🏞 баннер профиля: мок-плашка
+    banner: {
+      label: '🏞 баннер',
+      render: (o, div, api) => asoMockBase(o, div, api, () => {
+        div.style.background = 'rgba(139, 92, 246, .18)';
+        div.innerHTML = '🏞';
+        div.style.alignItems = 'center';
+        div.style.justifyContent = 'center';
+        div.style.fontSize = `${Math.min(o.w, o.h) * api.k() * 0.5}px`;
+      }),
+      props: (o) => asoPropsPlain(o),
+      bind: (o, api) => asoCommonBind(o, api),
+    },
+    // 📝 текст шатаута
+    text: {
+      label: '📝 текст',
+      render: (o, div, api) => asoMockBase(o, div, api, () => {
+        div.style.color = o.color || '#ffffff';
+        div.style.fontSize = `${o.fontSize * api.k()}px`;
+        if (o.fontFamily) div.style.fontFamily = o.fontFamily;
+        div.style.fontWeight = '700';
+        div.style.alignItems = 'center';
+        div.style.overflow = 'hidden';
+        div.style.whiteSpace = 'pre-wrap';
+        div.textContent = asoText();
+      }),
+      props: asoPropsText,
+      bind: (o, api) => {
+        asoCommonBind(o, api);
+        asoBindNum(api, '#aso-fs', (el) => { o.fontSize = Math.max(10, Number(el.value) || 22); });
+        $('#aso-font')?.addEventListener('change', () => { o.fontFamily = $('#aso-font').value; api.rerender(); });
+        $('#aso-color')?.addEventListener('input', () => { o.color = $('#aso-color').value; api.renderOnly(); });
+      },
+    },
+    // 🟪 подложка: цвет или картинка-фон
+    backdrop: {
+      label: '🟪 подложка',
+      render: (o, div, api) => asoMockBase(o, div, api, () => {
+        if (o.image) div.style.backgroundImage = `url(/media/${encodeURIComponent(o.image)})`;
+        else div.style.backgroundColor = o.color || '#0c0a19';
+      }),
+      props: (o) => asoPropsWithImage(o, true),
+      bind: (o, api) => { asoCommonBind(o, api); asoBindImage(o, api, true); },
+    },
+    // 🖼 картинка-декор
+    image: {
+      label: '🖼 картинка',
+      render: (o, div, api) => asoMockBase(o, div, api, () => {
+        if (o.image) div.style.backgroundImage = `url(/media/${encodeURIComponent(o.image)})`;
+      }),
+      props: (o) => asoPropsWithImage(o, false),
+      bind: (o, api) => { asoCommonBind(o, api); asoBindImage(o, api, false); },
+    },
+  },
+});
+
+// мок-основа всех объектов aso: радиус + центрующий флекс (общая у самописного
+// предка: каждый тип дописывает своё через fill)
+function asoMockBase(o, div, api, fill) {
+  const kk = api.k();
+  div.style.borderRadius = `${o.radius * kk}px`;
+  div.style.display = 'flex';
+  fill();
 }
 
-function asoGuides({ v, h }) {
-  $('#aso-guide-v')?.remove();
-  $('#aso-guide-h')?.remove();
-  if (!v && !h) return;
-  const stage = $('#aso-stage');
-  const k = asoK();
-  if (v) {
-    const g = document.createElement('div');
-    g.id = 'aso-guide-v';
-    g.className = `plp-guide plp-guide-v ${v.kind === 'scene' ? 'plp-g-scene' : 'plp-g-obj'}`;
-    g.style.left = `${v.pos * k}px`;
-    stage.appendChild(g);
-  }
-  if (h) {
-    const g = document.createElement('div');
-    g.id = 'aso-guide-h';
-    g.className = `plp-guide plp-guide-h ${h.kind === 'scene' ? 'plp-g-scene' : 'plp-g-obj'}`;
-    g.style.top = `${h.pos * k}px`;
-    stage.appendChild(g);
-  }
-}
-
-function asoRenderProps() {
-  const chips = $('#aso-objects');
-  const props = $('#aso-props');
-  if (!chips || !props) return;
-  chips.innerHTML = aso.objects.map((o, i) =>
-    `<span class="chip${aso.selSet.has(i) ? ' sel' : ''}" data-i="${i}">${ASO_TYPE_RU[o.type] ?? o.type}${o.type === 'image' && o.image ? ` · ${esc(o.image)}` : ''}</span>`
-  ).join('');
-  if (!aso.selSet.size) {
-    props.innerHTML = '<p class="hint">Клик — выделить · shift+клик — несколько · рамка по пустому месту. Хоткеи: ctrl+z/y/c/x/v. На стриме виджет всплывает при шатауте и исчезает сам.</p>';
-    return;
-  }
-  if (aso.selSet.size > 1) {
-    props.innerHTML = `
-      <p class="hint">выделено: ${aso.selSet.size} — тащатся вместе</p>
-      <div class="rp-row">
-        <button class="act ghost" id="aso-zup">▲ слой</button>
-        <button class="act ghost" id="aso-zdown">▼ слой</button>
-        <button class="act ghost" id="aso-del">🗑 удалить выбранное</button>
-      </div>`;
-    $('#aso-zup').addEventListener('click', () => { for (const i of aso.selSet) aso.objects[i].z = Math.min(30, aso.objects[i].z + 1); asoRenderStage(); asoRenderProps(); });
-    $('#aso-zdown').addEventListener('click', () => { for (const i of aso.selSet) aso.objects[i].z = Math.max(0, aso.objects[i].z - 1); asoRenderStage(); asoRenderProps(); });
-    $('#aso-del').addEventListener('click', () => {
-      asoPush();
-      aso.objects = aso.objects.filter((_, i) => !aso.selSet.has(i));
-      aso.selSet = new Set();
-      aso.sel = -1;
-      asoRenderStage();
-      asoRenderProps();
-    });
-    return;
-  }
-  const o = aso.objects[aso.sel];
-  if (!o) { props.innerHTML = ''; return; }
+// общие поля пропсов: прозрачность, закругление, грань (движок добавит слой/удаление)
+function asoTailRows(o) {
   const row = (label, html) => `<label>${label}<div class="am-sound-row">${html}</div></label>`;
-  let html = `
-    ${row('прозрачность', `<input type="range" id="aso-op" min="0" max="100" value="${o.opacity}" /><span class="hint" id="aso-op-val">${o.opacity}%</span>`)}
+  return `
     <p class="hint">размер — ручкой ↘ в превью</p>
-    <div class="rp-row">
-      <label class="hint">слой:</label>
-      <button class="act ghost" id="aso-zup" title="поднять">▲</button>
-      <span class="hint">z=${o.z}</span>
-      <button class="act ghost" id="aso-zdown" title="опустить">▼</button>`;
-  if (o.type === 'text') {
-    html += row('текст', `<span class="hint">цвет</span><input type="color" id="aso-color" value="${esc(o.color || '#ffffff')}" /><span class="hint">шрифт</span><input type="number" id="aso-fs" min="10" max="60" value="${o.fontSize}" style="width:56px" />`);
-    html += row('семейство шрифта', `<select id="aso-font" style="max-width:260px">${fontOptions(o.fontFamily)}</select>`);
-  }
-  html += row('закругление', `<input type="number" id="aso-radius" min="0" max="120" value="${o.radius}" style="width:56px" />`);
-  html += row('грань (обводка)', `<span class="hint">цвет</span><input type="color" id="aso-b2color" value="${esc(o.borderColor || '#8b5cf6')}" /><span class="hint">толщ</span><input type="range" id="aso-bw" min="0" max="12" value="${o.borderWidth ?? 0}" style="width:90px" /><span class="hint" id="aso-bw-val">${o.borderWidth ?? 0}px</span>`);
-  if (o.type === 'backdrop' || o.type === 'image') {
-    html += o.type === 'backdrop' ? row('цвет', `<input type="color" id="aso-bcolor" value="${esc(o.color || '#0c0a19')}" />`) : '';
-    html += `<label>картинка <select id="aso-img"></select></label>
-      <div class="am-sound-row"><input type="file" id="aso-img-file" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml" style="max-width:220px" /><button class="act ghost" id="aso-img-up">⬆</button></div>`;
-  }
-  html += `<button class="act ghost" id="aso-del">🗑 Удалить объект</button></div>`;
-  props.innerHTML = html;
+    ${row('закругление', `<input type="number" id="aso-radius" min="0" max="120" value="${o.radius}" style="width:56px" />`)}
+    ${row('грань (обводка)', `<span class="hint">цвет</span><input type="color" id="aso-b2color" value="${esc(o.borderColor || '#8b5cf6')}" /><span class="hint">толщ</span><input type="range" id="aso-bw" min="0" max="12" value="${o.borderWidth ?? 0}" style="width:90px" /><span class="hint" id="aso-bw-val">${o.borderWidth ?? 0}px</span>`)}`;
+}
+function asoOpacityRow(o) {
+  return `<label>прозрачность<div class="am-sound-row"><input type="range" id="aso-op" min="0" max="100" value="${o.opacity}" /><span class="hint" id="aso-op-val">${o.opacity}%</span></div></label>`;
+}
+function asoPropsPlain(o) {
+  return asoOpacityRow(o) + asoTailRows(o);
+}
+function asoPropsText(o) {
+  return asoOpacityRow(o) + `
+    <label>текст <div class="am-sound-row"><span class="hint">цвет</span><input type="color" id="aso-color" value="${esc(o.color || '#ffffff')}" /><span class="hint">шрифт</span><input type="number" id="aso-fs" min="10" max="60" value="${o.fontSize}" style="width:56px" /></div></label>
+    <label>семейство шрифта <div class="am-sound-row"><select id="aso-font" style="max-width:260px">${fontOptions(o.fontFamily)}</select></div></label>`
+    + asoTailRows(o);
+}
+function asoPropsWithImage(o, withColor) {
+  return asoOpacityRow(o) + asoTailRows(o) + `
+    ${withColor ? `<label>цвет <input type="color" id="aso-bcolor" value="${esc(o.color || '#0c0a19')}" /></label>` : ''}
+    <label>картинка <select id="aso-img"></select></label>
+    <div class="am-sound-row"><input type="file" id="aso-img-file" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml" style="max-width:220px" /><button class="act ghost" id="aso-img-up">⬆</button></div>`;
+}
 
-  $('#aso-op').addEventListener('input', () => {
-    o.opacity = Number($('#aso-op').value);
-    $('#aso-op-val').textContent = `${o.opacity}%`;
-    asoRenderStage();
-  });
-  $('#aso-zup').addEventListener('click', () => { o.z = Math.min(30, o.z + 1); asoRenderStage(); asoRenderProps(); });
-  $('#aso-zdown').addEventListener('click', () => { o.z = Math.max(0, o.z - 1); asoRenderStage(); asoRenderProps(); });
-  $('#aso-color')?.addEventListener('input', () => { o.color = $('#aso-color').value; asoRenderStage(); });
-  $('#aso-fs')?.addEventListener('pointerdown', asoPushThrottled);
-  $('#aso-fs')?.addEventListener('input', () => { o.fontSize = Number($('#aso-fs').value) || 22; asoRenderStage(); });
-  $('#aso-font')?.addEventListener('change', () => { o.fontFamily = $('#aso-font').value; asoRenderStage(); });
-  $('#aso-radius')?.addEventListener('pointerdown', asoPushThrottled);
-  $('#aso-radius')?.addEventListener('input', () => { o.radius = Number($('#aso-radius').value) || 0; asoRenderStage(); });
-  $('#aso-b2color')?.addEventListener('input', () => { o.borderColor = $('#aso-b2color').value; asoRenderStage(); });
-  $('#aso-bw')?.addEventListener('input', () => {
-    o.borderWidth = Number($('#aso-bw').value) || 0;
-    $('#aso-bw-val').textContent = `${o.borderWidth}px`;
-    asoRenderStage();
-  });
-  $('#aso-bcolor')?.addEventListener('input', () => { o.color = $('#aso-bcolor').value; asoRenderStage(); });
-  $('#aso-del').addEventListener('click', () => {
-    asoPush();
-    aso.objects.splice(aso.sel, 1);
-    aso.sel = Math.max(-1, aso.sel - 1);
-    aso.selSet = aso.sel >= 0 ? new Set([aso.sel]) : new Set();
-    asoRenderStage();
-    asoRenderProps();
-  });
-
+// слушатели общих полей (прозрачность/закругление/грань) + контекстных картинок
+function asoCommonBind(o, api) {
+  asoBindNum(api, '#aso-op', (el) => { o.opacity = Math.max(0, Math.min(100, Number(el.value) || 0)); }, '#aso-op-val', (el) => `${el.value}%`);
+  asoBindNum(api, '#aso-radius', (el) => { o.radius = Math.max(0, Math.min(120, Number(el.value) || 0)); });
+  asoBindNum(api, '#aso-bw', (el) => { o.borderWidth = Math.max(0, Math.min(12, Number(el.value) || 0)); }, '#aso-bw-val', (el) => `${el.value}px`);
+  $('#aso-b2color')?.addEventListener('input', () => { o.borderColor = $('#aso-b2color').value; api.renderOnly(); });
+  $('#aso-b2color')?.addEventListener('change', () => api.rerender());
+}
+function asoBindImage(o, api, withColor) {
+  if (withColor) {
+    $('#aso-bcolor')?.addEventListener('input', () => { o.color = $('#aso-bcolor').value; api.renderOnly(); });
+    $('#aso-bcolor')?.addEventListener('change', () => api.rerender());
+  }
   const imgSel = $('#aso-img');
-  if (imgSel) {
-    api('/api/media').then(({ files }) => {
-      const images = files.filter((f) => ['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg', 'apng'].includes(fileExt(f)));
-      imgSel.innerHTML = ['<option value="">— не задано —</option>',
-        ...images.map((f) => `<option value="${esc(f)}" ${o.image === f ? 'selected' : ''}>${esc(f)}</option>`)].join('');
-    }).catch(() => {});
-    imgSel.addEventListener('change', () => { asoPush(); o.image = imgSel.value; asoRenderStage(); asoRenderProps(); });
-    $('#aso-img-up').addEventListener('click', async () => {
-      const file = $('#aso-img-file')?.files?.[0];
-      if (!file) { toast('Сначала выбери картинку', true); return; }
+  if (!imgSel) return;
+  api('/api/media').then(({ files }) => {
+    const images = files.filter((f) => ['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg', 'apng'].includes(fileExt(f)));
+    imgSel.innerHTML = ['<option value="">— не задано —</option>',
+      ...images.map((f) => `<option value="${esc(f)}" ${o.image === f ? 'selected' : ''}>${esc(f)}</option>`)].join('');
+  }).catch(() => {});
+  imgSel.addEventListener('change', () => { api.push(); o.image = imgSel.value; api.rerender(); });
+  $('#aso-img-up')?.addEventListener('click', async () => {
+    const file = $('#aso-img-file')?.files?.[0];
+    if (!file) { toast('Сначала выбери картинку', true); return; }
+    try {
       const r = await fetch(`/api/media/upload?name=${encodeURIComponent(file.name)}`, {
         method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file,
       });
       const j = await r.json().catch(() => ({}));
-      if (!r.ok) { toast(j.error || `HTTP ${r.status}`, true); return; }
-      asoPush();
+      if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+      api.push();
       o.image = file.name;
       toast('Картинка загружена ✅');
-      asoRenderStage();
-      asoRenderProps();
-    });
-  }
-}
-
-// drag/рамка/магнит — как у редактора музыки, на своей сцене
-(() => {
-  const stage = $('#aso-stage');
-  if (!stage) return;
-  let mode = null;
-  let idx = -1;
-  let grabX = 0, grabY = 0;
-  let starts = null;
-  let band = null;
-  let bandShift = false;
-  let moved = false;
-  let pendingGuides = null;
-
-  const snapshot = () => {
-    starts = new Map();
-    for (const i of aso.selSet) starts.set(i, { ...aso.objects[i] });
-  };
-
-  stage.addEventListener('pointerdown', (e) => {
-    const handle = e.target.closest('.plp-resize');
-    const obj = e.target.closest('.plp-obj');
-    grabX = e.clientX; grabY = e.clientY;
-    moved = false;
-    stage.setPointerCapture?.(e.pointerId);
-    if (!obj) {
-      mode = 'band';
-      bandShift = e.shiftKey;
-      band = { x: e.clientX, y: e.clientY, w: 0, h: 0 };
-      asoGuides({ v: null, h: null });
-      e.preventDefault();
-      return;
-    }
-    idx = Number(obj.dataset.i);
-    aso.sel = idx;
-    if (e.shiftKey) {
-      if (aso.selSet.has(idx)) aso.selSet.delete(idx);
-      else aso.selSet.add(idx);
-    } else if (!aso.selSet.has(idx)) {
-      aso.selSet = new Set([idx]);
-    }
-    if (!aso.selSet.size) aso.selSet = new Set([idx]);
-    aso.sel = aso.selSet.has(idx) ? idx : [...aso.selSet][0];
-    mode = (handle && aso.selSet.size === 1) ? 'resize' : 'move';
-    snapshot();
-    asoPush();
-    asoRenderStage();
-    asoRenderProps();
-    e.preventDefault();
+      api.rerender();
+    } catch (e) { toast(e.message, true); }
   });
-
-  stage.addEventListener('pointermove', (e) => {
-    if (!mode) return;
-    const k = asoK();
-    moved = true;
-    if (mode === 'band') {
-      const r = stage.getBoundingClientRect();
-      band = {
-        x: Math.min(grabX, e.clientX) - r.left,
-        y: Math.min(grabY, e.clientY) - r.top,
-        w: Math.abs(e.clientX - grabX),
-        h: Math.abs(e.clientY - grabY),
-      };
-      $('#aso-band')?.remove();
-      const b = document.createElement('div');
-      b.id = 'aso-band';
-      b.style.left = `${band.x}px`;
-      b.style.top = `${band.y}px`;
-      b.style.width = `${band.w}px`;
-      b.style.height = `${band.h}px`;
-      stage.appendChild(b);
-      return;
-    }
-    const dx = (e.clientX - grabX) / k;
-    const dy = (e.clientY - grabY) / k;
-    if (mode === 'move') {
-      const anchor = starts.get(idx);
-      if (!anchor) return;
-      const snap = asoSnap(anchor.x + dx, anchor.y + dy, anchor);
-      const shiftX = snap.x - (anchor.x + dx);
-      const shiftY = snap.y - (anchor.y + dy);
-      for (const [i, s] of starts) {
-        const o = aso.objects[i];
-        o.x = Math.round(Math.max(-500, Math.min(2500, s.x + dx + shiftX)));
-        o.y = Math.round(Math.max(-500, Math.min(2500, s.y + dy + shiftY)));
-      }
-      pendingGuides = snap.guides;
-    } else {
-      const o = aso.objects[idx];
-      const s = starts.get(idx);
-      o.w = Math.round(Math.max(20, Math.min(2500, s.w + dx)));
-      o.h = o.type === 'avatar' ? o.w : Math.round(Math.max(20, Math.min(2500, s.h + dy)));
-    }
-    asoRenderStage();
-    asoRenderProps();
-    if (pendingGuides) { asoGuides(pendingGuides); pendingGuides = null; }
-  });
-
-  const stop = () => {
-    if (mode === 'band') {
-      $('#aso-band')?.remove();
-      if (!moved && !bandShift) {
-        aso.selSet = new Set();
-        aso.sel = -1;
-      } else if (band && (band.w > 3 || band.h > 3)) {
-        aso.selSet = new Set();
-        const k = asoK();
-        for (const [i, o] of aso.objects.entries()) {
-          const r = { x: o.x * k, y: o.y * k, w: o.w * k, h: o.h * k };
-          if (r.x < band.x + band.w && r.x + r.w > band.x && r.y < band.y + band.h && r.y + r.h > band.y) aso.selSet.add(i);
-        }
-        if (aso.selSet.size) aso.sel = [...aso.selSet].at(-1);
-      }
-      asoRenderStage();
-      asoRenderProps();
-    }
-    mode = null;
-    starts = null;
-    band = null;
-    asoGuides({ v: null, h: null });
-  };
-  stage.addEventListener('pointerup', stop);
-  stage.addEventListener('pointercancel', stop);
-})();
-
-$('#aso-objects').addEventListener('click', (e) => {
-  const chip = e.target.closest('.chip[data-i]');
-  if (!chip) return;
-  const i = Number(chip.dataset.i);
-  if (e.shiftKey) {
-    if (aso.selSet.has(i)) aso.selSet.delete(i);
-    else aso.selSet.add(i);
-  } else aso.selSet = new Set([i]);
-  aso.sel = i;
-  asoRenderStage();
-  asoRenderProps();
-});
-
-$('#aso-props').addEventListener('pointerdown', asoPushThrottled);
-
-function asoCopy(cut = false) {
-  if (!aso.selSet.size) { toast('Сначала выдели объект(ы)', true); return; }
-  asoClipboard = [...aso.selSet].map((i) => JSON.parse(JSON.stringify(aso.objects[i])));
-  if (cut) {
-    asoPush();
-    aso.objects = aso.objects.filter((_, i) => !aso.selSet.has(i));
-    aso.selSet = new Set();
-    aso.sel = -1;
-    asoRenderStage();
-    asoRenderProps();
-    toast(`Вырезано: ${asoClipboard.length}`);
-  } else toast(`Скопировано: ${asoClipboard.length}`);
-}
-function asoPaste() {
-  if (!asoClipboard?.length) { toast('Буфер пуст', true); return; }
-  asoPush();
-  const pasted = [];
-  for (const [n, o] of asoClipboard.entries()) {
-    const c = { ...o, x: o.x + 30, y: o.y + 30 };
-    c.id = `${c.type}-${Date.now()}-${n}`;
-    aso.objects.push(c);
-    pasted.push(aso.objects.length - 1);
-  }
-  aso.selSet = new Set(pasted);
-  aso.sel = pasted.at(-1);
-  asoRenderStage();
-  asoRenderProps();
 }
 
-// горячие клавиши редактора авто-шатаута — как у plp: сравнение по e.code
-// (физическая клавиша, раскладко-независимо), e.key — запасной дубль если code пуст.
-// Гейт по развёрнутой секции: у закрытой <details> undo правил бы невидимое
-document.addEventListener('keydown', (e) => {
-  if (!$('#tab-autoso')?.classList.contains('active')) return;
-  if (e.target.closest('input, textarea, select')) return;
-  if (!(e.ctrlKey || e.metaKey)) return;
-  if (!document.getElementById('aso-stage')?.closest('details')?.open) return;
-  const key = String(e.key || '').toLowerCase();
-  const is = (c, k) => e.code === c || (!e.code && key === k);
-  if (is('KeyZ', 'z') && !e.shiftKey) { e.preventDefault(); asoUndo(); }
-  else if (is('KeyY', 'y') || (is('KeyZ', 'z') && e.shiftKey)) { e.preventDefault(); asoRedo(); }
-  else if (is('KeyC', 'c')) { e.preventDefault(); asoCopy(); }
-  else if (is('KeyX', 'x')) { e.preventDefault(); asoCopy(true); }
-  else if (is('KeyV', 'v')) { e.preventDefault(); deferEditorInternalPaste(asoPaste); }
-});
+// хоткеи (ctrl+z/y/c/x/v), history, копипаст, рамка, магниты, чипсы, слои, удаление —
+// всё в движке: hotkeyGate выше пускает их только на вкладке «Автошатауты» в развёрнутой секции
 
+// ---------- тулбар виджета ----------
 $('#aso-widget-test').addEventListener('click', async () => {
   try {
     await api('/api/actions/soshouttest', { method: 'POST', body: '{}' });
@@ -6018,24 +5775,20 @@ $('#aso-widget-test').addEventListener('click', async () => {
   } catch (e) { toast(e.message, true); }
 });
 $('#aso-widget-addbanner').addEventListener('click', () => {
-  asoPush();
+  asoEngine.push();
   const zMax = Math.max(0, ...aso.objects.map((o) => o.z));
   aso.objects.push({ id: `banner-${Date.now()}`, type: 'banner', x: 680, y: 180, w: 560, h: 90, opacity: 100, z: zMax + 1, radius: 16 });
-  aso.sel = aso.objects.length - 1;
-  aso.selSet = new Set([aso.sel]);
-  asoRenderStage();
-  asoRenderProps();
+  asoEngine.rerender();
+  asoEngine.select(aso.objects.length - 1);
   toast('Баннер добавлен: на стриме в него ляжет баннер канала человека 🏞');
 });
-// вставка картинки из системного буфера — в центр сцены; asoPush ДО мутации
+// вставка картинки из системного буфера — в центр сцены; снимок ДО мутации (ctrl+z снимает вставку)
 function asoInsertClipboardImage(name) {
   const zMax = Math.max(0, ...aso.objects.map((o) => o.z));
-  asoPush();
+  asoEngine.push();
   aso.objects.push({ id: `image-${Date.now()}`, type: 'image', x: 700, y: 350, w: 500, h: 320, opacity: 100, z: zMax + 1, image: name, radius: 0 });
-  aso.sel = aso.objects.length - 1;
-  aso.selSet = new Set([aso.sel]);
-  asoRenderStage();
-  asoRenderProps();
+  asoEngine.rerender();
+  asoEngine.select(aso.objects.length - 1);
 }
 
 $('#aso-widget-add').addEventListener('click', () => $('#aso-image-file').click());
@@ -6049,13 +5802,11 @@ $('#aso-image-file').addEventListener('change', async () => {
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
     const zMax = Math.max(0, ...aso.objects.map((o) => o.z));
-    asoPush();
+    asoEngine.push();
     aso.objects.push({ id: `image-${Date.now()}`, type: 'image', x: 700, y: 350, w: 500, h: 320, opacity: 100, z: zMax + 1, image: file.name, radius: 0 });
-    aso.sel = aso.objects.length - 1;
-    aso.selSet = new Set([aso.sel]);
     $('#aso-image-file').value = '';
-    asoRenderStage();
-    asoRenderProps();
+    asoEngine.rerender();
+    asoEngine.select(aso.objects.length - 1);
     toast('Элемент добавлен 🖼');
   } catch (e) { toast(e.message, true); }
 });
@@ -6067,24 +5818,27 @@ $('#aso-widget-save').addEventListener('click', async () => {
   } catch (e) { toast(e.message, true); }
 });
 $('#aso-widget-reset').addEventListener('click', () => {
-  asoPush();
-  aso.objects = asoDefault();
-  aso.sel = 0;
-  aso.selSet = new Set([0]);
-  asoRenderStage();
-  asoRenderProps();
+  asoEngine.push();
+  aso.objects.length = 0; // массив не меняем на новый — движок держит ссылку
+  aso.objects.push(...asoDefault());
+  asoEngine.rerender();
+  asoEngine.select(0);
   toast('Дефолтная раскладка (не забудь сохранить)');
 });
 
 function asoLoad(cfg) {
   const n = asoNorm(cfg);
-  aso.objects = n.objects;
+  aso.objects.length = 0; // движок держит ссылку на массив — только мутация in-place
+  aso.objects.push(...n.objects);
   aso.duration = n.duration;
-  aso.sel = 0;
-  aso.selSet = new Set(aso.objects.length ? [0] : []);
   $('#aso-duration').value = aso.duration;
-  asoRenderStage();
-  asoRenderProps();
+  // скрытая вкладка/секция: stage нулевой ширины — превью не рисуем; перерисует
+  // хук открытия вкладки/секции (как whEdLoad у рулетки)
+  const st = $('#aso-stage');
+  if (st && st.clientWidth > 0 && st.offsetParent) {
+    asoEngine.rerender();
+    asoEngine.select(0);
+  }
 }
 
 $('#sg-body').addEventListener('click', async (e) => {
