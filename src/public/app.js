@@ -95,7 +95,7 @@ $$('.tab').forEach((btn) => {
     if (btn.dataset.tab === 'dashboard') requestAnimationFrame(() => loadBotPoints());
     if (btn.dataset.tab === 'songs') requestAnimationFrame(() => { plpEngine.rerender(); });
     if (btn.dataset.tab === 'autoso') requestAnimationFrame(() => { asoEngine.rerender(); });
-    if (btn.dataset.tab === 'overlay') requestAnimationFrame(() => { wodRenderStage(); wodRenderProps(); whEdLoad(whOverlay); });
+    if (btn.dataset.tab === 'overlay') requestAnimationFrame(() => { wodEngine.rerender(); whEdLoad(whOverlay); });
   });
 });
 
@@ -1855,17 +1855,18 @@ $('#tts-test').addEventListener('click', () => {
 });
 
 // ---------------- 📖 «Слово дня» (авто: самое частое слово чата) ----------------
-// виджет маленький: сцена = сам виджет 440×180 (координаты локальные), на стриме встаёт в угол
+// виджет маленький: сцена = сам виджет 440×180 (координаты локальные), на стриме
+// встаёт в угол. Редактор — на движке editor-engine.js (как dt/wh/aso/plp/da):
+// виджет-зона со смещением (110,45), свои типы: caption / word / count / backdrop / image
 
 const WOD_W = 440;
 const WOD_H = 180;
+const WOD_OX = 110; // зона виджета в сцене редактора
+const WOD_OY = 45;
 
-let wodEd = { objects: [], enabled: false, corner: 'top-right' };
+let wodEd = { objects: [], enabled: false, corner: 'top-right' }; // objects — живой массив: движок держит ссылку
 const WOD_TYPE_RU = { caption: '🏷 надпись', word: '🔤 слово', count: '🔢 счётчик', backdrop: '🟪 подложка', image: '🖼 картинка' };
-const wodHist = [];
-const wodRedoStack = [];
-let wodLastPush = 0;
-let wodClipboard = [];
+let wodCurrent = { word: '', count: 0 }; // текущее слово/счёт из чата — для мока «Слово»/«Счётчик»
 
 function wodDefault() {
   // компактная карточка: подложка на весь виджет + надпись/слово/счётчик внутри
@@ -1908,466 +1909,206 @@ function wodNorm(raw) {
 }
 
 function wodK() { return 1; } // виджет маленький: превью = реальный размер, без масштаба
-const WOD_OX = 110; // зона виджета в сцене редактора
-const WOD_OY = 45;
 
-function wodPush() {
-  editorDirtyOn('wod'); // №16: жест изменения черновика — F5 предупредит
-  wodHist.push(JSON.stringify(wodEd.objects));
-  if (wodHist.length > 60) wodHist.shift();
-  wodRedoStack.length = 0;
-  wodLastPush = Date.now();
+// живое превью wod: скрытые объекты — четверть прозрачности + пунктир (как в самописном)
+function wodObjAura(o, div, api) {
+  div.style.opacity = String(o.visible === false ? (o.opacity / 100) * 0.25 : o.opacity / 100);
+  div.style.borderRadius = `${o.radius * api.k()}px`;
+  div.style.transform = o.rotate ? `rotate(${o.rotate}deg)` : '';
+  div.style.outline = o.visible === false ? '2px dashed #f59e0b' : '';
+  div.title = o.visible === false ? 'скрыт (не виден на стриме)' : '';
 }
-function wodPushThrottled() { if (Date.now() - wodLastPush > 600) wodPush(); }
-function wodUndo() {
-  if (!wodHist.length) { toast('Отменять нечего'); return; }
-  wodRedoStack.push(JSON.stringify(wodEd.objects));
-  wodEd.objects = JSON.parse(wodHist.pop());
-  wodSel = new Set();
-  wodSelIdx = -1;
-  wodRenderStage();
-  wodRenderProps();
-}
-function wodRedo() {
-  if (!wodRedoStack.length) { toast('Повторять нечего'); return; }
-  wodHist.push(JSON.stringify(wodEd.objects));
-  wodEd.objects = JSON.parse(wodRedoStack.pop());
-  wodSel = new Set();
-  wodSelIdx = -1;
-  wodRenderStage();
-  wodRenderProps();
+function wodTextMock(o, div, api, text) {
+  div.style.color = o.color || '#ffffff';
+  div.style.fontSize = `${o.fontSize * api.k()}px`;
+  if (o.fontFamily) div.style.fontFamily = o.fontFamily;
+  div.style.fontWeight = '700';
+  div.style.display = 'flex';
+  div.style.alignItems = 'center';
+  div.style.overflow = 'hidden';
+  div.style.whiteSpace = 'pre-wrap';
+  div.textContent = text;
 }
 
-let wodSel = new Set();
-let wodSelIdx = 0;
-let wodCurrent = { word: '', count: 0 };
+const wodEngine = EditorEngine.create({
+  stage: $('#wod-stage'),
+  chips: $('#wod-objects'),
+  props: $('#wod-props'),
+  objects: wodEd.objects,
+  k: wodK,
+  zone: { // виджет-зона 440×180 со смещением (110,45): координаты локальны зоне
+    ox: WOD_OX, oy: WOD_OY, w: WOD_W, h: WOD_H,
+  },
+  onChange: () => editorDirtyOn('wod'), // №16: жест движка — черновик «грязный»
+  hotkeyGate: () => {
+    if (!$('#tab-overlay')?.classList.contains('active')) return false;
+    if (!document.getElementById('wod-stage')?.closest('details')?.open) return false;
+    // приоритеты прежние: при открытых dt/wh слово дня молчит (их ведут движки/роутер)
+    return !document.getElementById('dt-stage')?.closest('details')?.open
+      && !document.getElementById('wh-stage')?.closest('details')?.open;
+  },
+  pasteScheduler: deferEditorInternalPaste, // ctrl+v с картинкой из буфера важнее внутреннего
+  chipText: (o) => `${WOD_TYPE_RU[o.type] ?? o.type}${o.type === 'caption' && o.text ? ` · ${esc(o.text.slice(0, 14))}` : ''}`,
+  propsHint: '<p class="hint">«Слово» и «Счётчик» заполняются данными чата сами.</p>',
+  types: {
+    // 🏷 надпись («Слово дня:»), текст настраивается
+    caption: {
+      label: '🏷 надпись',
+      render: (o, div, api) => {
+        wodObjAura(o, div, api);
+        wodTextMock(o, div, api, o.text || 'Слово дня:');
+      },
+      props: (o) => wodPropsText(o, true),
+      bind: (o, api) => wodBindText(o, api, true),
+    },
+    // 🔤 само слово (мок — текущее слово из чата)
+    word: {
+      label: '🔤 слово',
+      render: (o, div, api) => {
+        wodObjAura(o, div, api);
+        wodTextMock(o, div, api, wodCurrent.word || 'пример');
+      },
+      props: (o) => wodPropsText(o, false) + '<p class="hint">Подставляется само: самое частое слово чата за сегодня.</p>',
+      bind: (o, api) => wodBindText(o, api, false),
+    },
+    // 🔢 счётчик упоминаний
+    count: {
+      label: '🔢 счётчик',
+      render: (o, div, api) => {
+        wodObjAura(o, div, api);
+        wodTextMock(o, div, api, `×${wodCurrent.count || 12}`);
+      },
+      props: (o) => wodPropsText(o, false) + '<p class="hint">Подставляется сам: сколько раз написали слово.</p>',
+      bind: (o, api) => wodBindText(o, api, false),
+    },
+    // 🟪 подложка: цвет или картинка-фон
+    backdrop: {
+      label: '🟪 подложка',
+      render: (o, div, api) => {
+        wodObjAura(o, div, api);
+        if (o.image) div.style.backgroundImage = `url(/media/${encodeURIComponent(o.image)})`;
+        else div.style.backgroundColor = o.color || '#0c0a19';
+      },
+      props: (o) => wodPropsPlain(o) + wodLooksBottom(o, true),
+      bind: (o, api) => { wodBindPlain(o, api); wodBindLooks(o, api, true); },
+    },
+    // 🖼 картинка-декор
+    image: {
+      label: '🖼 картинка',
+      render: (o, div, api) => {
+        wodObjAura(o, div, api);
+        if (o.image) div.style.backgroundImage = `url(/media/${encodeURIComponent(o.image)})`;
+      },
+      props: (o) => wodPropsPlain(o) + wodLooksBottom(o, false),
+      bind: (o, api) => { wodBindPlain(o, api); wodBindLooks(o, api, false); },
+    },
+  },
+});
 
-function wodRenderStage() {
-  const stage = $('#wod-stage');
-  if (!stage) return;
-  // сцена 660×270, зона виджета 440×180 в центре (110, 45) — координаты объектов локальные виджету
-  const OX = 110;
-  const OY = 45;
-  const k = 1; // виджет в реальном размере
-  const sorted = wodEd.objects.map((o, i) => ({ o, i })).sort((a, b) => (a.o.z ?? 0) - (b.o.z ?? 0));
-  stage.innerHTML = '<div id="wod-zone"></div>';
-  for (const { o, i } of sorted) {
-    const div = document.createElement('div');
-    div.className = `plp-obj plp-${o.type}${wodSel.has(i) ? ' sel' : ''}`;
-    div.dataset.i = i;
-    div.style.left = `${Math.round(OX + o.x * k)}px`;
-    div.style.top = `${Math.round(OY + o.y * k)}px`;
-    div.style.width = `${o.w * k}px`;
-    div.style.height = `${o.h * k}px`;
-    div.style.opacity = String(o.visible === false ? (o.opacity / 100) * 0.25 : o.opacity / 100);
-    div.style.borderRadius = `${o.radius * k}px`;
-    div.style.transform = o.rotate ? `rotate(${o.rotate}deg)` : '';
-    div.style.outline = o.visible === false ? '2px dashed #f59e0b' : '';
-    div.title = o.visible === false ? 'скрыт (не виден на стриме)' : '';
-    if (o.borderWidth) div.style.border = `${o.borderWidth}px solid ${o.borderColor || '#8b5cf6'}`;
-    const fillText = o.type === 'caption'
-      ? (o.text || 'Слово дня:')
-      : o.type === 'word'
-        ? (wodCurrent.word || 'пример')
-        : o.type === 'count'
-          ? `×${wodCurrent.count || 12}`
-          : '';
-    if (o.type === 'caption' || o.type === 'word' || o.type === 'count') {
-      div.style.color = o.color || '#ffffff';
-      div.style.fontSize = `${o.fontSize * k}px`;
-      if (o.fontFamily) div.style.fontFamily = o.fontFamily;
-      div.style.fontWeight = '700';
-      div.style.display = 'flex';
-      div.style.alignItems = 'center';
-      div.style.overflow = 'hidden';
-      div.style.whiteSpace = 'pre-wrap';
-      div.textContent = fillText;
-    } else if (o.type === 'backdrop') {
-      if (o.image) div.style.backgroundImage = `url(/media/${encodeURIComponent(o.image)})`;
-      else div.style.backgroundColor = o.color || '#0c0a19';
-    } else if (o.type === 'image' && o.image) {
-      div.style.backgroundImage = `url(/media/${encodeURIComponent(o.image)})`;
-    }
-    if (wodSel.size === 1 && i === wodSelIdx) {
-      const h = document.createElement('div');
-      h.className = 'plp-resize';
-      div.appendChild(h);
-    }
-    stage.appendChild(div);
-  }
+// №16: props-поля wod пишут через api.push/pushThrottled движка — накрываем их
+// своей меткой «грязи» (паттерн донат-алертов/dt)
+{
+  const pushRaw = wodEngine.push.bind(wodEngine);
+  const pushThrRaw = wodEngine.pushThrottled.bind(wodEngine);
+  wodEngine.push = () => { editorDirtyOn('wod'); pushRaw(); };
+  wodEngine.pushThrottled = () => { editorDirtyOn('wod'); pushThrRaw(); };
 }
 
-function wodSnap(nx, ny, self) {
-  const others = wodEd.objects.filter((_, j) => !wodSel.has(j));
-  const anchorsX = [nx, nx + self.w / 2, nx + self.w];
-  const anchorsY = [ny, ny + self.h / 2, ny + self.h];
-  const targetsX = [{ pos: WOD_W / 2, kind: 'scene' }, ...others.flatMap((t) => [{ pos: t.x, kind: 'obj' }, { pos: t.x + t.w / 2, kind: 'obj' }, { pos: t.x + t.w, kind: 'obj' }])];
-  const targetsY = [{ pos: WOD_H / 2, kind: 'scene' }, ...others.flatMap((t) => [{ pos: t.y, kind: 'obj' }, { pos: t.y + t.h / 2, kind: 'obj' }, { pos: t.y + t.h, kind: 'obj' }])];
-  let bestX = null;
-  for (const a of anchorsX) for (const t of targetsX) {
-    const d = t.pos - a;
-    if (Math.abs(d) <= 14 && (!bestX || Math.abs(d) < Math.abs(bestX.shift))) bestX = { shift: d, target: t };
-  }
-  let bestY = null;
-  for (const a of anchorsY) for (const t of targetsY) {
-    const d = t.pos - a;
-    if (Math.abs(d) <= 14 && (!bestY || Math.abs(d) < Math.abs(bestY.shift))) bestY = { shift: d, target: t };
-  }
-  return { x: nx + (bestX ? bestX.shift : 0), y: ny + (bestY ? bestY.shift : 0), guides: { v: bestX ? bestX.target : null, h: bestY ? bestY.target : null } };
-}
-
-function wodGuides({ v, h }) {
-  $('#wod-guide-v')?.remove();
-  $('#wod-guide-h')?.remove();
-  if (!v && !h) return;
-  const stage = $('#wod-stage');
-  const k = wodK();
-  if (v) {
-    const g = document.createElement('div');
-    g.id = 'wod-guide-v';
-    g.className = `plp-guide plp-guide-v ${v.kind === 'scene' ? 'plp-g-scene' : 'plp-g-obj'}`;
-    g.style.left = `${WOD_OX + v.pos * k}px`;
-    stage.appendChild(g);
-  }
-  if (h) {
-    const g = document.createElement('div');
-    g.id = 'wod-guide-h';
-    g.className = `plp-guide plp-guide-h ${h.kind === 'scene' ? 'plp-g-scene' : 'plp-g-obj'}`;
-    g.style.top = `${WOD_OY + h.pos * k}px`;
-    stage.appendChild(g);
-  }
-}
-
-// текст чипа в списке объектов wod: тот же формат, что и в wodRenderProps
-function wodChipHtml(i) {
-  const o = wodEd.objects[i];
-  if (!o) return '';
-  return `${WOD_TYPE_RU[o.type] ?? o.type}${o.type === 'caption' && o.text ? ` · ${esc(o.text.slice(0, 14))}` : ''}`;
-}
-// точечное обновление текста чипа выделенного объекта — без пересборки Props (фокус жив)
-function wodChipText() {
-  const chips = $('#wod-objects');
-  if (!chips) return;
-  for (const chip of chips.querySelectorAll('.chip[data-i]')) {
-    const i = Number(chip.dataset.i);
-    if (wodSel.has(i)) chip.innerHTML = wodChipHtml(i);
-  }
-}
-
-function wodRenderProps() {
-  const chips = $('#wod-objects');
-  const props = $('#wod-props');
-  if (!chips || !props) return;
-  chips.innerHTML = wodEd.objects.map((o, i) =>
-    `<span class="chip${wodSel.has(i) ? ' sel' : ''}" data-i="${i}">${wodChipHtml(i)}</span>`
-  ).join('');
-  if (!wodSel.size) {
-    props.innerHTML = '<p class="hint">Клик — выделить · shift+клик — несколько · рамка по пустому месту · ctrl+z/y/c/x/v. «Слово» и «Счётчик» заполняются данными чата сами.</p>';
-    return;
-  }
-  if (wodSel.size > 1) {
-    props.innerHTML = `
-      <p class="hint">выделено: ${wodSel.size} — тащатся вместе</p>
-      <div class="rp-row">
-        <button class="act ghost" id="woded-zup">▲ слой</button>
-        <button class="act ghost" id="woded-zdown">▼ слой</button>
-        <button class="act ghost" id="woded-del">🗑 удалить выбранное</button>
-      </div>`;
-    $('#woded-zup').addEventListener('click', () => { for (const i of wodSel) wodEd.objects[i].z = Math.min(30, wodEd.objects[i].z + 1); wodRenderStage(); wodRenderProps(); });
-    $('#woded-zdown').addEventListener('click', () => { for (const i of wodSel) wodEd.objects[i].z = Math.max(0, wodEd.objects[i].z - 1); wodRenderStage(); wodRenderProps(); });
-    $('#woded-del').addEventListener('click', () => {
-      wodPush();
-      wodEd.objects = wodEd.objects.filter((_, i) => !wodSel.has(i));
-      wodSel = new Set();
-      wodSelIdx = -1;
-      wodRenderStage();
-      wodRenderProps();
-    });
-    return;
-  }
-  const o = wodEd.objects[wodSelIdx];
-  if (!o) { props.innerHTML = ''; return; }
-  const row = (label, html) => `<label>${label}<div class="am-sound-row">${html}</div></label>`;
-  let html = `
+// ---------- пропсы wod (общий каркас, порядок полей — как в самописном) ----------
+function wodPropsPlain(o) {
+  return `
     <label class="hint"><input type="checkbox" id="woded-visible" ${o.visible === false ? '' : 'checked'} /> видимый на стриме</label>
-    ${row('прозрачность', `<input type="range" id="woded-op" min="0" max="100" value="${o.opacity}" /><span class="hint" id="weded-op-val-x">${o.opacity}%</span>`)}
-    ${row('поворот', `<input type="range" id="woded-rot" min="-15" max="15" value="${o.rotate}" /><span class="hint" id="woded-rot-val">${o.rotate}°</span>`)}
-    <div class="rp-row">
-      <label class="hint">слой:</label>
-      <button class="act ghost" id="woded-zup" title="поднять">▲</button>
-      <span class="hint">z=${o.z}</span>
-      <button class="act ghost" id="woded-zdown" title="опустить">▼</button>`;
-  if (o.type === 'caption' || o.type === 'word' || o.type === 'count') {
-    html += row('текст', `<span class="hint">цвет</span><input type="color" id="woded-color" value="${esc(o.color || '#ffffff')}" /><span class="hint">шрифт</span><input type="number" id="woded-fs" min="10" max="60" value="${o.fontSize}" style="width:56px" />`);
-    html += row('семейство шрифта', `<select id="woded-font" style="max-width:260px">${fontOptions(o.fontFamily)}</select>`);
-  }
-  if (o.type === 'caption') {
-    html += `<label>надпись <input type="text" id="woded-text" class="wide" maxlength="60" value="${esc(o.text || 'Слово дня:')}" /></label>`;
-  }
-  html += row('закругление', `<input type="number" id="woded-radius" min="0" max="120" value="${o.radius}" style="width:56px" />`);
-  html += row('грань (обводка)', `<span class="hint">цвет</span><input type="color" id="woded-bcolor2" value="${esc(o.borderColor || '#8b5cf6')}" /><span class="hint">толщ</span><input type="range" id="woded-bw" min="0" max="12" value="${o.borderWidth}" style="width:90px" /><span class="hint" id="woded-bw-val">${o.borderWidth}px</span>`);
-  if (o.type === 'backdrop' || o.type === 'image') {
-    html += o.type === 'backdrop' ? `<label>цвет <input type="color" id="woded-bcolor" value="${esc(o.color || '#0c0a19')}" style="width:46px" /></label>` : '';
-    html += `<label>картинка <select id="woded-img"></select></label>
-      <div class="am-sound-row"><input type="file" id="woded-img-file" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml" style="max-width:220px" /><button class="act ghost" id="woded-img-up">⬆</button></div>`;
-  }
-  html += `<button class="act ghost" id="woded-del">🗑 Удалить объект</button></div>`;
-  props.innerHTML = html;
-
-  $('#woded-visible')?.addEventListener('change', () => { wodPushThrottled(); o.visible = $('#woded-visible').checked; wodRenderStage(); });
-  $('#woded-font')?.addEventListener('change', () => { o.fontFamily = $('#woded-font').value; wodRenderStage(); });
-  $('#woded-op').addEventListener('input', () => {
-    o.opacity = Number($('#woded-op').value);
-    $('#weded-op-val-x').textContent = `${o.opacity}%`;
-    wodRenderStage();
-  });
-  $('#woded-rot').addEventListener('input', () => {
-    o.rotate = Number($('#woded-rot').value);
-    $('#woded-rot-val').textContent = `${o.rotate}°`;
-    wodRenderStage();
-  });
-  $('#woded-zup').addEventListener('click', () => { o.z = Math.min(30, o.z + 1); wodRenderStage(); wodRenderProps(); });
-  $('#woded-zdown').addEventListener('click', () => { o.z = Math.max(0, o.z - 1); wodRenderStage(); wodRenderProps(); });
-  $('#woded-color')?.addEventListener('input', () => { o.color = $('#woded-color').value; wodRenderStage(); });
-  $('#woded-fs')?.addEventListener('pointerdown', wodPushThrottled);
-  $('#woded-fs')?.addEventListener('input', () => { o.fontSize = Number($('#woded-fs').value) || 22; wodRenderStage(); });
-  // как в dt: на символ — превью + чип, полный Props на 'change' (фокус не теряется)
-  $('#woded-text')?.addEventListener('input', () => { o.text = $('#woded-text').value; wodRenderStage(); wodChipText(); });
-  $('#woded-text')?.addEventListener('change', () => { wodRenderProps(); });
-  $('#woded-radius')?.addEventListener('pointerdown', wodPushThrottled);
-  $('#woded-radius')?.addEventListener('input', () => { o.radius = Number($('#woded-radius').value) || 0; wodRenderStage(); });
-  $('#woded-bcolor2')?.addEventListener('input', () => { o.borderColor = $('#woded-bcolor2').value; wodRenderStage(); });
-  $('#woded-bw')?.addEventListener('input', () => {
-    o.borderWidth = Number($('#woded-bw').value) || 0;
-    $('#woded-bw-val').textContent = `${o.borderWidth}px`;
-    wodRenderStage();
-  });
-  $('#woded-bcolor')?.addEventListener('input', () => { o.color = $('#woded-bcolor').value; wodRenderStage(); });
-  $('#woded-del').addEventListener('click', () => {
-    wodPush();
-    wodEd.objects.splice(wodSelIdx, 1);
-    wodSelIdx = Math.max(-1, wodSelIdx - 1);
-    wodSel = wodSelIdx >= 0 ? new Set([wodSelIdx]) : new Set();
-    wodRenderStage();
-    wodRenderProps();
-  });
-
-  const imgSel = $('#woded-img');
-  if (imgSel) {
-    api('/api/media').then(({ files }) => {
-      const images = files.filter((f) => ['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg', 'apng'].includes(fileExt(f)));
-      imgSel.innerHTML = ['<option value="">— не задано —</option>',
-        ...images.map((f) => `<option value="${esc(f)}" ${o.image === f ? 'selected' : ''}>${esc(f)}</option>`)].join('');
-    }).catch(() => {});
-    imgSel.addEventListener('change', () => { wodPush(); o.image = imgSel.value; wodRenderStage(); wodRenderProps(); });
-    $('#woded-img-up').addEventListener('click', async () => {
-      const file = $('#woded-img-file')?.files?.[0];
-      if (!file) { toast('Сначала выбери картинку', true); return; }
-      const r = await fetch(`/api/media/upload?name=${encodeURIComponent(file.name)}`, {
-        method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file,
-      });
-      const j = await r.json().catch(() => ({}));
-      if (!r.ok) { toast(j.error || `HTTP ${r.status}`, true); return; }
-      wodPush();
-      o.image = file.name;
-      toast('Картинка загружена ✅');
-      wodRenderStage();
-      wodRenderProps();
+    <label>прозрачность<div class="am-sound-row"><input type="range" id="woded-op" min="0" max="100" value="${o.opacity}" /><span class="hint" id="woded-op-val">${o.opacity}%</span></div></label>
+    <label>поворот<div class="am-sound-row"><input type="range" id="woded-rot" min="-15" max="15" value="${o.rotate}" /><span class="hint" id="woded-rot-val">${o.rotate}°</span></div></label>
+    <label>закругление<div class="am-sound-row"><input type="number" id="woded-radius" min="0" max="120" value="${o.radius}" style="width:56px" /></div></label>
+    <label>грань (обводка)<div class="am-sound-row"><span class="hint">цвет</span><input type="color" id="woded-bcolor2" value="${esc(o.borderColor || '#8b5cf6')}" /><span class="hint">толщ</span><input type="range" id="woded-bw" min="0" max="12" value="${o.borderWidth}" style="width:90px" /><span class="hint" id="woded-bw-val">${o.borderWidth}px</span></div></label>`;
+}
+function wodBindPlain(o, api) {
+  $('#woded-visible')?.addEventListener('change', () => { o.visible = $('#woded-visible').checked; api.renderOnly(); });
+  eeBindNum(api, '#woded-op', (el) => { o.opacity = Math.max(0, Math.min(100, Number(el.value) || 0)); }, '#woded-op-val', (el) => `${el.value}%`);
+  eeBindNum(api, '#woded-rot', (el) => { o.rotate = Math.max(-15, Math.min(15, Number(el.value) || 0)); }, '#woded-rot-val', (el) => `${el.value}°`);
+  eeBindNum(api, '#woded-radius', (el) => { o.radius = Math.max(0, Math.min(120, Number(el.value) || 0)); });
+  eeBindNum(api, '#woded-bw', (el) => { o.borderWidth = Math.max(0, Math.min(12, Number(el.value) || 0)); }, '#woded-bw-val', (el) => `${el.value}px`);
+  $('#woded-bcolor2')?.addEventListener('input', () => { o.borderColor = $('#woded-bcolor2').value; api.renderOnly(); });
+  $('#woded-bcolor2')?.addEventListener('change', () => api.rerender());
+}
+// для текстовых: каркас + блок шрифта (+поле «надпись» у caption)
+function wodPropsText(o, withTextField) {
+  return `
+    <label class="hint"><input type="checkbox" id="woded-visible" ${o.visible === false ? '' : 'checked'} /> видимый на стриме</label>
+    <label>прозрачность<div class="am-sound-row"><input type="range" id="woded-op" min="0" max="100" value="${o.opacity}" /><span class="hint" id="woded-op-val">${o.opacity}%</span></div></label>
+    <label>поворот<div class="am-sound-row"><input type="range" id="woded-rot" min="-15" max="15" value="${o.rotate}" /><span class="hint" id="woded-rot-val">${o.rotate}°</span></div></label>
+    <label>текст<div class="am-sound-row"><span class="hint">цвет</span><input type="color" id="woded-color" value="${esc(o.color || '#ffffff')}" /><span class="hint">шрифт</span><input type="number" id="woded-fs" min="10" max="60" value="${o.fontSize}" style="width:56px" /></div></label>
+    <label>семейство шрифта<div class="am-sound-row"><select id="woded-font" style="max-width:260px">${fontOptions(o.fontFamily)}</select></div></label>
+    ${withTextField ? `<label>надпись <input type="text" id="woded-text" class="wide" maxlength="60" value="${esc(o.text || 'Слово дня:')}" /></label>` : ''}
+    <label>закругление<div class="am-sound-row"><input type="number" id="woded-radius" min="0" max="120" value="${o.radius}" style="width:56px" /></div></label>
+    <label>грань (обводка)<div class="am-sound-row"><span class="hint">цвет</span><input type="color" id="woded-bcolor2" value="${esc(o.borderColor || '#8b5cf6')}" /><span class="hint">толщ</span><input type="range" id="woded-bw" min="0" max="12" value="${o.borderWidth}" style="width:90px" /><span class="hint" id="woded-bw-val">${o.borderWidth}px</span></div></label>`;
+}
+function wodBindText(o, api, withTextField) {
+  wodBindPlain(o, api);
+  eeBindNum(api, '#woded-fs', (el) => { o.fontSize = Math.max(10, Number(el.value) || 22); });
+  $('#woded-font')?.addEventListener('change', () => { o.fontFamily = $('#woded-font').value; api.rerender(); });
+  $('#woded-color')?.addEventListener('input', () => { o.color = $('#woded-color').value; api.renderOnly(); });
+  if (withTextField) {
+    // «надпись»: на каждый символ — только превью + текст чипа (фокус/каретка живы);
+    // полный ре-рендер Props — на 'change' (покой/блур) — как у dt
+    $('#woded-text')?.addEventListener('input', () => {
+      api.pushThrottled();
+      o.text = $('#woded-text').value;
+      api.renderOnly();
+      api.refreshChipText();
     });
+    $('#woded-text')?.addEventListener('change', () => api.rerender());
   }
 }
-
-// drag/рамка/магнит — как у редакторов выше, своя сцена
-(() => {
-  const stage = $('#wod-stage');
-  if (!stage) return;
-  let mode = null;
-  let idx = -1;
-  let grabX = 0, grabY = 0;
-  let starts = null;
-  let band = null;
-  let bandShift = false;
-  let moved = false;
-  let pendingGuides = null;
-
-  const snapshot = () => {
-    starts = new Map();
-    for (const i of wodSel) starts.set(i, { ...wodEd.objects[i] });
-  };
-
-  stage.addEventListener('pointerdown', (e) => {
-    const handle = e.target.closest('.plp-resize');
-    const obj = e.target.closest('.plp-obj');
-    grabX = e.clientX; grabY = e.clientY;
-    moved = false;
-    stage.setPointerCapture?.(e.pointerId);
-    if (!obj) {
-      mode = 'band';
-      bandShift = e.shiftKey;
-      band = { x: e.clientX, y: e.clientY, w: 0, h: 0 };
-      wodGuides({ v: null, h: null });
-      e.preventDefault();
-      return;
-    }
-    idx = Number(obj.dataset.i);
-    wodSelIdx = idx;
-    if (e.shiftKey) {
-      if (wodSel.has(idx)) wodSel.delete(idx);
-      else wodSel.add(idx);
-    } else if (!wodSel.has(idx)) {
-      wodSel = new Set([idx]);
-    }
-    if (!wodSel.size) wodSel = new Set([idx]);
-    wodSelIdx = wodSel.has(idx) ? idx : [...wodSel][0];
-    mode = (handle && wodSel.size === 1) ? 'resize' : 'move';
-    snapshot();
-    wodPush();
-    wodRenderStage();
-    wodRenderProps();
-    e.preventDefault();
-  });
-
-  stage.addEventListener('pointermove', (e) => {
-    if (!mode) return;
-    const k = wodK();
-    moved = true;
-    if (mode === 'band') {
-      const r = stage.getBoundingClientRect();
-      band = {
-        x: Math.min(grabX, e.clientX) - r.left,
-        y: Math.min(grabY, e.clientY) - r.top,
-        w: Math.abs(e.clientX - grabX),
-        h: Math.abs(e.clientY - grabY),
-      };
-      $('#wod-band')?.remove();
-      const b = document.createElement('div');
-      b.id = 'wod-band';
-      b.style.left = `${band.x}px`;
-      b.style.top = `${band.y}px`;
-      b.style.width = `${band.w}px`;
-      b.style.height = `${band.h}px`;
-      stage.appendChild(b);
-      return;
-    }
-    const dx = (e.clientX - grabX) / k;
-    const dy = (e.clientY - grabY) / k;
-    if (mode === 'move') {
-      const anchor = starts.get(idx);
-      if (!anchor) return;
-      const snap = wodSnap(anchor.x + dx, anchor.y + dy, anchor);
-      const shiftX = snap.x - (anchor.x + dx);
-      const shiftY = snap.y - (anchor.y + dy);
-      for (const [i, s] of starts) {
-        const o = wodEd.objects[i];
-        o.x = Math.round(Math.max(-110, Math.min(WOD_W + 110, s.x + dx + shiftX)));
-        o.y = Math.round(Math.max(-45, Math.min(WOD_H + 45, s.y + dy + shiftY)));
-      }
-      pendingGuides = snap.guides;
-    } else {
-      const o = wodEd.objects[idx];
-      const s = starts.get(idx);
-      o.w = Math.round(Math.max(20, Math.min(WOD_W + 200, s.w + dx)));
-      o.h = Math.round(Math.max(20, Math.min(WOD_H + 200, s.h + dy)));    }
-    wodRenderStage();
-    wodRenderProps();
-    if (pendingGuides) { wodGuides(pendingGuides); pendingGuides = null; }
-  });
-
-  const stop = () => {
-    if (mode === 'band') {
-      $('#wod-band')?.remove();
-      if (!moved && !bandShift) {
-        wodSel = new Set();
-        wodSelIdx = -1;
-      } else if (band && (band.w > 3 || band.h > 3)) {
-        wodSel = new Set();
-        const k = wodK();
-        for (const [i, o] of wodEd.objects.entries()) {
-          const r = { x: WOD_OX + o.x * k, y: WOD_OY + o.y * k, w: o.w * k, h: o.h * k };
-          if (r.x < band.x + band.w && r.x + r.w > band.x && r.y < band.y + band.h && r.y + r.h > band.y) wodSel.add(i);
-        }
-        if (wodSel.size) wodSelIdx = [...wodSel].at(-1);
-      }
-      wodRenderStage();
-      wodRenderProps();
-    }
-    mode = null;
-    starts = null;
-    band = null;
-    wodGuides({ v: null, h: null });
-  };
-  stage.addEventListener('pointerup', stop);
-  stage.addEventListener('pointercancel', stop);
-})();
-
-$('#wod-objects').addEventListener('click', (e) => {
-  const chip = e.target.closest('.chip[data-i]');
-  if (!chip) return;
-  const i = Number(chip.dataset.i);
-  if (e.shiftKey) {
-    if (wodSel.has(i)) wodSel.delete(i);
-    else wodSel.add(i);
-  } else wodSel = new Set([i]);
-  wodSelIdx = i;
-  wodRenderStage();
-  wodRenderProps();
-});
-
-$('#wod-props').addEventListener('pointerdown', wodPushThrottled);
-
-function wodCopy(cut = false) {
-  if (!wodSel.size) { toast('Сначала выдели объект(ы)', true); return; }
-  wodClipboard = [...wodSel].map((i) => JSON.parse(JSON.stringify(wodEd.objects[i])));
-  if (cut) {
-    wodPush();
-    wodEd.objects = wodEd.objects.filter((_, i) => !wodSel.has(i));
-    wodSel = new Set();
-    wodSelIdx = -1;
-    wodRenderStage();
-    wodRenderProps();
-    toast(`Вырезано: ${wodClipboard.length}`);
-  } else toast(`Скопировано: ${wodClipboard.length}`);
+// низ пропсов backdrop/image: цвет подложки + картинка
+function wodLooksBottom(o, withColor) {
+  return `
+    ${withColor ? `<label>цвет <input type="color" id="woded-bcolor" value="${esc(o.color || '#0c0a19')}" /></label>` : ''}
+    <label>картинка <select id="woded-img"></select></label>
+    <div class="am-sound-row"><input type="file" id="woded-img-file" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml" style="max-width:220px" /><button class="act ghost" id="woded-img-up">⬆</button></div>`;
 }
-function wodPaste() {
-  if (!wodClipboard?.length) { toast('Буфер пуст', true); return; }
-  wodPush();
-  const pasted = [];
-  for (const [n, o] of wodClipboard.entries()) {
-    const c = { ...o, x: o.x + 30, y: o.y + 30 };
-    c.id = `${c.type}-${Date.now()}-${n}`;
-    wodEd.objects.push(c);
-    pasted.push(wodEd.objects.length - 1);
+function wodBindLooks(o, api, withColor) {
+  if (withColor) {
+    $('#woded-bcolor')?.addEventListener('input', () => { o.color = $('#woded-bcolor').value; api.renderOnly(); });
+    $('#woded-bcolor')?.addEventListener('change', () => api.rerender());
   }
-  wodSel = new Set(pasted);
-  wodSelIdx = pasted.at(-1);
-  wodRenderStage();
-  wodRenderProps();
-  toast(`Вставлено: ${pasted.length}`);
+  const imgSel = $('#woded-img');
+  if (!imgSel) return;
+  api('/api/media').then(({ files }) => {
+    const images = files.filter((f) => ['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg', 'apng'].includes(fileExt(f)));
+    imgSel.innerHTML = ['<option value="">— не задано —</option>',
+      ...images.map((f) => `<option value="${esc(f)}" ${o.image === f ? 'selected' : ''}>${esc(f)}</option>`)].join('');
+  }).catch(() => {});
+  imgSel.addEventListener('change', () => { api.push(); o.image = imgSel.value; api.rerender(); });
+  $('#woded-img-up')?.addEventListener('click', async () => {
+    const file = $('#woded-img-file')?.files?.[0];
+    if (!file) { toast('Сначала выбери картинку', true); return; }
+    const r = await fetch(`/api/media/upload?name=${encodeURIComponent(file.name)}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file,
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { toast(j.error || `HTTP ${r.status}`, true); return; }
+    api.push();
+    o.image = file.name;
+    toast('Картинка загружена ✅');
+    api.rerender();
+  });
 }
 
-// хоткеи редактора «Слово дня» (wod — пока самописный): сравниваем по e.code —
-// физическая клавиша не зависит от раскладки: на русской ctrl+z приходит с
-// e.key='я', и старая проверка e.key==='z' молча не срабатывала; e.key —
-// запасной дубль, если code пуст. ctrl+shift+z или ctrl+y = redo.
-// Рулетка (wh) и таймер (dt) обслуживают свои хоткеи движковыми hotkeyGate;
-// приоритеты прежние: dt > wh > wod — открытый вышел молчит
+// драг/рамка/магнит/история/копипаст/чипсы/слои/хоткеи — движковая часть; zone
+// задаёт сдвиг координат (ox/oy), клампы драга/ресайза и ось магнита
+
+// пропсы wod: фокус-гарды и точечное обновление чипов — в типовых bind (wodBind*)
+// ---------- тулбар/сохранение виджета ----------
+$('#wod-widget-add').addEventListener('click', () => $('#wod-image-file').click());
+
+
+// хоткеи редакторов оверлей-вкладки теперь полностью движковые: dt, wh и wod
+// обслуживают свои hotkeyGate (сравнение по e.code — физическая клавиша не
+// зависит от раскладки; приоритеты прежние: dt > wh > wod — кто открыт ниже
+// по приоритету, молчит). Общего keydown-роутера больше нет
 const dtHotkeySectionOpen = (id) => Boolean(document.getElementById(id)?.closest('details')?.open);
-document.addEventListener('keydown', (e) => {
-  if (!$('#tab-overlay')?.classList.contains('active')) return;
-  if (e.target.closest('input, textarea, select')) return;
-  if (!(e.ctrlKey || e.metaKey)) return;
-  const key = String(e.key || '').toLowerCase();
-  const is = (c, k) => e.code === c || (!e.code && key === k);
-  const dtOpen2 = dtHotkeySectionOpen('dt-stage');
-  const whOpen = dtHotkeySectionOpen('wh-stage');
-  const wodOpen = dtHotkeySectionOpen('wod-stage');
-  if (dtOpen2 || !wodOpen || whOpen) return; // dt-движок и wh-движок ведут свои; wod — здесь
-  if (is('KeyZ', 'z') && !e.shiftKey) { e.preventDefault(); wodUndo(); }
-  else if (is('KeyY', 'y') || (is('KeyZ', 'z') && e.shiftKey)) { e.preventDefault(); wodRedo(); }
-  else if (is('KeyC', 'c')) { e.preventDefault(); wodCopy(); }
-  else if (is('KeyX', 'x')) { e.preventDefault(); wodCopy(true); }
-  else if (is('KeyV', 'v')) { e.preventDefault(); deferEditorInternalPaste(wodPaste); }
-});
 
 // ---------- ctrl+v: одно нажатие = одно действие ----------
 // внутренняя вставка буфера — отложенная: если следом придет paste-событие с
@@ -2443,16 +2184,13 @@ function dtInsertClipboardImage(name) {
 }
 // то же для wod (сцена 440×180)
 function wodInsertClipboardImage(name) {
-  wodPush();
+  wodEngine.push();
   const zMax = Math.max(0, ...wodEd.objects.map((o) => o.z));
   wodEd.objects.push({ id: `image-${Date.now()}`, type: 'image', x: 50, y: -20, w: 340, h: 220, opacity: 100, z: zMax + 1, image: name, radius: 0, rotate: 0 });
-  wodSelIdx = wodEd.objects.length - 1;
-  wodSel = new Set([wodSelIdx]);
-  wodRenderStage();
-  wodRenderProps();
+  wodEngine.rerender();
+  wodEngine.select(wodEd.objects.length - 1);
 }
 
-$('#wod-widget-add').addEventListener('click', () => $('#wod-image-file').click());
 $('#wod-image-file').addEventListener('change', async () => {
   const file = $('#wod-image-file')?.files?.[0];
   if (!file) return;
@@ -2463,23 +2201,21 @@ $('#wod-image-file').addEventListener('change', async () => {
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
     const zMax = Math.max(0, ...wodEd.objects.map((o) => o.z));
-    wodPush();
+    wodEngine.push();
+    // «+картинка» встаёт в центр виджет-зоны
     wodEd.objects.push({ id: `image-${Date.now()}`, type: 'image', x: Math.round((WOD_W - 340) / 2), y: Math.round((WOD_H - 220) / 2), w: 340, h: 220, opacity: 100, z: zMax + 1, image: file.name, radius: 0, rotate: 0 });
-    wodSelIdx = wodEd.objects.length - 1;
-    wodSel = new Set([wodSelIdx]);
     $('#wod-image-file').value = '';
-    wodRenderStage();
-    wodRenderProps();
+    wodEngine.rerender();
+    wodEngine.select(wodEd.objects.length - 1);
     toast('Элемент добавлен 🖼');
   } catch (e) { toast(e.message, true); }
 });
 $('#wod-widget-reset').addEventListener('click', () => {
-  wodPush();
-  wodEd.objects = wodDefault();
-  wodSelIdx = 0;
-  wodSel = new Set([0]);
-  wodRenderStage();
-  wodRenderProps();
+  wodEngine.push();
+  wodEd.objects.length = 0; // массив не меняем на новый — движок держит ссылку
+  wodEd.objects.push(...wodDefault());
+  wodEngine.rerender();
+  wodEngine.select(0);
   toast('Дефолтная раскладка (не забудь сохранить)');
 });
 
@@ -2506,21 +2242,24 @@ async function loadWordOfDayCurrent() {
     wodCurrent = { word: wod.word || '', count: Number(wod.count) || 0 };
     $('#wod-current').textContent = wod.word || '— пока пусто —';
     $('#wod-count').textContent = wod.word ? `· написали ${wod.count} раз` : '';
-    wodRenderStage();
+    wodEngine.renderOnly(); // слово в превью подставляется само — только сцена
   } catch {}
 }
 
 async function loadWordOfDay() {
   const st = await api('/api/settings');
-  wodEd = wodNorm(st.wordOfDay);
-  wodEd.enabled = Boolean(st.wordOfDay?.enabled);
+  const n = wodNorm(st.wordOfDay);
+  wodEd.objects.length = 0; // массив не меняем на новый — движок держит ссылку
+  wodEd.objects.push(...n.objects);
+  wodEd.enabled = n.enabled;
+  wodEd.corner = n.corner;
   $('#wod-enabled').checked = wodEd.enabled;
   $('#wod-corner').value = wodEd.corner;
-  wodSelIdx = 0;
-  wodSel = new Set(wodEd.objects.length ? [0] : []);
   await loadWordOfDayCurrent();
-  wodRenderStage();
-  wodRenderProps();
+  // wodK() = 1 и размеры зоны фиксированы: скрытая секция не искажает превью —
+  // рендерим сразу (как делал самописный редактор)
+  wodEngine.rerender();
+  if (wodEd.objects.length) wodEngine.select(0);
 }
 loadWordOfDay().catch(() => {});
 
@@ -4221,7 +3960,7 @@ $('#cw-test-broad').addEventListener('click', () => cwTest('broadcaster'));
       if (d.open) {
         requestAnimationFrame(() => {
           if ($('#wh-stage') && d.contains($('#wh-stage'))) whEdLoad(whOverlay);
-          if ($('#wod-stage') && d.contains($('#wod-stage'))) { wodRenderStage(); wodRenderProps(); }
+          if ($('#wod-stage') && d.contains($('#wod-stage'))) wodEngine.rerender();
           if ($('#plp-stage') && d.contains($('#plp-stage'))) plpEngine.rerender();
           if ($('#aso-stage') && d.contains($('#aso-stage'))) asoEngine.rerender();
         });
