@@ -21,6 +21,10 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 
 const CUR = { RUB: 1, USD: 92, EUR: 100, KZT: 0.19, UAH: 2.2, BYN: 30 }; // грубые курсы к рублю
 
+/** Потолок seen-ключей в персисте: донаты лента последних 25 шт на источник,
+ *  стримы сменяются — старые ключи отрезаем, файл не растёт бесконечно (№7). */
+const SEEN_MAX = 1000;
+
 export function toRub(amount, currency = 'RUB') {
   const n = Number(amount) || 0;
   const k = CUR[String(currency || 'RUB').toUpperCase()] ?? 1;
@@ -42,6 +46,35 @@ export function verifyWebhookSignature(rawBody, secret, signature) {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
+/**
+ * ЕДИНЫЙ ключ дедупа доната: вебхук и опрос одного источника обязаны построить
+ * его одинаково для одного и того же доната — иначе донат, пришедший обоими
+ * путями, считается дважды (totalRub, время, алерт ×2). Канонические имена
+ * источников: donatex | da | donatepay (те же, что в ?source= вебхука).
+ */
+export function donationKey(source, id) {
+  return `src-${String(source ?? '')}-${String(id ?? '')}`;
+}
+
+/**
+ * Время доната из ответа источника (DA: created_at строкой «YYYY-MM-DD HH:MM:SS»
+ * в UTC; DonatePay: unix-секунды или строка-дата) → Date.now()-мс.
+ * null — поля нет/мусор: в этом случае донат НЕ фильтруем по времени —
+ * первый запуск после перерыва не должен терять донаты (№7).
+ */
+export function parseDonationTime(v) {
+  if (typeof v === 'number' && Number.isFinite(v) && v > 0) {
+    return v < 1e12 ? v * 1000 : v; // unix-секунды → мс; всё крупнее 1e12 — уже мс
+  }
+  if (typeof v === 'string' && v) {
+    // «2026-12-05 12:34:56» (DA, UTC) → ISO; настоящий ISO проходит как есть
+    const s = !v.includes('T') && v.includes(' ') ? `${v.replace(' ', 'T')}Z` : v;
+    const t = Date.parse(s);
+    return Number.isFinite(t) ? t : null;
+  }
+  return null;
+}
+
 export class DonaTimer {
   constructor({ logs, settings, live, fetcher = globalThis.fetch?.bind(globalThis) } = {}) {
     this.logs = logs;
@@ -50,7 +83,7 @@ export class DonaTimer {
     this.fetcher = fetcher;
     this._tick = null;        // setInterval 1 сек
     this._poll = null;        // setInterval опроса источников
-    this._seen = new Set();   // id донатов этого стрима (анти-дубль)
+    this._seen = new Set();   // id донатов этого стрима (анти-дубль); переживает рестарт — персист в data/donatimer.json (№7)
     this._lastShownSec = null;
     this._load();
   }
@@ -59,16 +92,20 @@ export class DonaTimer {
   srcCfg() { return this.settings?.donations ?? {}; }
 
   // ---------- хранение (data/donatimer.json делает index.js) ----------
-  _store() { return this._state; }
+  /** Для файла: стейт + seen-ключи анти-дубля (рестарт бота не должен
+   *  обнулять дедуп — donatex period=CurrentStream отдаёт всё заново) (№7). */
+  _store() { return { ...this._state, seen: [...this._seen].slice(-SEEN_MAX) }; }
   _load(stored = {}) {
     this._state = {
       pausedAtSec: 0,   // сколько секунд оставалось, когда поставили на паузу
-      running: false,    // тикает ли сейчас (стрим в эфире)
+      running: false,    // тикает ли сейчас (стрим в эфире); переживает рестарт
       startedAt: null,   // когда начали тикать (для вычитания прошедших секунд)
       totalRub: 0,       // сумма донатов этого стрима, ₽
       manualSec: 0,      // ручные добавки/списания времени, сек (может быть < 0)
       ...(stored ?? {}),
     };
+    delete this._state.seen; // seen живёт Set'ом, в стейт не копируем
+    this._seen = new Set(Array.isArray(stored?.seen) ? stored.seen.slice(-SEEN_MAX).map(String) : []);
   }
   setStoreSave(fn) { this._save = fn; }
   saveNow() { try { this._save?.(); } catch { /* лог не должен ронять таймер */ } }
@@ -85,6 +122,7 @@ export class DonaTimer {
 
   // ---------- стрим пошёл/кончился ----------
   onStreamStart() {
+    this.startPolling(); // опрос источников живёт независимо от тумблера таймера (№4)
     if (this.cfg().enabled === false) return;
     this._state.running = true;
     this._state.startedAt = Date.now();
@@ -107,6 +145,35 @@ export class DonaTimer {
     this.stop();
   }
 
+  /**
+   * Восстановление после перезапуска бота (вызывается из startRuntime после
+   * первичной live-синки, когда broadcasterId уже известен). Если по persist-флагу
+   * (_state.running из data/donatimer.json) таймер бежал и эфир жив — продолжаем
+   * тик с сохранённого времени и счётчиков, без сброса стрима. Гейт «стрим должен
+   * быть жив» — честный: isLive передаёт вызвавший после настоящей синки.
+   * Если эфир уже кончился, пока бот лежал, — фиксируем паузу (как onStreamEnd)
+   * и ничего не поднимаем.
+   */
+  restoreOnRestart(isLive) {
+    if (this.cfg().enabled !== true) return false;
+    if (this._tick) return false; // уже тикаем — нечего восстанавливать
+    if (!this._state.running) return false; // persist-флаг говорит: не бежал
+    if (!isLive) {
+      // бот лежал, эфир успел кончиться — гасим running по-честному, остаток в паузу
+      const left = this.secondsLeft();
+      this._state.running = false;
+      this._state.pausedAtSec = left;
+      this._state.startedAt = null;
+      this.saveNow();
+      return false;
+    }
+    this._state.startedAt ??= Date.now(); // страховка от стейта без startedAt
+    this.saveNow();
+    this.start();
+    this.push(true);
+    return true;
+  }
+
   // ---------- тик ----------
   start() {
     if (this._tick || this.cfg().enabled === false) return;
@@ -121,12 +188,12 @@ export class DonaTimer {
         }
       }
     }, 1000);
-    this.startPolling();
   }
   stop() {
+    // гасим только тик: опрос источников НЕ трогаем — донат-алерты живут
+    // независимо от тумблера таймера (webhook тоже никогда не закрывали) (№4)
     if (this._tick) clearInterval(this._tick);
     this._tick = null;
-    this.stopPolling();
   }
 
   // ---------- донаты ----------
@@ -134,6 +201,7 @@ export class DonaTimer {
   addDonation({ id, amount, currency = 'RUB', name = '', message = '' }) {
     if (!id || this._seen.has(id)) return false;
     this._seen.add(id);
+    if (this._seen.size > SEEN_MAX) this._seen.delete(this._seen.values().next().value); // самых старых под нож
     const rub = toRub(amount, currency);
     this._state.totalRub = Math.round((this._state.totalRub + rub) * 100) / 100;
     this.saveNow();
@@ -181,18 +249,35 @@ export class DonaTimer {
   addManualDonation({ amount, name = 'вручную' }) {
     const rub = toRub(amount);
     if (!rub) return { error: 'сумма должна быть больше нуля' };
-    return this.addDonation({ id: `manual-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, amount: rub, currency: 'RUB', name });
+    return this.addDonation({ id: donationKey('manual', `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`), amount: rub, currency: 'RUB', name });
   }
 
   // ---------- опрос источников ----------
+  /** Опрос источников стартует при любом тумблере таймера: сами донаты и алерты
+   *  НЕ зависят от donaTimer.enabled — это настройки donations.* (№4). */
   startPolling() {
-    if (this._poll || this.cfg().enabled === false) return;
+    if (this._poll) return;
     this._poll = setInterval(() => this.pollSources().catch(() => {}), 15_000);
     this.pollSources().catch(() => {});
   }
   stopPolling() {
     if (this._poll) clearInterval(this._poll);
     this._poll = null;
+  }
+
+  /**
+   * Метка старта текущего эфира (ближайший из живых каналов по live-трекеру) —
+   * для фильтра оффлайновых донатов DA/DonatePay. null — эфира нет или трекер
+   * не передан: в этом случае по времени НЕ фильтруем (№7).
+   */
+  _liveStartedAt() {
+    const snap = this.live?.snapshot?.() ?? {};
+    let min = null;
+    for (const v of Object.values(snap)) {
+      if (!v?.live || !v.startedAt) continue;
+      if (min === null || v.startedAt < min) min = v.startedAt;
+    }
+    return min;
   }
 
   async pollSources() {
@@ -210,7 +295,7 @@ export class DonaTimer {
     const list = await r.json().catch(() => []);
     for (const d of (Array.isArray(list) ? list : [])) {
       this.addDonation({
-        id: `donatex-${d.id}`,
+        id: donationKey('donatex', d.id),
         amount: Number(d.amountInRub ?? d.amount) || 0,
         currency: d.amountInRub != null ? 'RUB' : (d.currency || 'RUB'),
         name: d.username || '',
@@ -225,9 +310,15 @@ export class DonaTimer {
     });
     if (!r.ok) throw new Error(`DA HTTP ${r.status}`);
     const j = await r.json().catch(() => null);
+    const since = this._liveStartedAt();
     for (const d of (j?.data ?? [])) {
+      // лента «последние 25» без фильтра тащила оффлайновые донаты в новый стрим (№7):
+      // пропускаем донаты, случившиеся ДО старта текущего эфира. Времени нет/не
+      // парсится или эфира нет (since=null) — не фильтруем, путь первого запуска жив
+      const at = parseDonationTime(d?.created_at);
+      if (since !== null && at !== null && at < since) continue;
       this.addDonation({
-        id: `da-${d.id}`,
+        id: donationKey('da', d.id),
         amount: Number(d.amount) || 0,
         currency: d.currency || 'RUB',
         name: d.username || '',
@@ -240,10 +331,13 @@ export class DonaTimer {
     const r = await this.fetcher(`https://donatepay.ru/api/v1/transactions?access_token=${encodeURIComponent(token)}&limit=25&sort=d-desc`);
     if (!r.ok) throw new Error(`DonatePay HTTP ${r.status}`);
     const j = await r.json().catch(() => null);
+    const since = this._liveStartedAt();
     for (const d of (j?.data ?? [])) {
       if (d?.status !== 'success' && d?.type !== 'donation') continue;
+      const at = parseDonationTime(d?.created_at ?? d?.createdAt); // DonatePay: unix-сек или строка
+      if (since !== null && at !== null && at < since) continue; // оффлайновый — мимо (№7)
       this.addDonation({
-        id: `dpay-${d.id}`,
+        id: donationKey('donatepay', d.id),
         amount: Number(d.amount ?? d.sum) || 0,
         currency: d.currency || 'RUB',
         name: d.username ?? d.vars?.name ?? '',
@@ -272,10 +366,12 @@ export class DonaTimer {
    * Webhook доната (быстрый канал рядом с опросом 15с; опрос не отключается).
    * source — ключ источника ('donatex' | 'da' | 'donatepay'), секрет берётся
    * из настроек (donations[source].webhookSecret), в коде не хардкодится.
+   * Ключ дедупа — donationKey: тот же, что у опроса, один донат обоими путями
+   * считается один раз. Тумблер donaTimer.enabled НЕ гейтит приём донатов:
+   * это независимые настройки donations.* — алерты и чат-дубли живут (№4).
    * Возвращает { ok, added } или { error }.
    */
   handleWebhook({ source = '', rawBody, signature } = {}) {
-    if (this.cfg().enabled !== true) return { error: 'timer disabled' };
     const sc = this.srcCfg();
     const secret = String(sc[source]?.webhookSecret || '');
     if (!verifyWebhookSignature(rawBody, secret, signature)) return { error: 'bad signature' };
@@ -290,7 +386,7 @@ export class DonaTimer {
       const id = String(d?.id ?? d?.donation_id ?? d?.txid ?? d?.transaction_id ?? '');
       if (!id) continue;
       const isNew = this.addDonation({
-        id: `wh-${source}-${id}`,
+        id: donationKey(source, id),
         amount: rub || Number(d?.amount ?? d?.sum ?? 0),
         currency: rub ? 'RUB' : (d?.currency || 'RUB'),
         name: String(d?.username ?? d?.name ?? d?.user ?? d?.nickname ?? d?.vars?.name ?? ''),

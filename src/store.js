@@ -52,11 +52,20 @@ export function sleep(ms) {
 }
 
 /** Баллы внутренней points-системы (data/points.json, { login: { points, name, watchedMin } }).
- *  Хранилище осталось от прежней балльной системы; строки у логина нет — 0. */
+ *  Хранилище осталось от прежней балльной системы; строки у логина нет — 0.
+ *  Файл читается с кэшем по mtime (№10): /api/state спрашивает раз в 2с, а файл
+ *  меняется редко — перечитываем только при смене mtime (statSync вместо readFileSync). */
+const _pointsCache = { mtime: null, data: null };
 export function botPointsBalance(login) {
   const key = String(login ?? '').toLowerCase().replace(/^@/, '');
   if (!key) return 0;
-  const row = loadJson(POINTS_FILE, {})?.[key];
+  let mtime = null;
+  try { mtime = fs.statSync(POINTS_FILE).mtimeMs; } catch { mtime = null; }
+  if (mtime !== _pointsCache.mtime || !_pointsCache.data) {
+    _pointsCache.mtime = mtime;
+    _pointsCache.data = loadJson(POINTS_FILE, {}) ?? {};
+  }
+  const row = _pointsCache.data[key];
   const n = Number(row?.points);
   return Number.isFinite(n) ? Math.max(0, Math.min(1_000_000_000, Math.round(n))) : 0;
 }

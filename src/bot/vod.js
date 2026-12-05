@@ -21,6 +21,10 @@ export const TOO_LONG_SEC = 12 * 3600;      // длиннее — YouTube не �
 export const JOURNAL_MAX = 50;             // журнал-кольцо: храним последние 50 записей
 export const MIN_FREE_BYTES = 5 * 1024 ** 3; // перед скачиванием нужно ≥5 ГБ свободного места
 
+/** Таймаут скачивания VOD (yt-dlp): стримы длинные, но 4 часа на один файл —
+ *  разумный потолок; дольше — процесс завис, а не качает (№8). */
+export const DOWNLOAD_TIMEOUT_MS = 4 * 3600 * 1000;
+
 const AUTHORIZE_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
 const TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const UPLOAD_INIT_URL = 'https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status';
@@ -121,19 +125,39 @@ export function pushJournalEntry(list = [], entry = {}) {
 
 // ---------------- вспомогательные: процессы, сеть, файлы ----------------
 
-/** Запуск внешнего бинарника аргументами (никаких eval-строк): {code, stdout, stderr}. */
-function runFile(cmd, args, { timeoutMs = 0 } = {}) {
+/**
+ * Убить дерево процессов: на Windows child.kill() не трогает ПОТОМКОВ, а yt-dlp
+ * держит живого ffmpeg — без taskkill /T он остаётся сиротой и ест трафик/диск (№8).
+ * У ядра прокси (index.js, 'exit'-хук) потомков нет — там достаточно proc.kill().
+ */
+export function killTree(child) {
+  if (!child || typeof child.kill !== 'function') return;
+  try {
+    if (process.platform === 'win32' && child.pid) {
+      spawn('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
+    } else {
+      child.kill('SIGKILL');
+    }
+  } catch { /* самый kill не должен ронять остановку модуля */ }
+}
+
+/** Запуск внешнего бинарника аргументами (никаких eval-строк): {code, stdout, stderr}.
+ *  registry (Set) — реестр живых процессов модуля: добавляется на spawn,
+ *  чистится на завершении; stop() проводит по нему killTree (№8). */
+function runFile(cmd, args, { timeoutMs = 0, registry = null } = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn(cmd, args, { windowsHide: true });
+    if (registry) registry.add(child);
     let out = '';
     let err = '';
     let timer = null;
     const cap = (s, chunk) => (s.length < 200_000 ? s + chunk.toString('utf8') : s);
+    const forget = () => { if (registry) registry.delete(child); };
     child.stdout.on('data', (c) => { out = cap(out, c); });
     child.stderr.on('data', (c) => { err = cap(err, c); });
-    child.on('error', (e) => { clearTimeout(timer); reject(e); });
-    child.on('close', (code) => { clearTimeout(timer); resolve({ code: code ?? -1, stdout: out, stderr: err }); });
-    if (timeoutMs > 0) timer = setTimeout(() => { try { child.kill(); } catch {} }, timeoutMs);
+    child.on('error', (e) => { clearTimeout(timer); forget(); reject(e); });
+    child.on('close', (code) => { clearTimeout(timer); forget(); resolve({ code: code ?? -1, stdout: out, stderr: err }); });
+    if (timeoutMs > 0) timer = setTimeout(() => { try { killTree(child); } catch {} }, timeoutMs);
   });
 }
 
@@ -236,6 +260,7 @@ export class VodAutoSave {
     this._downloading = null;
     this._pendingState = null;
     this._warnedTooLong = new Set();
+    this._children = new Set(); // живые процессы yt-dlp/ffmpeg — гасятся в stop() (№8)
     this.nextCheckAt = null;
     /** @type {{accessToken, refreshToken, expiresAt, channelTitle}|null} */
     this.tokens = null;
@@ -264,8 +289,16 @@ export class VodAutoSave {
   // ---------- журнал ----------
 
   journal() {
+    // кэш по mtime файла: /api/state спрашивает раз в 2с, а полный readFileSync+parse
+    // нужен только когда журнал реально менялся (запись лога меняет mtime) (№10)
+    let mtime = -1;
+    try { mtime = fs.statSync(this.journalFile).mtimeMs; } catch { mtime = -1; }
+    if (this._journalCache && this._journalCache.mtime === mtime) {
+      return this._journalCache.list;
+    }
     const list = loadJson(this.journalFile, []);
-    return Array.isArray(list) ? list : [];
+    this._journalCache = { mtime, list: Array.isArray(list) ? list : [] };
+    return this._journalCache.list;
   }
 
   /** Запись в журнал (кольцо ≤50) + дублирование в системный лог панели. */
@@ -312,13 +345,24 @@ export class VodAutoSave {
     return this._ffmpegPath ??= findFileDeep(this.toolsDir, 'ffmpeg.exe');
   }
 
-  /** Тихая проверка наличия бинарников: ничего не скачивает и не обновляет принудительно. */
-  selfCheckBinaries() {
+  /**
+   * Тихая проверка наличия бинарников: ничего не скачивает и не обновляет принудительно.
+   * Рекурсивный обход tools\ дорог, а /api/state зовёт это раз в 2с — кэш на 60с
+   * внутри экземпляра (ensureBinaries/установка сбрасывают его принудительно) (№10).
+   */
+  selfCheckBinaries(ttlMs = 60_000) {
+    const now = Date.now();
+    if (this._binsCache && ttlMs > 0 && now - this._binsCache.at < ttlMs) {
+      this.binaries = this._binsCache.value;
+      return { ...this.binaries };
+    }
     this._ffmpegPath = null;
+    this._binsCache = null;
     this.binaries = {
       ytDlp: fs.existsSync(this.findYtDlp()),
       ffmpeg: Boolean(this.findFfmpeg()),
     };
+    this._binsCache = { at: now, value: { ...this.binaries } };
     return { ...this.binaries };
   }
 
@@ -327,6 +371,7 @@ export class VodAutoSave {
     if (this._downloading) return this._downloading; // параллельные прогоны ждут одну загрузку
     const hasYt = fs.existsSync(this.findYtDlp());
     this._ffmpegPath = null;
+    this._binsCache = null; // свежая проверка после загрузки — не из кэша (№10)
     const hasFf = Boolean(this.findFfmpeg());
     this.binaries = { ytDlp: hasYt, ffmpeg: hasFf };
     if (hasYt && hasFf) return { ...this.binaries };
@@ -498,7 +543,10 @@ export class VodAutoSave {
     return true;
   }
 
-  /** Погасить таймеры; идущие этапы не убиваются мусорно — флаг остановит цикл между VOD/этапами. */
+  /** Погасить таймеры и УБИТЬ активные процессы скачивания: на Windows дети не
+   *  умирают с родителем — без этого закрытие бота посредине прогона оставляло
+   *  осиротевший yt-dlp с живым ffmpeg (№8). Идущие этапы после этого корректно
+   *  завершатся по close у детишек. */
   stop() {
     if (this._timer) {
       clearInterval(this._timer);
@@ -507,6 +555,8 @@ export class VodAutoSave {
     this._intervalMs = null;
     this.nextCheckAt = null;
     this._stopFlag = true;
+    for (const child of this._children) killTree(child);
+    this._children.clear();
   }
 
   /** Синхронизация планировщика с настройками (после сохранения подвкладки). Включение = сразу прогон. */
@@ -674,7 +724,7 @@ export class VodAutoSave {
     const { code, stdout, stderr } = await runFile(this.findYtDlp(), [
       '--flat-playlist', '--print-json', '--no-warnings', '--no-progress',
       channelUrl,
-    ], { timeoutMs: 120_000 });
+    ], { timeoutMs: 120_000, registry: this._children });
     if (code !== 0) throw new Error(stderr.trim().split('\n').slice(-1)[0] || `yt-dlp упал (код ${code})`);
     const entries = [];
     for (const line of stdout.split('\n')) {
@@ -702,7 +752,7 @@ export class VodAutoSave {
       '--write-thumbnail',
       '--no-progress',
       '-o', out,
-    ]);
+    ], { timeoutMs: DOWNLOAD_TIMEOUT_MS, registry: this._children }); // 4ч потолок, сироты гасятся в stop() (№8)
     const needle = String(id);
     const base = (n) => fs.readdirSync(dir).filter((f) => f.startsWith(`${needle}.${n}`));
     const videoName = base('mp4')[0] ?? base('mkv')[0] ?? null;

@@ -17,6 +17,45 @@ import { URL } from 'node:url';
 let coreAddress = null;
 export function setCoreAddress(addr) { coreAddress = addr; }
 
+/** Дефолтный кап тела ответа: 5 МБ — бот качает API-ответы и картинки, не фильмы (№18). */
+export const HTTP_MAX_BYTES = 5 * 1024 * 1024;
+
+/**
+ * Health-check SOCKS-входа локального ядра (№9): TCP-коннект + минимальный
+ * SOCKS5-гритинг (приветствие без авторизации). Снаружи сети не ходим —
+ * достаточно, что порт слушает и отвечает валидным SOCKS-пакетом.
+ * true — вход жив, false — отказ/таймаут/не-SOCKS-мусор.
+ */
+export function probeSocksPort({ host = '127.0.0.1', port = 0, timeoutMs = 1000 } = {}) {
+  return new Promise((resolve) => {
+    if (!Number(port)) return resolve(false);
+    let settled = false;
+    const sock = net.connect({ host, port: Number(port), timeout: timeoutMs });
+    const done = (ok) => {
+      if (settled) return;
+      settled = true;
+      try { sock.destroy(); } catch {}
+      resolve(ok);
+    };
+    sock.once('timeout', () => done(false));
+    sock.once('error', () => done(false));
+    sock.once('connect', () => {
+      sock.write(Buffer.from([0x05, 0x01, 0x00])); // RFC1928: спрашиваем no-auth
+    });
+    sock.once('data', (buf) => done(buf.length >= 2 && buf[0] === 0x05));
+  });
+}
+
+/** Probe с ретраями: окно ожидания, пока ядро откроет вход после spawn (№9). */
+export async function probeSocksPortWithRetries({ host, port, tries = 10, pauseMs = 1000, timeoutMs = 1000 } = {}) {
+  const n = Math.max(1, Number(tries) || 1);
+  for (let i = 0; i < n; i++) {
+    if (await probeSocksPort({ host, port, timeoutMs })) return true; // поднялось
+    if (i < n - 1) await new Promise((r) => setTimeout(r, Math.max(0, Number(pauseMs) || 0)));
+  }
+  return false;
+}
+
 /** Куда идёт запрос: { kind: 'http', url } | { kind: 'socks5', host, port, user, pass } | null. */
 export function resolveRoute(proxy = {}) {
   if (!proxy || proxy?.enabled !== true) return null;
@@ -94,7 +133,7 @@ function socks5Connect({ host, port, user, pass }, target, timeoutMs) {
 }
 
 /** Минимальный HTTP-клиент поверх уже подключённого сокета-туннеля (CONNECT/SOCKS5). */
-function sendOverSocket(socket, targetUrl, { method = 'GET', timeoutMs = 12_000, headers = {}, body, binary = false } = {}) {
+function sendOverSocket(socket, targetUrl, { method = 'GET', timeoutMs = 12_000, headers = {}, body, binary = false, maxBytes = HTTP_MAX_BYTES } = {}) {
   const target = new URL(targetUrl);
   const isTls = target.protocol === 'https:';
   const port = Number(target.port) || (isTls ? 443 : 80);
@@ -120,7 +159,17 @@ function sendOverSocket(socket, targetUrl, { method = 'GET', timeoutMs = 12_000,
         timeout: timeoutMs,
       }, (resp) => {
         const chunks = [];
-        resp.on('data', (c) => chunks.push(c));
+        let received = 0;
+        resp.on('data', (c) => {
+          received += c.length;
+          if (received > maxBytes) { // тело без капа тянуло произвольный объём (№18)
+            resp.destroy();
+            r.destroy();
+            finish(new Error('response too large'));
+            return;
+          }
+          chunks.push(c);
+        });
         resp.on('end', () => finish(null, {
           status: resp.statusCode,
           headers: resp.headers ?? {},
@@ -181,17 +230,19 @@ export async function httpGet(url, proxy = null) {
  * Произвольный HTTP-запрос (GET/POST/...) — напрямую или через прокси из настроек.
  * body — строка или Buffer (объекты сериализует сам вызывающий); binary: true —
  * небезопасный для utf8 ответ (картинки) вернётся Buffer'ом.
+ * maxBytes — кап тела ответа (дефолт 5 МБ, HTTP_MAX_BYTES): при превышении
+ * соединение рвётся с ошибкой 'response too large' (№18).
  * Возвращает { status, headers?, body }. Прокси не настроен/выключен — идём напрямую.
  */
-export async function httpRequest(url, { proxy = null, method = 'GET', headers = {}, body, timeoutMs = 12_000, binary = false } = {}) {
+export async function httpRequest(url, { proxy = null, method = 'GET', headers = {}, body, timeoutMs = 12_000, binary = false, maxBytes = HTTP_MAX_BYTES } = {}) {
   const route = resolveRoute(proxy);
   if (route?.kind === 'socks5') {
     const target = new URL(url);
     const sock = await socks5Connect(route, target, timeoutMs);
-    return sendOverSocket(sock, url, { method, timeoutMs, headers, body, binary });
+    return sendOverSocket(sock, url, { method, timeoutMs, headers, body, binary, maxBytes });
   }
   if (route?.kind === 'http') {
-    return requestViaProxy(route.url, url, { method, timeoutMs, headers, body, binary });
+    return requestViaProxy(route.url, url, { method, timeoutMs, headers, body, binary, maxBytes });
   }
   return new Promise((resolve, reject) => {
     const u = new URL(url);
@@ -206,7 +257,15 @@ export async function httpRequest(url, { proxy = null, method = 'GET', headers =
       timeout: timeoutMs,
     }, (res) => {
       const chunks = [];
-      res.on('data', (c) => chunks.push(c));
+      let received = 0;
+      res.on('data', (c) => {
+        received += c.length;
+        if (received > maxBytes) { // тело ответа без капа — рвём соединение (№18)
+          req.destroy(new Error('response too large')); // с нашим error, не ECONNRESET
+          return;
+        }
+        chunks.push(c);
+      });
       res.on('end', () => resolve({
         status: res.statusCode,
         headers: res.headers ?? {},

@@ -43,6 +43,27 @@ const ANNOUNCE_COLORS = ['primary', 'blue', 'green', 'orange', 'purple'];
 export const EMOTE_HOSTS = new Set(['static-cdn.jtvnw.net', 'cdn.7tv.app']);
 const EMOTE_MAX_BYTES = 1024 * 1024; // 1 МБ на картинку — больше в оверлее не нужно
 
+/**
+ * DNS-rebinding защита (№12): сервер слушает только 127.0.0.1, но удалённая
+ * страница может зарезолвить СВОЙ домен на 127.0.0.1 и прийти с чужим Host.
+ * Легальны только Host: localhost | 127.0.0.1 | [::1] (порт — любой).
+ */
+export function isAllowedHost(raw) {
+  const host = String(raw ?? '').trim().toLowerCase();
+  if (!host) return false;
+  let name = host;
+  if (name.startsWith('[')) {
+    // IPv6-литерал: [::1] или [::1]:8080 — имя до закрывающей скобки
+    const end = name.indexOf(']');
+    if (end === -1) return false;
+    name = name.slice(0, end + 1);
+  } else if (name.includes(':')) {
+    // localhost:8080 — срезаем порт (обычный IPv4/имя не содержит «:»)
+    name = name.slice(0, name.indexOf(':'));
+  }
+  return name === 'localhost' || name === '127.0.0.1' || name === '[::1]';
+}
+
 /** allowlist: https + хост из списка (для самотеста чистой функцией). */
 export function emoteUrlAllowed(raw) {
   try {
@@ -101,7 +122,11 @@ async function readJsonBody(req, limit = 100_000) {
   let size = 0;
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > limit) throw new Error('Тело запроса слишком большое');
+    if (size > limit) {
+      const e = new Error('Тело запроса слишком большое');
+      e.status = 413; // раньше улетало в общий catch как 500 (№18)
+      throw e;
+    }
     chunks.push(chunk);
   }
   if (!chunks.length) return {};
@@ -114,7 +139,11 @@ async function readRawBody(req, limit = 100_000) {
   let size = 0;
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > limit) throw new Error('Тело запроса слишком большое');
+    if (size > limit) {
+      const e = new Error('Тело запроса слишком большое');
+      e.status = 413;
+      throw e;
+    }
     chunks.push(chunk);
   }
   return Buffer.concat(chunks).toString('utf8');
@@ -124,13 +153,26 @@ async function readRawBody(req, limit = 100_000) {
 export function createHttpServer({ app }) {
   const server = http.createServer((req, res) => {
     handle(req, res).catch((e) => {
-      if (!res.headersSent) sendJson(res, 500, { error: e.message });
+      if (res.headersSent) return;
+      // у ошибки может стоять честный HTTP-статус (413 у oversize-тел, 400 у
+      // неизвестных op) — раньше всё сваливалось в 500 (№18)
+      const status = Number.isInteger(e?.status) && e.status >= 400 && e.status < 500 ? e.status : 500;
+      sendJson(res, status, { error: e.message });
     });
   });
 
   async function handle(req, res) {
     const u = new URL(req.url, `http://127.0.0.1:${app.port}`);
     const route = `${u.pathname}`;
+
+    // DNS-rebinding (№12): слушаем 127.0.0.1, но удалённая страница может
+    // резолвить свой домен сюда — требуем Host из локального белого списка.
+    // /overlay/feed (SSE для OBS) — исключение: браузерный источник OBS ходит
+    // с localhost, но держим отдельный маршрут без гейта, как договорились.
+    if (route !== '/overlay/feed' && !isAllowedHost(req.headers.host)) {
+      send(res, 403, 'forbidden');
+      return;
+    }
 
     // ---------- статика ----------
     const st = STATIC[route];
@@ -451,7 +493,11 @@ export function createHttpServer({ app }) {
         r = app.songs.blacklistRemove(String(body?.id || ''));
         if (!r.error) app.saveSettings({});
       }
-      else throw new Error(`Неизвестное действие: ${op || '(пусто)'}`);
+      else {
+        const e = new Error(`Неизвестное действие: ${op || '(пусто)'}`);
+        e.status = 400; // раньше падало в общий catch как 500 (№18)
+        throw e;
+      }
       sendJson(res, 200, r);
       return;
     }
@@ -581,7 +627,7 @@ export function createHttpServer({ app }) {
           return;
         }
         let r;
-        try { r = await httpRequest(url, { proxy: app.settings?.proxy, timeoutMs: 15_000 }); }
+        try { r = await httpRequest(url, { proxy: app.settings?.proxy, timeoutMs: 15_000, maxBytes: IMPORT_MAX_BYTES }); }
         catch (e) { sendJson(res, 400, { error: `Не смогла скачать по ссылке: ${e.message}` }); return; }
         if (r.status !== 200) { sendJson(res, 400, { error: `По ссылке ответ HTTP ${r.status}` }); return; }
         const contentLength = Number(r.headers?.['content-length']);

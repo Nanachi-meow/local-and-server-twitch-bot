@@ -1630,8 +1630,97 @@ ok('obs: ошибка переключения подсказывает дост
   const whJson = wh.handleWebhook({ source: 'donatex', rawBody: badJsonBody, signature: badJsonSig });
   ok('донатон-webhook: валидно подписанный мусор (не-JSON) → error', whJson.error === 'bad json');
   const whOff = new DonaTimer({ logs: dtLogs, settings: { donaTimer: { enabled: false }, donations: { donatex: { webhookSecret: SECRET } } } });
-  ok('донатон-webhook: выключенный таймер отклоняет донат', whOff.handleWebhook({ source: 'donatex', rawBody: body, signature: goodHex }).error === 'timer disabled');
+  const whOffHook = [];
+  whOff.onDonation = (d) => whOffHook.push(d);
+  const whOffRes = whOff.handleWebhook({ source: 'donatex', rawBody: body, signature: goodHex });
+  ok('донатон-webhook: выключенный таймер БОЛЬШЕ не отменяет донат (алерты живут без таймера)',
+    whOffRes.ok === true && whOffRes.added === 1 && whOffRes.error === undefined);
+  ok('донатон-webhook: без таймера донат доезжает до алерт-хука и в счётчик',
+    whOffHook.length === 1 && whOffHook[0].amount === 250 && whOff._state.totalRub === 250);
+  ok('донатон-webhook: без таймера время не тикает (тик не поднимался)',
+    whOff._tick === null && whOff.state().enabled === false);
+  whOff.startPolling();
+  ok('донатон-webhook: без таймера опрос источников стартует', whOff._poll !== null);
+  whOff.stopPolling();
+  whOff.stop();
   wh.stop();
+
+  // ---------- №2: единый ключ дедупа — вебхук и опрос одного доната = один счёт ----------
+  {
+    const { donationKey } = await import('../src/bot/donatimer.js');
+    ok('донатон-дедуп: ключ канонический src-<source>-<id>',
+      donationKey('donatex', 42) === 'src-donatex-42'
+      && donationKey('da', 'x1') === 'src-da-x1'
+      && donationKey('donatepay', 7) === 'src-donatepay-7');
+
+    const pollFake = async () => ({
+      ok: true, status: 200,
+      json: async () => [{ id: 555, amountInRub: 120, username: 'Опрошенный', message: '' }],
+    });
+    const dupSettings = { donaTimer: { enabled: true, baseMinutes: 10, pricePerMinute: 50 }, donations: { donatex: { enabled: true, token: 'tok', webhookSecret: SECRET } } };
+    const dup = new DonaTimer({ logs: dtLogs, settings: dupSettings, fetcher: pollFake });
+    dup.onStreamStart();
+    const dupBody = JSON.stringify({ id: 555, amount: 120, currency: 'RUB', username: 'Опрошенный', message: '' });
+    const dupSig = createHmac('sha256', SECRET).update(dupBody).digest('hex');
+    const dupWh = dup.handleWebhook({ source: 'donatex', rawBody: dupBody, signature: dupSig });
+    ok('донатон-дедуп: донат id 555 через вебхук засчитан один раз',
+      dupWh.ok === true && dupWh.added === 1 && dup._state.totalRub === 120);
+    await dup._pollDonatex('tok'); // опрос отдаёт ТОТ ЖЕ донат (тот же id источника)
+    ok('донатон-дедуп: тот же id через опрос НЕ считается дважды (единый ключ)',
+      dup._state.totalRub === 120 && dup.addDonation({ id: donationKey('donatex', 555), amount: 120 }) === false);
+    await dup._pollDa('tok').catch(() => {}); // da-ключи от donatex не зависят
+    const daFake = async () => ({ ok: true, status: 200, json: async () => ({ data: [{ id: 555, amount: 50, username: 'ДаДонатор', message: '' }] }) });
+    dup.fetcher = daFake;
+    await dup._pollDa('tok');
+    ok('донатон-дедуп: другой источник с тем же id — отдельный донат (ключи по source)',
+      dup._state.totalRub === 170);
+    dup.stop();
+  }
+
+  // ---------- №3: рестарт бота посреди эфира не убивает таймер ----------
+  {
+    const rtSettings = { donaTimer: { enabled: true, baseMinutes: 10, pricePerMinute: 50 }, donations: {} };
+    const rtLive = new DonaTimer({ logs: dtLogs, settings: rtSettings });
+    rtLive.onStreamStart();
+    rtLive.addDonation({ id: 'rt-1', amount: 100, currency: 'RUB' });
+    await new Promise((r) => setTimeout(r, 25));
+    const saved = rtLive._store(); // как data/donatimer.json после падения бота в эфире
+
+    // «рестарт»: новый экземпляр грузит сохранённый стейт и честно восстанавливается
+    const rtBooted = new DonaTimer({ logs: dtLogs, settings: rtSettings });
+    rtBooted._load(saved);
+    ok('донатон-рестарт: persist-флаг running=true доехал из стейта', rtBooted._state.running === true && rtBooted._state.totalRub === 100);
+    ok('донатон-рестарт: restore при живом эфире поднимает тик (не сбрасывая донаты)',
+      rtBooted.restoreOnRestart(true) === true && rtBooted._tick !== null);
+    const rtBefore = rtBooted.secondsLeft();
+    await new Promise((r) => setTimeout(r, 1050)); // секунды округляются до целых — нужен честный запас
+    ok('донатон-рестарт: время продолжает убывать с сохранённого места',
+      rtBooted.secondsLeft() < rtBefore && rtBooted._state.totalRub === 100 && rtBooted.state().running === true);
+    ok('донатон-рестарт: повторный restore — no-op (уже тикаем)', rtBooted.restoreOnRestart(true) === false);
+    rtBooted.stop();
+
+    // эфир кончился, пока бот лежал: тик не поднимаем, остаток честно в паузу
+    const rtEnded = new DonaTimer({ logs: dtLogs, settings: rtSettings });
+    rtEnded._load(saved);
+    const rtOfflineRes = rtEnded.restoreOnRestart(false);
+    ok('донатон-рестарт: эфир кончился — тик не поднимается, running гасится в паузу',
+      rtOfflineRes === false && rtEnded._tick === null && rtEnded._state.running === false);
+    rtEnded.stop();
+
+    // persist-флаг не бежал (бот упал offline) — restore ничего не изобретает
+    const rtIdle = new DonaTimer({ logs: dtLogs, settings: rtSettings });
+    rtIdle._load({ pausedAtSec: 500, running: false, totalRub: 300 });
+    ok('донатон-рестарт: persist-флаг не бегал — эфир жив, но тик не поднимаем',
+      rtIdle.restoreOnRestart(true) === false && rtIdle._tick === null);
+    rtIdle.stop();
+
+    // тумблер таймера выключен — restore молчит
+    const rtDisabled = new DonaTimer({ logs: dtLogs, settings: { donaTimer: { enabled: false }, donations: {} } });
+    rtDisabled._load(saved);
+    ok('донатон-рестарт: выключенный таймер не восстанавливается',
+      rtDisabled.restoreOnRestart(true) === false && rtDisabled._tick === null);
+    rtDisabled.stop();
+  }
 
   // ---------- объектная раскладка ----------
   const objSettings = { donaTimer: { enabled: true, objects: [{ id: 'clock-9', type: 'clock', x: 10, y: 20, w: 300, h: 80, opacity: 100, z: 4, fontSize: 60 }] }, donations: {} };
@@ -1643,6 +1732,81 @@ ok('obs: ошибка переключения подсказывает дост
 
   dt.stop();
   dtZero.stop();
+
+  // ---------- №7: seen переживает рестарт + фильтр оффлайновых донатов DA/DonatePay ----------
+  {
+  const { donationKey, parseDonationTime } = await import('../src/bot/donatimer.js');
+  ok('донатон-время: unix-секунды → мс, unix-мс как есть',
+    parseDonationTime(1_700_000_000) === 1_700_000_000_000
+    && parseDonationTime(1_700_000_000_000) === 1_700_000_000_000);
+  ok('донатон-время: строка «YYYY-MM-DD HH:MM:SS» (DA, UTC) = ISO безZONE',
+    parseDonationTime('2026-12-05 10:00:00') === parseDonationTime('2026-12-05T10:00:00Z')
+    && parseDonationTime('2026-12-05T10:00:00+03:00') !== null);
+  ok('донатон-время: нет поля/мусор/0/отрицательные → null (не фильтруем)',
+    parseDonationTime(undefined) === null && parseDonationTime(null) === null
+    && parseDonationTime('мусор') === null && parseDonationTime('') === null
+    && parseDonationTime(0) === null && parseDonationTime(-5) === null);
+
+  // seen переживает «рестарт»: новый экземпляр читает сохранённые ключи
+  const snSettings = { donaTimer: { enabled: true, baseMinutes: 10, pricePerMinute: 50 }, donations: {} };
+  const snOne = new DonaTimer({ logs: dtLogs, settings: snSettings });
+  snOne.onStreamStart();
+  snOne.addDonation({ id: 'src-da-x1', amount: 100, currency: 'RUB', name: 'A' });
+  ok('донатон-seen: ключ уезжает в персист (ст=_store() с seen)',
+    snOne._store().seen.includes('src-da-x1'));
+  const snRestarted = new DonaTimer({ logs: dtLogs, settings: snSettings });
+  snRestarted._load(snOne._store()); // как index.js читает data/donatimer.json на старте
+  ok('донатон-seen: новый экземпляр после рестарта видит старые ключи',
+    snRestarted._seen.has('src-da-x1'));
+  ok('донатон-seen: донат после рестарта НЕ задваивается (donatex отдаёт всё заново)',
+    snRestarted.addDonation({ id: 'src-da-x1', amount: 100, currency: 'RUB', name: 'A' }) === false
+    && snRestarted._state.totalRub === 100);
+  ok('донатон-seen: новый донат после рестарта принимается',
+    snRestarted.addDonation({ id: 'src-da-x2', amount: 50, currency: 'RUB', name: 'B' }) === true
+    && snRestarted._state.totalRub === 150);
+  snOne.stop();
+  snRestarted.stop();
+
+  // фильтр по времени: донат ДО старта стрима — мимо, ПОСЛЕ — считается; без времени — не фильтруем
+  const marker = Date.now() - 60_000;
+  const fakeLiveOn = {
+    snapshot: () => ({ main: { live: true, startedAt: marker, title: 'эфир', game: '' } }),
+  };
+  const fmtDa = (ms) => new Date(ms).toISOString().slice(0, 19).replace('T', ' '); // формат DA «YYYY-MM-DD HH:MM:SS»
+  const daFake = async () => ({
+    ok: true, status: 200,
+    json: async () => ({ data: [
+      { id: 'old1', amount: 100, currency: 'RUB', username: 'Древний', message: '', created_at: fmtDa(marker - 3600_000) },
+      { id: 'new1', amount: 200, currency: 'RUB', username: 'Свежий', message: '', created_at: fmtDa(marker + 30_000) },
+      { id: 'notime', amount: 50, currency: 'RUB', username: 'БезВремени', message: '' },
+    ] }),
+  });
+  const fltSettings = { donaTimer: { enabled: true, baseMinutes: 10, pricePerMinute: 50 }, donations: { da: { enabled: true, token: 't' } } };
+  const flt = new DonaTimer({ logs: dtLogs, settings: fltSettings, fetcher: daFake, live: fakeLiveOn });
+  await flt._pollDa('t');
+  ok('донатон-фильтр DA: ДО старта — мимо, ПОСЛЕ — считается, без времени — проходит',
+    flt._state.totalRub === 250
+    && flt._seen.has(donationKey('da', 'new1'))
+    && !flt._seen.has(donationKey('da', 'old1')));
+
+  // DonatePay: created_at в unix-секундах
+  const dpFake = async () => ({
+    ok: true, status: 200,
+    json: async () => ({ data: [
+      { id: 'past1', type: 'donation', status: 'success', amount: 10, username: 'Оффлайн', created_at: Math.floor((marker - 7200_000) / 1000) },
+      { id: 'now1', type: 'donation', status: 'success', amount: 20, username: 'Онлайн', created_at: Math.floor((marker + 60_000) / 1000) },
+    ] }),
+  });
+  const flt2 = new DonaTimer({ logs: dtLogs, settings: fltSettings, fetcher: dpFake, live: fakeLiveOn });
+  await flt2._pollDonatepay('t');
+  ok('донатон-фильтр DonatePay: unix-сек ДО старта — мимо, ПОСЛЕ — считается',
+    flt2._state.totalRub === 20 && flt2._seen.has(donationKey('donatepay', 'now1')));
+
+  // эфира нет — по времени НЕ фильтруем (первый запуск после перерыва не теряет донаты)
+  const noLiveDona = new DonaTimer({ logs: dtLogs, settings: fltSettings, fetcher: daFake, live: { snapshot: () => ({}) } });
+  await noLiveDona._pollDa('t');
+  ok('донатон-фильтр: эфира нет — по времени не фильтруем', noLiveDona._state.totalRub === 350);
+  }
 }
 
 // ---------- 💰 алерты донатов (События → подвкладка «Донаты») ----------
@@ -2020,7 +2184,7 @@ ok('obs: ошибка переключения подсказывает дост
     })());
 
   // ---------- /emoteimg: голый allowlist хостов ----------
-  const { emoteUrlAllowed, EMOTE_HOSTS } = await import('../src/server.js');
+  const { emoteUrlAllowed, EMOTE_HOSTS, isAllowedHost } = await import('../src/server.js');
   ok('emoteimg: jtvnw и cdn.7tv.app в белом списке, сторонний домен/http/мусор — отказ',
     emoteUrlAllowed('https://static-cdn.jtvnw.net/emoticons/v2/25/default/dark/3.0') === true
     && emoteUrlAllowed('https://cdn.7tv.app/emote/60ae0d6f6f90abc4a4ee4f39/2x.webp') === true
@@ -2029,6 +2193,29 @@ ok('obs: ошибка переключения подсказывает дост
     && emoteUrlAllowed('не url') === false
     && emoteUrlAllowed('https://static-cdn.jtvnw.net.evil.com/25') === false
     && EMOTE_HOSTS.size === 2);
+
+  // ---------- DNS-rebinding: разрешённые Host, чужие — 403 (№12) ----------
+  ok('host: localhost / 127.0.0.1 / [::1] с любым портом — легальны',
+    isAllowedHost('localhost') === true
+    && isAllowedHost('localhost:8080') === true
+    && isAllowedHost('127.0.0.1') === true
+    && isAllowedHost('127.0.0.1:8080') === true
+    && isAllowedHost('[::1]') === true
+    && isAllowedHost('[::1]:8080') === true
+    && isAllowedHost('LOCALHOST:1234') === true);
+  ok('host: чужие домены, поддомены-приписки, соседние адреса — отказ',
+    isAllowedHost('evil.com') === false
+    && isAllowedHost('evil.com:8080') === false
+    && isAllowedHost('localhost.evil.com') === false
+    && isAllowedHost('evil.com.localhost') === false
+    && isAllowedHost('127.0.0.2') === false
+    && isAllowedHost('192.168.1.1:8080') === false
+    && isAllowedHost('::1') === false);       // IPv6 без скобок из Host-заголовка не приходит
+  ok('host: пустой/мусор/битые скобки — отказ',
+    isAllowedHost('') === false
+    && isAllowedHost(undefined) === false
+    && isAllowedHost(null) === false
+    && isAllowedHost('[::1') === false);
 }
 
 // ---------- 🔌 прокси-ядра: sing-box / Xray-core + юрл-подписки ----------
@@ -2146,6 +2333,62 @@ ok('obs: ошибка переключения подсказывает дост
   ok('прокси: мёртвый socks-порт → ошибка, не тишина', badAuth === 'error');
   [fakeNoAuth, fakeAuth].forEach((s) => s.close());
   httpTarget.close();
+
+  // ---------- кап размера ответа (№18): тело без лимита не тянем ----------
+  const { HTTP_MAX_BYTES } = await import('../src/bot/proxy.js');
+  ok('прокси: дефолтный кап ответа — 5 МБ', HTTP_MAX_BYTES === 5 * 1024 * 1024);
+  const bigBody = 'x'.repeat(300_000);
+  const bigSrv = httpm.createServer((req, res) => {
+    res.writeHead(200, { 'Content-Type': 'text/plain', 'Content-Length': String(bigBody.length) });
+    res.end(bigBody);
+  });
+  await new Promise((r) => bigSrv.listen(0, '127.0.0.1', r));
+  const bigUrl = `http://127.0.0.1:${bigSrv.address().port}/big`;
+  const capped = await httpRequest(bigUrl, { maxBytes: 1000, timeoutMs: 5000 }).then(() => null, (e) => e);
+  ok('прокси: maxBytes — ответ больше капа рвётся с «response too large»',
+    capped instanceof Error && /response too large/i.test(capped.message));
+  const fits = await httpRequest(bigUrl, { maxBytes: 1_000_000, timeoutMs: 5000 }).catch(() => null);
+  ok('прокси: maxBytes — ответ в пределах капа проходит целиком',
+    fits?.status === 200 && fits.body.length === 300_000);
+  bigSrv.close();
+
+  // ---------- №9: health-check SOCKS-входа локального ядра ----------
+  const { probeSocksPort, probeSocksPortWithRetries } = await import('../src/bot/proxy.js');
+  const socksHello = Buffer.from([0x05, 0x00]); // RFC1928-гритинг: no-auth
+  const probeGood = netm.createServer((sock) => { sock.once('data', () => sock.write(socksHello)); });
+  await new Promise((r) => probeGood.listen(0, '127.0.0.1', r));
+  ok('probe SOCKS: живой вход отвечает валидным гритингом → true',
+    (await probeSocksPort({ host: '127.0.0.1', port: probeGood.address().port, timeoutMs: 1000 })) === true);
+
+  const probeJunk = netm.createServer((sock) => { sock.once('data', () => sock.write(Buffer.from('HTTP-мусор'))); });
+  await new Promise((r) => probeJunk.listen(0, '127.0.0.1', r));
+  ok('probe SOCKS: порт отвечает не-SOCKS мусором → false',
+    (await probeSocksPort({ host: '127.0.0.1', port: probeJunk.address().port, timeoutMs: 1000 })) === false);
+
+  const probeDead = netm.createServer(() => {});
+  await new Promise((r) => probeDead.listen(0, '127.0.0.1', r));
+  const deadPort = probeDead.address().port;
+  await new Promise((r) => probeDead.close(r));
+  ok('probe SOCKS: мёртвый порт → false (отказ соединения)',
+    (await probeSocksPort({ host: '127.0.0.1', port: deadPort, timeoutMs: 1000 })) === false);
+
+  let answerNow = false;
+  let probeConns = 0;
+  const probeLate = netm.createServer((sock) => {
+    probeConns += 1;
+    sock.once('data', () => { if (answerNow) sock.write(socksHello); });
+  });
+  await new Promise((r) => probeLate.listen(0, '127.0.0.1', r));
+  setTimeout(() => { answerNow = true; }, 250); // ядро «открыло вход» с задержкой
+  const lateOk = await probeSocksPortWithRetries({
+    host: '127.0.0.1', port: probeLate.address().port,
+    tries: 12, pauseMs: 80, timeoutMs: 120,
+  });
+  ok('probe SOCKS: ретраи ловят вход, поднявшийся с задержкой (несколько попыток)',
+    lateOk === true && probeConns >= 2);
+  ok('probe SOCKS: окно кончилось — false (мёртвый порт, 2 попытки)',
+    (await probeSocksPortWithRetries({ host: '127.0.0.1', port: deadPort, tries: 2, pauseMs: 20, timeoutMs: 80 })) === false);
+  [probeGood, probeJunk, probeLate].forEach((s) => s.close());
 }
 
 // ---------- 💾 VOD → YouTube (логика без сети: гейты, санитайзеры, журнал, архив) ----------
@@ -2154,6 +2397,7 @@ ok('obs: ошибка переключения подсказывает дост
     VodAutoSave, sanitizePrivacy, sanitizeIntervalHours, sanitizeDailyHoursLimit, sanitizeChannel,
     dayKey, uploadsToday, secondsUploadedToday, checkUploadGates, estimateBytes,
     pushJournalEntry, JOURNAL_MAX, TOO_LONG_SEC, DAILY_UPLOAD_LIMIT,
+    killTree, DOWNLOAD_TIMEOUT_MS,
   } = await import('../src/bot/vod.js');
   const { loadSettings } = await import('../src/bot/commands.js');
 
@@ -2261,6 +2505,24 @@ ok('obs: ошибка переключения подсказывает дост
 
   ok('vod: квота-константы на месте (6 заливок ≈ 10000 ед. ÷ 1600, порог 12ч)',
     DAILY_UPLOAD_LIMIT === 6 && TOO_LONG_SEC === 12 * 3600 && JOURNAL_MAX === 50);
+  ok('vod: таймаут скачивания — константа 4 часа (дольше = зависло, а не качает)',
+    DOWNLOAD_TIMEOUT_MS === 4 * 3600 * 1000);
+
+  // ---------- №8: реестр процессов — stop() гасит активные скачивания ----------
+  let fakeKilled = false;
+  const fakeProc = { pid: null, kill() { fakeKilled = true; } };
+  killTree(fakeProc); // без pid → обычный kill (тестируем без спавна taskkill)
+  ok('vod-процессы: killTree убивает процесс (fake-ребёнок без pid — обычный kill)',
+    fakeKilled === true);
+  killTree(null); killTree({}); killTree(7); killTree({ pid: 1 }); // мусор не должен ронять
+  ok('vod-процессы: killTree с мусорным аргументом не падает', true);
+  const vodOrphans = new VodAutoSave({ logs: vodLogs, settings: vodSettings, files: vodFiles, toolsDir: tmpDir });
+  let orphanKilled = false;
+  vodOrphans._children.add({ pid: null, kill() { orphanKilled = true; } });
+  ok('vod-процессы: процесс в реестре до stop()', vodOrphans._children.size === 1);
+  vodOrphans.stop();
+  ok('vod-процессы: stop() убивает зарегистрированные процессы и чистит реестр',
+    orphanKilled === true && vodOrphans._children.size === 0);
 
   fs.rmSync(tmpDir, { recursive: true, force: true });
 }

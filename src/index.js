@@ -17,8 +17,8 @@ import { DonateAlerts, sanitizeAlertsList, sanitizePresetsList } from './bot/don
 import { ChatWidget, normalizeTheme } from './bot/chatwidget.js';
 import { VodAutoSave, sanitizeChannel, sanitizePrivacy, sanitizeIntervalHours, sanitizeDailyHoursLimit } from './bot/vod.js';
 import { CoreRunner, parseSubscription, parseProxyLink } from './bot/proxy-cores.js';
-import { setCoreAddress, httpRequest } from './bot/proxy.js';
-import { loadJson, DONATIMER_FILE, botPointsBalance } from './store.js';
+import { setCoreAddress, httpRequest, probeSocksPortWithRetries } from './bot/proxy.js';
+import { loadJson, DONATIMER_FILE, botPointsBalance, CONFIG_FILE } from './store.js';
 import { RedemptionRouter } from './bot/redemptions.js';
 import { overlay } from './bot/alerts.js';
 import { fetchChannelPointsBalance } from './twitch/gql.js';
@@ -31,6 +31,7 @@ import {
 } from './config.js';
 import { SETTINGS_FILE, saveJson } from './store.js';
 import { createRequire } from 'node:module';
+import fs from 'node:fs';
 
 // версия — единственный источник правды package.json (его же читает апдейтер и GitHub)
 const VERSION = createRequire(import.meta.url)('../package.json').version;
@@ -138,9 +139,20 @@ live.setWatcher((kind, entry) => {
   if (kind === 'online') donaTimer.onStreamStart();
   else if (kind === 'offline') donaTimer.onStreamEnd();
 });
-if (settings.donaTimer?.enabled && live.isLive(state.broadcasterId)) donaTimer.start();
+// 💰 источники донатов опрашиваются с самого старта, если включён хотя бы один:
+// алерты донатов НЕ зависят от тумблера таймера (см. handleWebhook в donatimer.js).
+// Сам же таймер стартует честно по итогам первичной live-синки — restoreOnRestart
+// в startRuntime (раньше гейт здесь стоял по state.broadcasterId, который на
+// буте ещё null, и рестарт посреди эфира убивал таймер до ручного сейва).
+if (Object.values(settings.donations ?? {}).some((src) => src?.enabled && src?.token)) {
+  donaTimer.startPolling();
+}
 
-// 🔌 локальное ядро прокси (sing-box/Xray), если настроено: трафик — только бота
+// 🔌 локальное ядро прокси (sing-box/Xray), если настроено: трафик — только бота.
+// Объявление coreRunner — строго ДО первого вызова syncProxyCore(): раньше жило
+// ниже вызова, ловило TDZ ReferenceError, и .catch(()=>{}) его молча глотал —
+// ядро поднималось только ручным пересохранением настроек.
+const coreRunner = new CoreRunner({ logs });
 syncProxyCore().catch(() => {});
 process.on('exit', () => { try { coreRunner.proc?.kill(); } catch {} }); // дети Windows не умирают с родителем
 
@@ -148,7 +160,6 @@ process.on('exit', () => { try { coreRunner.proc?.kill(); } catch {} }); // де
 const chatWidget = new ChatWidget({ settings, helix, log: (m, l) => logSystem(m, l) });
 
 // 🔌 локальные ядра прокси (sing-box / Xray): поднимаются по настройкам, трафик — только бота
-const coreRunner = new CoreRunner({ logs });
 /** (Пере)поднять ядро по текущим настройкам; выключенный/ненастроенный тип — погасить. */
 async function syncProxyCore() {
   const p = settings.proxy ?? {};
@@ -156,10 +167,20 @@ async function syncProxyCore() {
   if (p.enabled === true && ['singbox', 'xray'].includes(p.type) && c.binaryPath && c.subLink) {
     try {
       await coreRunner.start({ kind: p.type, binaryPath: c.binaryPath, link: c.subLink });
-      setCoreAddress(coreRunner.address());
+      // health-check (№9): процесс ядра может висеть, не открыв SOCKS-вход — тогда
+      // весь трафик бота уезжал бы в мёртвый туннель до сетевых таймаутов. Probe:
+      // до 10 попыток по 1с; ответил — проксируем, молчит — гасим, ходим напрямую
+      const addr = coreRunner.address();
+      const alive = addr && await probeSocksPortWithRetries({ host: addr.host, port: addr.port, tries: 10, pauseMs: 1000, timeoutMs: 1000 });
+      if (!alive) throw new Error(`SOCKS-вход 127.0.0.1:${addr?.port} не ответил за 10 попыток`);
+      setCoreAddress(addr);
+      logSystem(`Ядро прокси живо: SOCKS-вход 127.0.0.1:${addr.port} проверен`, 'info');
       return;
     } catch (e) {
       logSystem(`Ядро прокси не поднялось: ${e.message} — запросы идут напрямую`, 'warn');
+      await coreRunner.stop().catch(() => {});
+      setCoreAddress(null);
+      return;
     }
   }
   await coreRunner.stop();
@@ -440,6 +461,14 @@ async function startRuntime() {
     await live.sync({ quiet: true }).catch(() => {});
     live.start();
 
+    // ⏱ рестарт бот пережил посреди эфира: broadcasterId уже известен, сверка прошла.
+    // Если по persist-флагу (data/donatimer.json) таймер бежал и эфир жив — продолжаем
+    // тик с сохранённого времени. Это честная подписка на результат синка: раньше
+    // quiet-сверка ставила эфир молча, watcher не звался, и тик не поднимался вообще.
+    if (donaTimer.restoreOnRestart(live.isLive(state.broadcasterId))) {
+      logSystem('Эфир уже идёт, а бот перезапускался — таймер донатона продолжен с сохранённого времени', 'info');
+    }
+
     // если бот стартовал прямо во время стрима — обновим автозакреп там, где закрепа нет
     if (settings.autoPin?.enabled) {
       for (const c of channels.list()) {
@@ -496,6 +525,20 @@ async function onConfigSaved(patch = {}) {
 
 // ---------------- API уровня приложения ----------------
 
+// кэш конфига для /api/state (панель спрашивает раз в 2с): полный readFileSync+parse
+// только при смене mtime файла — правки через панель пишут файл, mtime меняется (№10)
+const _configCache = { mtime: null, value: null };
+function loadConfigCached() {
+  let mtime = null;
+  try { mtime = fs.statSync(CONFIG_FILE).mtimeMs; } catch { mtime = null; }
+  if (mtime === null) return loadConfig(); // файла нет — читаем как раньше
+  if (mtime !== _configCache.mtime || !_configCache.value) {
+    _configCache.mtime = mtime;
+    _configCache.value = loadConfig();
+  }
+  return _configCache.value;
+}
+
 const app = {
   port,
   version: VERSION,
@@ -525,7 +568,7 @@ const app = {
   logSystem,
 
   apiState() {
-    const cfg = loadConfig();
+    const cfg = loadConfigCached();
     return {
       version: VERSION,
       startedAt: state.startedAt,
