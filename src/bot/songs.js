@@ -66,7 +66,10 @@ export class SongsManager {
     this.queue = Array.isArray(stored.queue) ? stored.queue : [];
     this.history = Array.isArray(stored.history) ? stored.history : [];
     this.current = stored.current ?? null;
-    this.paused = Boolean(stored.paused);
+    // пауза НЕ переживает рестарт: плеер в OBS после перезапуска стартует с нуля,
+    // а застрявшее «на паузе» из прошлой сессии требовало ручного «Продолжить»
+    // (симптом «музыку постоянно надо включать заново»)
+    this.paused = false;
     this.testCount = Number(stored.testCount) || 0; // сколько раз жали «Тест плеера»
     this.testing = null; // { id, title } — играет тест-трек (мимо очереди)
     this._dirty = false;

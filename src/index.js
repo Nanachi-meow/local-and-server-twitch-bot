@@ -13,9 +13,11 @@ import { ObsClient } from './bot/obs.js';
 import { LiveTracker } from './bot/live.js';
 import { SongsManager } from './bot/songs.js';
 import { DonaTimer } from './bot/donatimer.js';
-import { DonateAlerts, sanitizeAlertsList, sanitizePresetsList } from './bot/donatealerts.js';
+import { DonateAlerts } from './bot/donatealerts.js';
 import { ChatWidget, normalizeTheme } from './bot/chatwidget.js';
-import { VodAutoSave, sanitizeChannel, sanitizePrivacy, sanitizeIntervalHours, sanitizeDailyHoursLimit } from './bot/vod.js';
+import { VodAutoSave } from './bot/vod.js';
+// мердж-слой секций настроек: тонкий PUT обязан сохранять неспомянутые поля (слёт настроек)
+import { mergeSongs, mergeDonaTimer, mergeDonations, mergeDonateAlerts, mergeProxy, mergeVod } from './bot/settings-merge.js';
 import { CoreRunner, parseSubscription, parseProxyLink } from './bot/proxy-cores.js';
 import { setCoreAddress, httpRequest, probeSocksPortWithRetries } from './bot/proxy.js';
 import { loadJson, DONATIMER_FILE, botPointsBalance, CONFIG_FILE } from './store.js';
@@ -827,70 +829,20 @@ const app = {
     }
     // ⏱ таймер донатона: настройки + токены источников (мульти)
     if (patch.donaTimer !== undefined && patch.donaTimer !== null && typeof patch.donaTimer === 'object') {
-      const a = patch.donaTimer;
-      const cur = settings.donaTimer ??= {};
-      if (a.enabled !== undefined) cur.enabled = Boolean(a.enabled);
-      if (a.baseMinutes !== undefined) cur.baseMinutes = Math.max(0, Math.min(1440, Math.round(Number(a.baseMinutes) || 0)));
-      if (a.baseSeconds !== undefined) cur.baseSeconds = Math.max(0, Math.min(59, Math.round(Number(a.baseSeconds) || 0)));
-      if (a.pricePerMinute !== undefined) cur.pricePerMinute = Math.max(1, Math.min(100_000, Math.round(Number(a.pricePerMinute) || 30)));
-      if (a.label !== undefined) cur.label = String(a.label).slice(0, 80);
-      if (a.footer !== undefined) cur.footer = String(a.footer).slice(0, 120);
-      if (a.accent !== undefined) cur.accent = String(a.accent).slice(0, 20);
-      if (a.objects !== undefined) {
-        const num = (v, min, max, dflt) => {
-          const n = Number(v);
-          return Number.isFinite(n) ? Math.max(min, Math.min(max, Math.round(n))) : dflt;
-        };
-        cur.objects = a.objects
-          .filter((o) => o && ['label', 'clock', 'footer', 'backdrop', 'image'].includes(o.type))
-          .slice(0, 20)
-          .map((o) => ({
-            id: String(o.id || '').slice(0, 40),
-            type: o.type,
-            x: num(o.x, -500, 2500, 0),
-            y: num(o.y, -500, 2500, 0),
-            w: num(o.w, 20, 2500, 300),
-            h: num(o.h, 20, 2500, 120),
-            opacity: num(o.opacity, 0, 100, 100),
-            z: num(o.z, 0, 30, 1),
-            image: String(o.image || '').slice(0, 200),
-            color: String(o.color || '').slice(0, 20),
-            text: String(o.text || '').slice(0, 120),
-            radius: num(o.radius, 0, 120, 0),
-            rotate: num(o.rotate, -15, 15, 0),
-            fontSize: num(o.fontSize, 10, 150, 22),
-            fontFamily: String(o.fontFamily || '').slice(0, 80),
-            visible: o.visible !== false,
-            borderColor: String(o.borderColor || '').slice(0, 20),
-            borderWidth: num(o.borderWidth, 0, 12, 0),
-          }));
-      }
+      mergeDonaTimer(settings.donaTimer ??= {}, patch.donaTimer);
       try { donaTimer.push(true); } catch {}
+      const cur = settings.donaTimer;
       if (cur.enabled && !donaTimer._tick) donaTimer.start();
       if (!cur.enabled) donaTimer.stop();
     }
     if (patch.donations !== undefined && patch.donations !== null && typeof patch.donations === 'object') {
-      const a = patch.donations;
-      const cur = settings.donations ??= {};
-      for (const key of ['donatex', 'da', 'donatepay']) {
-        if (a[key] !== undefined && a[key] !== null && typeof a[key] === 'object') {
-          cur[key] ??= { enabled: false, token: '', webhookSecret: '' };
-          if (a[key].enabled !== undefined) cur[key].enabled = Boolean(a[key].enabled);
-          if (a[key].token !== undefined) cur[key].token = String(a[key].token).trim().slice(0, 300);
-          if (a[key].webhookSecret !== undefined) cur[key].webhookSecret = String(a[key].webhookSecret).trim().slice(0, 300);
-        }
-      }
-      if (Object.values(cur).some((x) => x?.enabled && x?.token)) donaTimer.startPolling();
+      mergeDonations(settings.donations ??= {}, patch.donations);
+      if (Object.values(settings.donations).some((x) => x?.enabled && x?.token)) donaTimer.startPolling();
     }
     // 💰 алерты донатов: список алертов + заготовки. Система активируется сама
     // созданием первого алерта — до этого поведение прежнее, никаких флагов
     if (patch.donateAlerts && typeof patch.donateAlerts === 'object') {
-      const a = patch.donateAlerts;
-      const cur = settings.donateAlerts ??= { alerts: [], presets: [] };
-      cur.alerts ??= [];
-      cur.presets ??= [];
-      if (Array.isArray(a.alerts)) cur.alerts = sanitizeAlertsList(a.alerts);
-      if (Array.isArray(a.presets)) cur.presets = sanitizePresetsList(a.presets); // частичный патч: без поля — не трогаем
+      mergeDonateAlerts(settings.donateAlerts ??= { alerts: [], presets: [] }, patch.donateAlerts);
     }
     // 💬 чат-виджет: настройки (Оверлеи → Чат-виджет; страница /chat)
     if (patch.chatWidget !== undefined && patch.chatWidget !== null && typeof patch.chatWidget === 'object') {
@@ -1004,117 +956,18 @@ const app = {
       if (a.password !== undefined) cur.password = String(a.password ?? '').slice(0, 200);
       obs.reconfigure(); // вкл/выкл/смена адреса применяется сразу, без перезапуска
     }
-    // музыка: заказы (бесплатные — награды канала разберём отдельной фазой)
+    // музыка: заказы (бесплатные — награды канала разберём отдельной фазой).
+    // Патч-мердж по полям: тощий {volume} от плеера/слайдера не трогает остальное
     if (patch.songs && typeof patch.songs === 'object') {
-      const a = patch.songs;
-      const cur = settings.songs;
-      if (a.enabled !== undefined) cur.enabled = Boolean(a.enabled);
-      if (a.maxLenSec !== undefined) cur.maxLenSec = Math.max(0, Math.min(36_000, Number(a.maxLenSec) || 600));
-      if (a.perUser !== undefined) cur.perUser = Math.max(1, Math.min(10, Number(a.perUser) || 2));
-      if (a.volume !== undefined) cur.volume = Math.max(0, Math.min(100, Math.round(Number(a.volume) || 0)));
-      if (a.nowTemplate !== undefined) cur.nowTemplate = String(a.nowTemplate).slice(0, 200);
-      // способ заказов + ограничения + доступ
-      if (a.requestMode !== undefined) cur.requestMode = a.requestMode === 'reward' ? 'reward' : 'command';
-      if (a.rewardName !== undefined) cur.rewardName = String(a.rewardName).trim().slice(0, 100);
-      // имя команды заказа: буквы/цифры/_/-, без конфликтов с другими встроенными и кастомными.
-      // «музыка» — исключение: заказу разрешено закрыть это имя тенью (матчер ремапит
-      // commandName на «ср»), а управление плеером остаётся доступным через !плеер.
-      if (a.commandName !== undefined) {
-        const n = String(a.commandName || '').toLowerCase().replace(/^!/, '').trim();
-        const ok = /^[A-Za-zА-Яа-яЁё0-9_\-]{1,32}$/.test(n);
-        const conflict = [...Object.keys(commands.builtins), ...commands.list().map((c) => c.name)]
-          .some((x) => x !== 'ср' && x !== 'музыка' && x === n);
-        if (ok && !conflict) cur.commandName = n;
-        else warnings.push(`Имя команды музыки «${n}» не принято: некорректное или занято`);
-      }
-      if (a.commandCooldown !== undefined) cur.commandCooldown = Math.max(0, Math.min(86_400, Math.round(Number(a.commandCooldown) || 0)));
-      // возврат баллов: отдельно для «не подошёл трек» и для «лимит юзера»
-      if (a.refundOnReject !== undefined) cur.refundOnReject = Boolean(a.refundOnReject);
-      if (a.refundOnLimit !== undefined) cur.refundOnLimit = Boolean(a.refundOnLimit);
-      if (a.minViews !== undefined) cur.minViews = Math.max(0, Math.min(1_000_000_000, Math.round(Number(a.minViews) || 0)));
-      if (Array.isArray(a.allow)) {
-        cur.allow = [...new Set(a.allow.map((r) => String(r).toLowerCase()))]
-          .filter((r) => ['everyone', 'sub', 'vip', 'follower', 'mod', 'broadcaster'].includes(r));
-      }
-      if (Array.isArray(a.allowUsers)) {
-        cur.allowUsers = [...new Set(a.allowUsers.map((u) => String(u).toLowerCase().trim()).filter(Boolean))].slice(0, 50);
-      }
-      if (Array.isArray(a.blacklist)) {
-        cur.blacklist = a.blacklist
-          .map((x) => ({ id: String(x?.id || '').slice(0, 20), title: String(x?.title || '').slice(0, 200) }))
-          .filter((x) => x.id)
-          .slice(0, 300);
-      }
-      // раскладка-оверлей OBS-плеера: объекты (видео/строка/подложка/свои картинки)
-      // двигаются/масштабируются в редакторе панели; всё в px сцены 1920×1080
-      if (a.playerCfg !== undefined && a.playerCfg !== null && typeof a.playerCfg === 'object') {
-        const curCfg = cur.playerCfg ??= {};
-        const p = a.playerCfg;
-        if (p.v !== undefined) curCfg.v = 2;
-        if (Array.isArray(p.objects)) {
-          const num = (v, min, max, dflt) => {
-            const n = Number(v);
-            return Number.isFinite(n) ? Math.max(min, Math.min(max, Math.round(n))) : dflt;
-          };
-          curCfg.objects = p.objects
-            .filter((o) => o && ['video', 'marquee', 'backdrop', 'image'].includes(o.type))
-            .slice(0, 20)
-            .map((o) => {
-              const base = {
-                id: String(o.id || '').slice(0, 40),
-                type: o.type,
-                x: num(o.x, -500, 2500, 0),
-                y: num(o.y, -500, 2500, 0),
-                w: num(o.w, 20, 2500, 400),
-                h: num(o.h, 20, 2500, 300),
-                opacity: num(o.opacity, 0, 100, 100),
-                z: num(o.z, 0, 30, 1),
-                hideOnIdle: Boolean(o.hideOnIdle),
-                image: String(o.image || '').replace(/[\\/]/g, '').slice(0, 120),
-                color: String(o.color || '').slice(0, 20),
-                borderColor: String(o.borderColor || '').slice(0, 20),
-                borderWidth: num(o.borderWidth, 0, 12, 0),
-                radius: num(o.radius, 0, 120, 0),
-                fontSize: num(o.fontSize, 10, 60, 22),
-                fontFamily: String(o.fontFamily || '').slice(0, 80),
-                speed: num(o.speed, 5, 300, 30),
-              };
-              if (o.type === 'video') base.h = Math.round(base.w * 9 / 16); // форма 16:9 не меняется
-              if (o.type === 'marquee') base.h = base.fontSize + 16;
-              return base;
-            });
-        }
-      }
+      mergeSongs(settings.songs, patch.songs,
+        { builtins: commands.builtins, customNames: commands.list().map((c) => c.name) }, warnings);
       // громкость/шаблон применяем к плееру в OBS сразу — SSE-событие доехает до /music
       try { songs?._emit?.('update'); } catch {}
     }
     // прокси (для запросов к YouTube и подобным)
     if (patch.proxy && typeof patch.proxy === 'object') {
       const a = patch.proxy;
-      const cur = settings.proxy;
-      if (a.enabled !== undefined) cur.enabled = Boolean(a.enabled);
-      if (a.url !== undefined) cur.url = String(a.url).trim().slice(0, 200);
-      // SOCKS5 (для модулей и будущего туннелирования)
-      if (a.socksEnabled !== undefined) cur.socksEnabled = Boolean(a.socksEnabled);
-      if (a.socksHost !== undefined) cur.socksHost = String(a.socksHost).trim().slice(0, 100);
-      if (a.socksPort !== undefined) cur.socksPort = Math.max(1, Math.min(65535, Math.round(Number(a.socksPort) || 1080)));
-      if (a.socksUser !== undefined) cur.socksUser = String(a.socksUser).slice(0, 100);
-      if (a.socksPass !== undefined) cur.socksPass = String(a.socksPass).slice(0, 100);
-      // способ подключения: http | socks5 | singbox | xray (пусто/устаревшее = по url)
-      if (a.type !== undefined) cur.type = ['http', 'socks5', 'singbox', 'xray'].includes(a.type) ? a.type : 'http';
-      // локальные ядра: sing-box / Xray-core (+ юрл-подписка)
-      if (a.core !== undefined && a.core !== null && typeof a.core === 'object') {
-        const cc = cur.core ??= {};
-        if (a.core.binaryPath !== undefined) cc.binaryPath = String(a.core.binaryPath).trim().slice(0, 300);
-        if (a.core.subUrl !== undefined) cc.subUrl = String(a.core.subUrl).trim().slice(0, 500);
-        if (a.core.subLink !== undefined) cc.subLink = String(a.core.subLink).trim().slice(0, 2000);
-        if (a.core.subName !== undefined) cc.subName = String(a.core.subName).slice(0, 80);
-      }
-      // MTProto (Telegram-прокси)
-      if (a.mtprotoEnabled !== undefined) cur.mtprotoEnabled = Boolean(a.mtprotoEnabled);
-      if (a.mtprotoHost !== undefined) cur.mtprotoHost = String(a.mtprotoHost).trim().slice(0, 100);
-      if (a.mtprotoPort !== undefined) cur.mtprotoPort = Math.max(1, Math.min(65535, Math.round(Number(a.mtprotoPort) || 443)));
-      if (a.mtprotoSecret !== undefined) cur.mtprotoSecret = String(a.mtprotoSecret).trim().slice(0, 200);
+      mergeProxy(settings.proxy, a);
       // настройки подключения поменялись — (пере)поднять локальное ядро сразу
       if (a.enabled !== undefined || a.type !== undefined || a.core !== undefined) {
         syncProxyCore().catch(() => {});
@@ -1122,17 +975,7 @@ const app = {
     }
     // 💾 автосохранение VOD: подвкладка «💾 Сохранение VOD» (вкл. тумблер сам запускает первый прогон)
     if (patch.vod && typeof patch.vod === 'object') {
-      const a = patch.vod;
-      const cur = settings.vod ??= {};
-      if (a.enabled !== undefined) cur.enabled = Boolean(a.enabled);
-      if (a.channel !== undefined) cur.channel = sanitizeChannel(a.channel);
-      if (a.privacy !== undefined) cur.privacy = sanitizePrivacy(a.privacy);
-      if (a.intervalHours !== undefined) cur.intervalHours = sanitizeIntervalHours(a.intervalHours);
-      if (a.downloadDir !== undefined) cur.downloadDir = String(a.downloadDir).trim().slice(0, 300);
-      if (a.dailyHoursLimit !== undefined) cur.dailyHoursLimit = sanitizeDailyHoursLimit(a.dailyHoursLimit);
-      if (a.deleteAfterUpload !== undefined) cur.deleteAfterUpload = Boolean(a.deleteAfterUpload);
-      if (a.clientId !== undefined) cur.clientId = String(a.clientId).trim().slice(0, 300);
-      if (a.clientSecret !== undefined && String(a.clientSecret ?? '') !== '') cur.clientSecret = String(a.clientSecret).trim().slice(0, 300);
+      mergeVod(settings.vod ??= {}, patch.vod);
       vod.apply(); // таймеры по тумблеру; включение триггерит первую проверку сразу
     }
     saveJson(SETTINGS_FILE, settings);

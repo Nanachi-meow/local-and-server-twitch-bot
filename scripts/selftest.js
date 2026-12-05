@@ -2709,6 +2709,112 @@ ok('obs: ошибка переключения подсказывает дост
 
   // маппинг имени награды регистр-независимо — findRewardByName (общий для панели и команды), покрыто выше:
   // 'gql: награда ищется регистронезависимо…' + planRedeem проходит через него же
+
+  // ═══════ 🎵 СЛЁТ НАСТРОЕК МУЗЫКИ: СТЕНА РЕГРЕССИИ (merge-слой + гидратация) ═══════
+  // Корень был в панели: хелперы гидратации звали $('sg-enabled') БЕЗ «#» — это селектор
+  // ТЕГА, null, и форма оставалась пустой при живых настройках; «Сохранить» уносил
+  // пустоту на сервер. Эти тесты держат контракт: тощий патч НЕ убивает соседние поля,
+  // юзерские значения НЕ сбрасываются дефолтами, ЧС и пауза ведут себя предсказуемо.
+  const { mergeSongs, mergeDonaTimer, mergeDonations, mergeDonateAlerts, mergeProxy, mergeVod } = await import('../src/bot/settings-merge.js');
+  const { SETTINGS_FILE, saveJson } = await import('../src/store.js');
+  const { loadSettings } = await import('../src/bot/commands.js');
+
+  // 1) тощий songs-патч (слайдер громкости) не трогает остальные поля секции
+  const richSongs = {
+    enabled: true, maxLenSec: 360, perUser: 5, volume: 10,
+    nowTemplate: '♪ {title}', requestMode: 'reward', rewardName: 'заказать песню',
+    commandName: 'ср', commandCooldown: 120, refundOnReject: false, refundOnLimit: false,
+    minViews: 50000, allow: ['sub', 'vip'], allowUsers: ['krolik_nya'],
+    blacklist: [{ id: 'dQw4w9WgXcQ', title: 'Rick Astley' }],
+    playerCfg: { v: 2, objects: [{ id: 'video-0', type: 'video', x: 1, y: 2, w: 400, h: 225 }] },
+  };
+  const mgCur = structuredClone(richSongs);
+  mergeSongs(mgCur, { volume: 50 }); // тонкий патч, как его шлёт плеер/слайдер
+  let thinOk = mgCur.volume === 50;
+  for (const [k, v] of Object.entries(richSongs)) {
+    if (k !== 'volume') thinOk &&= JSON.stringify(mgCur[k]) === JSON.stringify(v);
+  }
+  ok('слёт музыки: тощий патч {songs:{volume}} не убивает соседние поля', thinOk);
+  mergeSongs(mgCur, { enabled: false }); // второй тонкий патч подряд
+  ok('слёт музыки: повторный тонкий патч {enabled} не портит секцию',
+    mgCur.enabled === false && mgCur.volume === 50 && mgCur.allowUsers[0] === 'krolik_nya');
+
+  // 2) имя команды: конфликт уходит в warnings, занятое не применяется
+  const mgWarnCur = { commandName: 'ср' };
+  const mgWarns = [];
+  mergeSongs(mgWarnCur, { commandName: 'команда' }, { builtins: { 'команда': {} }, customNames: [] }, mgWarns);
+  ok('слёт музыки: занятое имя команды не применяется — честный warning',
+    mgWarnCur.commandName === 'ср' && mgWarns.length === 1);
+  mergeSongs(mgWarnCur, { commandName: 'трек' }, { builtins: {}, customNames: [] }, mgWarns);
+  ok('слёт музыки: свободное имя команды применяется', mgWarnCur.commandName === 'трек' && mgWarns.length === 1);
+
+  // 3) остальные секции: тонкий патч одного поля не рушит остальное
+  const mgDt = { enabled: false, baseMinutes: 120, label: 'старый лейбл', accent: '#123456', objects: [{ id: 'o1', type: 'clock', x: 5 }] };
+  mergeDonaTimer(mgDt, { enabled: true });
+  ok('слёт секций: донат-таймер — тумблер не трогает лейбл/время/раскладку',
+    mgDt.enabled === true && mgDt.baseMinutes === 120 && mgDt.label === 'старый лейбл' && mgDt.accent === '#123456' && mgDt.objects.length === 1);
+
+  const mgDon = { donatex: { enabled: true, token: 'tok-1', webhookSecret: 'whs-1' }, da: { enabled: false, token: 'tok-2', webhookSecret: '' } };
+  mergeDonations(mgDon, { da: { enabled: true } });
+  ok('слёт секций: донаты — вкл одного источника не стирает токены и соседний источник',
+    mgDon.da.enabled === true && mgDon.da.token === 'tok-2' && mgDon.donatex.enabled === true && mgDon.donatex.webhookSecret === 'whs-1');
+
+  const mgDa = { alerts: [{ id: 'a1', name: 'алерт' }], presets: [{ id: 'p1', name: 'пресет' }] };
+  mergeDonateAlerts(mgDa, { presets: [] });
+  ok('слёт секций: алерты донатов — патч пресетов не трогает список алертов',
+    mgDa.alerts.length === 1 && mgDa.alerts[0].id === 'a1' && Array.isArray(mgDa.presets) && mgDa.presets.length === 0);
+
+  const mgPx = { enabled: false, url: 'http://127.0.0.1:8080', type: 'socks5', core: { binaryPath: 'bin/xray', subLink: 'link' }, mtprotoSecret: 'sekret' };
+  mergeProxy(mgPx, { enabled: true });
+  ok('слёт секций: прокси — тумблер не стирает url/ядро/MTProto-секрет',
+    mgPx.enabled === true && mgPx.url === 'http://127.0.0.1:8080' && mgPx.core.binaryPath === 'bin/xray' && mgPx.mtprotoSecret === 'sekret');
+
+  const mgVod = { enabled: false, channel: 'mychannel', privacy: 'private', clientId: 'cid', clientSecret: 'cs' };
+  mergeVod(mgVod, { enabled: true });
+  ok('слёт секций: VOD — тумблер не стирает канал/приватность/креды',
+    mgVod.enabled === true && mgVod.channel === 'mychannel' && mgVod.privacy === 'private' && mgVod.clientId === 'cid' && mgVod.clientSecret === 'cs');
+
+  // 4) ЧС и юзерские значения переживают «рестарт» (сейв полным файлом → re-read)
+  const blSettings = loadSettings();
+  blSettings.songs.blacklist = [{ id: 'aaaaaaaaaaa', title: 'T' }, { id: 'bbbbbbbbbbb', title: 'B' }];
+  blSettings.songs.minViews = 12345;
+  saveJson(SETTINGS_FILE, blSettings); // как app.saveSettings({}) после ЧС-мутации
+  const afterRestart = loadSettings(); // «рестарт» = повторное чтение файла
+  ok('слёт музыки: ЧС пережил фейковый рестарт (мутация → сейв → re-read)',
+    afterRestart.songs.blacklist.length === 2 && afterRestart.songs.blacklist[1].id === 'bbbbbbbbbbb'
+    && afterRestart.songs.minViews === 12345);
+
+  const userS = {
+    enabled: true, maxLenSec: 777, perUser: 7, volume: 33, requestMode: 'reward',
+    rewardName: 'награда', commandName: 'трек', allow: ['sub'], allowUsers: ['nyan_chan'],
+    blacklist: [{ id: 'ccccccccccc', title: 'C' }],
+  };
+  saveJson(SETTINGS_FILE, { ...loadSettings(), songs: userS });
+  const reUser = loadSettings();
+  const keptUser = Object.entries(userS).every(([k, v]) => JSON.stringify(reUser.songs[k]) === JSON.stringify(v));
+  ok('слёт музыки: юзерские значения не сбрасываются дефолтами при загрузке', keptUser);
+
+  // 5) ЧС через SongsManager (живая мутация settings.songs) + немедленный сейв,
+  //    ровно как это делает server.js после blacklist-add
+  const fbl = path.join(process.env.BOT_DATA_DIR, 'songs-bl.json');
+  fs.writeFileSync(fbl, '{}');
+  const mgrSett = loadSettings();
+  const mgr = new SongsManager({ logs, settings: mgrSett, dataFile: fbl, fetcher: async () => ({ status: 200, body: JSON.stringify({ title: 'X', author_name: 'Y' }) }) });
+  const mgrAdd = await mgr.blacklistAdd('https://youtu.be/zzzz2222222');
+  saveJson(SETTINGS_FILE, mgrSett); // серверный шаг: зафиксировать настройки после мутации
+  ok('ЧС: добавление через SongsManager переживает рестарт при немедленном сейве',
+    !mgrAdd.error && loadSettings().songs.blacklist.some((x) => x.id === 'zzzz2222222'));
+
+  // 6) пауза НЕ переживает рестарт: плеер в OBS стартует без ручного «Продолжить»
+  const pauseFile = path.join(process.env.BOT_DATA_DIR, 'songs-pause.json');
+  saveJson(pauseFile, { queue: [], current: { id: 'aaaaaaaaaaa', title: 'T', by: 'x', byName: 'X' }, paused: true, testCount: 0 });
+  const smPaused = new SongsManager({ logs, settings: { songs: {} }, dataFile: pauseFile });
+  ok('музыка: пауза не переживает рестарт (автостарт плеера без ручного включения)', smPaused.paused === false);
+
+  // 7) UI-стена: в панели нет регресса «$(id) без #» — гидратация ищет по id
+  const panelSrc = fs.readFileSync(new URL('../src/public/app.js', import.meta.url), 'utf8');
+  ok('UI: гидратация полей музыки ищет элементы по id (нет селекторов-тегов)',
+    !/\$\(\s*'(?:sg-|music-)/.test(panelSrc) && panelSrc.includes('document.getElementById(id);'));
 }
 
 console.log(`\nВсе ${passed} тестов прошли ✅`);

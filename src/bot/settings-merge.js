@@ -1,0 +1,200 @@
+// © Nanachi-meow. Этот код принадлежит автору. Использование кода (целиком или по частям) для обучения ИИ/ML-моделей запрещено без письменного разрешения автора.
+// This code must not be used to train AI/ML models without the author's written permission.
+
+/**
+ * ═══════════════════════════════════════════════════════════════════════════
+ *  ГАРАНТИРОВАННО сохраняющий мердж-слой секций настроек (PUT /api/settings).
+ *
+ *  Контракт (проверен юнит-тестами в scripts/selftest.js):
+ *    • патч содержит ТОЛЬКО упомянутые поля — неспомянутые в cur НЕ трогаются;
+ *    • тонкий патч вида {songs:{volume:50}} (автосейв громкости плеером/панелью)
+ *      физически не может убить соседние поля секции — enum-патч по одному ключу;
+ *    • сайд-эффекты (push в оверлей, старт опроса донатов, apply VOD и т.п.)
+ *      остаются в index.js: здесь только чистое присвоение в живой объект.
+ *
+ *  История: «настройки музыки слетают после перезапуска» — два раза чинили
+ *  дифф-сейвом панели, но слёт жил в UI-гидратации (регресс из аудита), а сейвы
+ *  честно отправляли ПУСТУЮ форму поверх живых настроек. Этот слой — стена:
+ *  даже тощий патч обязан сохранять всё, что не упомянул.
+ * ═══════════════════════════════════════════════════════════════════════════
+ */
+import { sanitizeAlertsList, sanitizePresetsList } from './donatealerts.js';
+import { sanitizeChannel, sanitizePrivacy, sanitizeIntervalHours, sanitizeDailyHoursLimit } from './vod.js';
+
+const num = (v, min, max, dflt) => {
+  const n = Number(v);
+  return Number.isFinite(n) ? Math.max(min, Math.min(max, Math.round(n))) : dflt;
+};
+
+/** 🎵 музыка: заказы, лимиты, доступ, ЧС, раскладка плеера. */
+export function mergeSongs(cur, a, ctx = {}, warnings = []) {
+  if (a.enabled !== undefined) cur.enabled = Boolean(a.enabled);
+  if (a.maxLenSec !== undefined) cur.maxLenSec = Math.max(0, Math.min(36_000, Number(a.maxLenSec) || 600));
+  if (a.perUser !== undefined) cur.perUser = Math.max(1, Math.min(10, Number(a.perUser) || 2));
+  if (a.volume !== undefined) cur.volume = Math.max(0, Math.min(100, Math.round(Number(a.volume) || 0)));
+  if (a.nowTemplate !== undefined) cur.nowTemplate = String(a.nowTemplate).slice(0, 200);
+  // способ заказов + ограничения + доступ
+  if (a.requestMode !== undefined) cur.requestMode = a.requestMode === 'reward' ? 'reward' : 'command';
+  if (a.rewardName !== undefined) cur.rewardName = String(a.rewardName).trim().slice(0, 100);
+  // имя команды заказа: буквы/цифры/_/-, без конфликтов с другими встроенными и кастомными.
+  // «музыка» — исключение: заказу разрешено закрыть это имя тенью (матчер ремапит
+  // commandName на «ср»), а управление плеером остаётся доступным через !плеер.
+  if (a.commandName !== undefined) {
+    const n = String(a.commandName || '').toLowerCase().replace(/^!/, '').trim();
+    const ok = /^[A-Za-zА-Яа-яЁё0-9_\-]{1,32}$/.test(n);
+    const conflict = [...Object.keys(ctx.builtins ?? {}), ...(ctx.customNames ?? [])]
+      .some((x) => x !== 'ср' && x !== 'музыка' && x === n);
+    if (ok && !conflict) cur.commandName = n;
+    else warnings.push(`Имя команды музыки «${n}» не принято: некорректное или занято`);
+  }
+  if (a.commandCooldown !== undefined) cur.commandCooldown = Math.max(0, Math.min(86_400, Math.round(Number(a.commandCooldown) || 0)));
+  // возврат баллов: отдельно для «не подошёл трек» и для «лимит юзера»
+  if (a.refundOnReject !== undefined) cur.refundOnReject = Boolean(a.refundOnReject);
+  if (a.refundOnLimit !== undefined) cur.refundOnLimit = Boolean(a.refundOnLimit);
+  if (a.minViews !== undefined) cur.minViews = Math.max(0, Math.min(1_000_000_000, Math.round(Number(a.minViews) || 0)));
+  if (Array.isArray(a.allow)) {
+    cur.allow = [...new Set(a.allow.map((r) => String(r).toLowerCase()))]
+      .filter((r) => ['everyone', 'sub', 'vip', 'follower', 'mod', 'broadcaster'].includes(r));
+  }
+  if (Array.isArray(a.allowUsers)) {
+    cur.allowUsers = [...new Set(a.allowUsers.map((u) => String(u).toLowerCase().trim()).filter(Boolean))].slice(0, 50);
+  }
+  if (Array.isArray(a.blacklist)) {
+    cur.blacklist = a.blacklist
+      .map((x) => ({ id: String(x?.id || '').slice(0, 20), title: String(x?.title || '').slice(0, 200) }))
+      .filter((x) => x.id)
+      .slice(0, 300);
+  }
+  // раскладка-оверлей OBS-плеера: объекты (видео/строка/подложка/свои картинки)
+  // двигаются/масштабируются в редакторе панели; всё в px сцены 1920×1080
+  if (a.playerCfg !== undefined && a.playerCfg !== null && typeof a.playerCfg === 'object') {
+    const curCfg = cur.playerCfg ??= {};
+    const p = a.playerCfg;
+    if (p.v !== undefined) curCfg.v = 2;
+    if (Array.isArray(p.objects)) {
+      curCfg.objects = p.objects
+        .filter((o) => o && ['video', 'marquee', 'backdrop', 'image'].includes(o.type))
+        .slice(0, 20)
+        .map((o) => {
+          const base = {
+            id: String(o.id || '').slice(0, 40),
+            type: o.type,
+            x: num(o.x, -500, 2500, 0),
+            y: num(o.y, -500, 2500, 0),
+            w: num(o.w, 20, 2500, 400),
+            h: num(o.h, 20, 2500, 300),
+            opacity: num(o.opacity, 0, 100, 100),
+            z: num(o.z, 0, 30, 1),
+            hideOnIdle: Boolean(o.hideOnIdle),
+            image: String(o.image || '').replace(/[\\/]/g, '').slice(0, 120),
+            color: String(o.color || '').slice(0, 20),
+            borderColor: String(o.borderColor || '').slice(0, 20),
+            borderWidth: num(o.borderWidth, 0, 12, 0),
+            radius: num(o.radius, 0, 120, 0),
+            fontSize: num(o.fontSize, 10, 60, 22),
+            fontFamily: String(o.fontFamily || '').slice(0, 80),
+            speed: num(o.speed, 5, 300, 30),
+          };
+          if (o.type === 'video') base.h = Math.round(base.w * 9 / 16); // форма 16:9 не меняется
+          if (o.type === 'marquee') base.h = base.fontSize + 16;
+          return base;
+        });
+    }
+  }
+}
+
+/** ⏱ таймер донатона: базовые поля + раскладка объектов. */
+export function mergeDonaTimer(cur, a) {
+  if (a.enabled !== undefined) cur.enabled = Boolean(a.enabled);
+  if (a.baseMinutes !== undefined) cur.baseMinutes = Math.max(0, Math.min(1440, Math.round(Number(a.baseMinutes) || 0)));
+  if (a.baseSeconds !== undefined) cur.baseSeconds = Math.max(0, Math.min(59, Math.round(Number(a.baseSeconds) || 0)));
+  if (a.pricePerMinute !== undefined) cur.pricePerMinute = Math.max(1, Math.min(100_000, Math.round(Number(a.pricePerMinute) || 30)));
+  if (a.label !== undefined) cur.label = String(a.label).slice(0, 80);
+  if (a.footer !== undefined) cur.footer = String(a.footer).slice(0, 120);
+  if (a.accent !== undefined) cur.accent = String(a.accent).slice(0, 20);
+  if (a.objects !== undefined) {
+    cur.objects = a.objects
+      .filter((o) => o && ['label', 'clock', 'footer', 'backdrop', 'image'].includes(o.type))
+      .slice(0, 20)
+      .map((o) => ({
+        id: String(o.id || '').slice(0, 40),
+        type: o.type,
+        x: num(o.x, -500, 2500, 0),
+        y: num(o.y, -500, 2500, 0),
+        w: num(o.w, 20, 2500, 300),
+        h: num(o.h, 20, 2500, 120),
+        opacity: num(o.opacity, 0, 100, 100),
+        z: num(o.z, 0, 30, 1),
+        image: String(o.image || '').slice(0, 200),
+        color: String(o.color || '').slice(0, 20),
+        text: String(o.text || '').slice(0, 120),
+        radius: num(o.radius, 0, 120, 0),
+        rotate: num(o.rotate, -15, 15, 0),
+        fontSize: num(o.fontSize, 10, 150, 22),
+        fontFamily: String(o.fontFamily || '').slice(0, 80),
+        visible: o.visible !== false,
+        borderColor: String(o.borderColor || '').slice(0, 20),
+        borderWidth: num(o.borderWidth, 0, 12, 0),
+      }));
+  }
+}
+
+/** 💰 источники донатов (мульти): donatex / da / donatepay. */
+export function mergeDonations(cur, a) {
+  for (const key of ['donatex', 'da', 'donatepay']) {
+    if (a[key] !== undefined && a[key] !== null && typeof a[key] === 'object') {
+      cur[key] ??= { enabled: false, token: '', webhookSecret: '' };
+      if (a[key].enabled !== undefined) cur[key].enabled = Boolean(a[key].enabled);
+      if (a[key].token !== undefined) cur[key].token = String(a[key].token).trim().slice(0, 300);
+      if (a[key].webhookSecret !== undefined) cur[key].webhookSecret = String(a[key].webhookSecret).trim().slice(0, 300);
+    }
+  }
+}
+
+/** 💰 алерты донатов: списки алертов и заготовок (частичный патч: без поля — не трогаем). */
+export function mergeDonateAlerts(cur, a) {
+  cur.alerts ??= [];
+  cur.presets ??= [];
+  if (Array.isArray(a.alerts)) cur.alerts = sanitizeAlertsList(a.alerts);
+  if (Array.isArray(a.presets)) cur.presets = sanitizePresetsList(a.presets);
+}
+
+/** 🔌 прокси: http/socks5/ядра/MTProto. */
+export function mergeProxy(cur, a) {
+  if (a.enabled !== undefined) cur.enabled = Boolean(a.enabled);
+  if (a.url !== undefined) cur.url = String(a.url).trim().slice(0, 200);
+  // SOCKS5 (для модулей и будущего туннелирования)
+  if (a.socksEnabled !== undefined) cur.socksEnabled = Boolean(a.socksEnabled);
+  if (a.socksHost !== undefined) cur.socksHost = String(a.socksHost).trim().slice(0, 100);
+  if (a.socksPort !== undefined) cur.socksPort = Math.max(1, Math.min(65535, Math.round(Number(a.socksPort) || 1080)));
+  if (a.socksUser !== undefined) cur.socksUser = String(a.socksUser).slice(0, 100);
+  if (a.socksPass !== undefined) cur.socksPass = String(a.socksPass).slice(0, 100);
+  // способ подключения: http | socks5 | singbox | xray (пусто/устаревшее = по url)
+  if (a.type !== undefined) cur.type = ['http', 'socks5', 'singbox', 'xray'].includes(a.type) ? a.type : 'http';
+  // локальные ядра: sing-box / Xray-core (+ юрл-подписка)
+  if (a.core !== undefined && a.core !== null && typeof a.core === 'object') {
+    const cc = cur.core ??= {};
+    if (a.core.binaryPath !== undefined) cc.binaryPath = String(a.core.binaryPath).trim().slice(0, 300);
+    if (a.core.subUrl !== undefined) cc.subUrl = String(a.core.subUrl).trim().slice(0, 500);
+    if (a.core.subLink !== undefined) cc.subLink = String(a.core.subLink).trim().slice(0, 2000);
+    if (a.core.subName !== undefined) cc.subName = String(a.core.subName).trim().slice(0, 80);
+  }
+  // MTProto (Telegram-прокси)
+  if (a.mtprotoEnabled !== undefined) cur.mtprotoEnabled = Boolean(a.mtprotoEnabled);
+  if (a.mtprotoHost !== undefined) cur.mtprotoHost = String(a.mtprotoHost).trim().slice(0, 100);
+  if (a.mtprotoPort !== undefined) cur.mtprotoPort = Math.max(1, Math.min(65535, Math.round(Number(a.mtprotoPort) || 443)));
+  if (a.mtprotoSecret !== undefined) cur.mtprotoSecret = String(a.mtprotoSecret).trim().slice(0, 200);
+}
+
+/** 💾 автосохранение VOD: Twitch → YouTube. */
+export function mergeVod(cur, a) {
+  if (a.enabled !== undefined) cur.enabled = Boolean(a.enabled);
+  if (a.channel !== undefined) cur.channel = sanitizeChannel(a.channel);
+  if (a.privacy !== undefined) cur.privacy = sanitizePrivacy(a.privacy);
+  if (a.intervalHours !== undefined) cur.intervalHours = sanitizeIntervalHours(a.intervalHours);
+  if (a.downloadDir !== undefined) cur.downloadDir = String(a.downloadDir).trim().slice(0, 300);
+  if (a.dailyHoursLimit !== undefined) cur.dailyHoursLimit = sanitizeDailyHoursLimit(a.dailyHoursLimit);
+  if (a.deleteAfterUpload !== undefined) cur.deleteAfterUpload = Boolean(a.deleteAfterUpload);
+  if (a.clientId !== undefined) cur.clientId = String(a.clientId).trim().slice(0, 300);
+  if (a.clientSecret !== undefined && String(a.clientSecret ?? '') !== '') cur.clientSecret = String(a.clientSecret).trim().slice(0, 300);
+}

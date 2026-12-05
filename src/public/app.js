@@ -93,7 +93,12 @@ $$('.tab').forEach((btn) => {
     // вкладка была скрыта — превью раскладки музыки рисовалось с нулевой шириной; перерисуем
     // 🤖 баллы канала Twitch: грузим один раз при первом открытии дашборда (не в poll())
     if (btn.dataset.tab === 'dashboard') requestAnimationFrame(() => loadBotPoints());
-    if (btn.dataset.tab === 'songs') requestAnimationFrame(() => { plpEngine.rerender(); });
+    if (btn.dataset.tab === 'songs') {
+      requestAnimationFrame(() => { plpEngine.rerender(); });
+      // форма музыки ещё не гидратирована (бот лежал при старте панели) — не ждем
+      // очередного тика ретрая: тянем сразу, как только вкладку открыли руками
+      if (sgSvcDown) setTimeout(bootSongsTab, 0);
+    }
     if (btn.dataset.tab === 'autoso') requestAnimationFrame(() => { asoEngine.rerender(); });
     if (btn.dataset.tab === 'overlay') requestAnimationFrame(() => { wodEngine.rerender(); whEdLoad(whOverlay); });
   });
@@ -4166,7 +4171,22 @@ function __sgApplyState(st) {
   $('#sg-current').innerHTML = st.current
     ? `▶ <b>${esc(st.current.title)}</b> — заказал ${esc(st.current.byName || st.current.by)}${st.paused ? ' · <b>на паузе</b>' : ''}`
     : 'Ничего не играет';
-  $('#sg-body').innerHTML = (st.queue ?? []).map((song, i) => `
+  // очередь: текущий трек — первой строкой с пометкой «сейчас играет» (его нельзя
+  // «убрать из очереди» — есть Скип), следующие — с позициями, как их называют
+  // заказы в чате («в очереди на 1-м месте»), чтобы панель и чат не спорили
+  const rows = [];
+  if (st.current) {
+    rows.push(`
+    <tr class="sg-now-row" title="сейчас играет">
+      <td>▶</td>
+      <td class="cellresp"><span class="sg-title-link" data-id="${esc(st.current.id)}" title="клик — скопировать ссылку">${esc(st.current.title)}</span></td>
+      <td class="cellname">${esc(st.current.byName || st.current.by)}</td>
+      <td>
+        <button class="act ghost sg-bl" data-id="${esc(st.current.id)}" data-title="${esc(st.current.title)}" title="в чёрный список (и скипнуть)">🚫</button>
+      </td>
+    </tr>`);
+  }
+  rows.push(...(st.queue ?? []).map((song, i) => `
     <tr data-index="${i}">
       <td>${i + 1}</td>
       <td class="cellresp"><span class="sg-title-link" data-id="${esc(song.id)}" title="клик — скопировать ссылку">${esc(song.title)}</span></td>
@@ -4175,7 +4195,9 @@ function __sgApplyState(st) {
         <button class="act ghost sg-bl" data-id="${esc(song.id)}" data-title="${esc(song.title)}" title="в чёрный список (и убрать из очереди)">🚫</button>
         <button class="act ghost sg-remove" title="убрать из очереди">🗑</button>
       </td>
-    </tr>`).join('') || '<tr><td colspan="4" class="hint">Очередь пуста</td></tr>';
+    </tr>`));
+  $('#sg-body').innerHTML = rows.join('')
+    || '<tr><td colspan="4" class="hint">Очередь пуста — закажи трек или жми «🧪 Тест плеера»</td></tr>';
 
   // кнопка паузы меняет вид: играет → «⏸ Пауза» (ghost), на паузе → «▶ Продолжить» (акцент)
   const toggle = $('#sg-toggle');
@@ -4235,40 +4257,72 @@ function sgPlayTest(ev) {
   } catch {}
 }
 
+// ссылка плеера OBS не зависит от API — рисуем сразу при старте и из любой
+// загрузки: пустое поле «ссылка для встраивания» = бот недоступен в момент,
+// но адрес-то известен всегда (origin не меняется от здоровья сервера)
+function sgPaintPlayerUrl() {
+  const url = `${location.origin}/music`;
+  const set = (id, prop, v) => { const e = document.getElementById(id); if (e) e[prop] = v; };
+  set('music-url', 'textContent', url);
+  set('music-url-field', 'value', url);
+  set('music-open', 'href', url);
+}
+sgPaintPlayerUrl();
+
+// режим «сервер недоступен»: панель затемняет форму музыки и честно пишет,
+// что поля догрузятся сами — вместо пугающих ПУСТЫХ полей («настройки слетели?!»)
+let sgSvcDown = false;
+function sgSetSvcDown(v) {
+  sgSvcDown = Boolean(v);
+  const pane = document.getElementById('tab-songs');
+  const hint = document.getElementById('sg-svc-hint');
+  if (pane) pane.classList.toggle('svc-down', sgSvcDown);
+  if (hint) hint.classList.toggle('hidden', !sgSvcDown);
+}
+
 async function loadSongsTab() {
   const st = await api('/api/songs');
   const s = (await api('/api/settings')).songs ?? {};
-  // прямые присваивания — тоже нул-гарды: одно отсутствующее поле не роняет вкладку
-  const el = (id) => $(id);
-  const set = (id, prop, v) => { const e = el(id); if (e) e[prop] = v; };
-  set('music-url', 'textContent', `${location.origin}/music`);
-  set('music-url-field', 'value', `${location.origin}/music`);
-  set('music-open', 'href', `${location.origin}/music`);
-  // все поля — под focus-гардами: очередь/чс дергают эту загрузку прямо во время
-  // редактирования правил, нельзя затирать то, что юзер печатает прямо сейчас.
-  // null-guard: отсутствующее поле (кеш-микс старого HTML) не должно ронять всю вкладку
-  const val = (id, v) => { const el = $(id); if (el && document.activeElement?.id !== id) el.value = v; };
-  const chk = (id, v) => { const el = $(id); if (el && document.activeElement?.id !== id) el.checked = v; };
-  chk('sg-enabled', Boolean(s.enabled));
+  sgPaintPlayerUrl();
+  // ЗАПОЛНЕНИЕ ПО id — getElementById, не CSS-селектор. Регресс, который дважды
+  // чинили вслепую: хелперы звали доллар-хелпер с голым 'sg-enabled' (без «#») —
+  // это селектор ТЕГА, null, и молчаливый no-op. Форма оставалась ПУСТОЙ при живых
+  // настройках, а «Сохранить» честно уносил пустоту на сервер поверх живых значений.
+  // Теперь: 1) элементы ищем по id; 2) каждое присвоение проверяется read-back'ом —
+  // если значение не легло, гидратация СЧИТАЕТСЯ НЕСОСТОЯВШЕЙСЯ и сейвы
+  // остаются заблокированными (sgHydrated=false), пока форма не оживёт.
+  const issues = [];
+  const fill = (id, prop, v) => {
+    const e = document.getElementById(id);
+    if (!e) { issues.push(`${id}: элемента нет`); return; }
+    if (document.activeElement?.id === id) return; // юзер печатает/тянет — не затираем
+    e[prop] = v;
+    if (String(e[prop]) !== String(v)) issues.push(`${id}: значение не легло`);
+  };
+  fill('sg-enabled', 'checked', Boolean(s.enabled));
   // длина — в минутах в панели, в секундах на сервере
-  val('sg-maxlen-min', Math.round((s.maxLenSec ?? 600) / 60));
-  val('sg-minviews', s.minViews ?? 0);
-  val('sg-template', s.nowTemplate ?? '♪ {title} — заказал {by}');
+  fill('sg-maxlen-min', 'value', Math.round((s.maxLenSec ?? 600) / 60));
+  fill('sg-minviews', 'value', String(s.minViews ?? 0));
+  fill('sg-template', 'value', String(s.nowTemplate ?? '♪ {title} — заказал {by}'));
   // правила заказов
-  val('sg-mode', s.requestMode ?? 'command');
-  val('sg-reward-name', s.rewardName ?? '');
-  val('sg-cmdname', s.commandName ?? 'ср');
-  chk('sg-refund-reject', s.refundOnReject !== false);
-  chk('sg-refund-limit', s.refundOnLimit !== false);
-  val('sg-cd', Math.round((s.commandCooldown ?? 0) / 60));
-  val('sg-peruser', s.perUser ?? 2);
-  val('sg-allowusers', (s.allowUsers ?? []).join(', '));
+  fill('sg-mode', 'value', String(s.requestMode ?? 'command'));
+  fill('sg-reward-name', 'value', String(s.rewardName ?? ''));
+  fill('sg-cmdname', 'value', String(s.commandName ?? 'ср'));
+  fill('sg-refund-reject', 'checked', s.refundOnReject !== false);
+  fill('sg-refund-limit', 'checked', s.refundOnLimit !== false);
+  fill('sg-cd', 'value', String(Math.round((s.commandCooldown ?? 0) / 60)));
+  fill('sg-peruser', 'value', String(s.perUser ?? 2));
+  fill('sg-allowusers', 'value', (s.allowUsers ?? []).join(', '));
   document.querySelectorAll('.sg-role').forEach((cb) => { if (document.activeElement !== cb) cb.checked = (s.allow ?? []).includes(cb.value); });
+  // не всё легло в форму — считаем гидрацию не состоявшейся: сейвы запрещены,
+  // boot-retry продолжит попытки (никаких тихих полупустых форм)
+  if (issues.length) throw new Error(`поля музыки не приняли значения: ${issues.join('; ')}`);
   sgSyncModeRows();
   renderBlacklist(s.blacklist ?? []);
   plpLoad(s.playerCfg, st);
   __sgApplyState(st);
   sgHydrated = true; // форма заполнена с сервера — сейвы разрешены
+  sgSetSvcDown(false);
 }
 
 /** видимость полей зависит от способа заказов: награда — имя, команда — кулдаун */
@@ -5488,16 +5542,23 @@ loadSettings().catch(() => {});
 loadModules().catch(() => {});
 loadOverlaySettings().catch(() => {});
 // загрузка вкладки музыки на старте панели: бот может быть в рестарте (секунды между
-// «убит» и «поднят») — не требуем F5, дожимаем в фоне с ретраями
+// «убит» и «поднят») — не требуем F5, дожимаем в фоне с ретраями. Первые 30 попыток
+// — раз в 5с, дальше раз в 15с, но БЕЗ предела: рестарт бота (хоть на минуту) не
+// должен оставлять вкладку мёртвой — как только сервер ответит, поля заполнятся сами
 let sgBootTries = 0;
 const bootSongsTab = async () => {
   try {
     await loadSongsTab();
+    sgBootTries = 0;
   } catch (e) {
     sgBootTries++;
     console.error('loadSongsTab:', e); // стек — и единственный след, если это не сеть
-    if (sgBootTries === 1) toast('Бот не отвечает — настройки музыки догрузятся сами, когда он поднимется', true);
-    if (sgBootTries < 30) setTimeout(bootSongsTab, 5000);
+    if (sgBootTries === 1) {
+      toast('Бот не отвечает — вкладка музыки ждёт его и заполнится сама', true);
+      sgSetSvcDown(true); // затемнение + пояснение вместо пустых полей
+    }
+    if (sgBootTries === 30) toast('Бот всё ещё не отвечает — продолжаю ждать его в фоне', true);
+    setTimeout(bootSongsTab, sgBootTries <= 30 ? 5000 : 15000);
   }
 };
 bootSongsTab();
