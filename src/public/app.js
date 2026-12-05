@@ -4076,14 +4076,7 @@ function dtRender(st) {
   if (document.activeElement?.id !== 'dt-label') $('#dt-label').value = cfg.label ?? 'стрим закончится через';
   if (document.activeElement?.id !== 'dt-footer') $('#dt-footer').value = cfg.footer ?? 'продлить стрим: 30₽ за минуту';
   if (document.activeElement?.id !== 'dt-accent') $('#dt-accent').value = cfg.accent ?? '#ff5a4d';
-  // источники: токены и webhook-секреты (password-поля не перезаписываем, пока юзер печатает)
-  const don = window.__settings?.donations ?? {};
-  if (document.activeElement?.id !== 'dt-donatex-token') $('#dt-donatex-token').value = don.donatex?.token ?? '';
-  if (document.activeElement?.id !== 'dt-donatex-wh') $('#dt-donatex-wh').value = don.donatex?.webhookSecret ?? '';
-  if (document.activeElement?.id !== 'dt-da-token') $('#dt-da-token').value = don.da?.token ?? '';
-  if (document.activeElement?.id !== 'dt-da-wh') $('#dt-da-wh').value = don.da?.webhookSecret ?? '';
-  if (document.activeElement?.id !== 'dt-dpay-token') $('#dt-dpay-token').value = don.donatepay?.token ?? '';
-  if (document.activeElement?.id !== 'dt-dpay-wh') $('#dt-dpay-wh').value = don.donatepay?.webhookSecret ?? '';
+  // (источники донатов переехали: Настройки → «💰 Донаты», сюда больше не входят)
   const h = Math.floor((dt.secondsLeft ?? 0) / 3600);
   const m = Math.floor(((dt.secondsLeft ?? 0) % 3600) / 60);
   const s = (dt.secondsLeft ?? 0) % 60;
@@ -4121,19 +4114,73 @@ $('#dt-enabled').addEventListener('change', async () => {
   } catch (e) { toast(e.message, true); }
 });
 
-// источники
-$('#dt-src-save').addEventListener('click', async () => {
-  try {
-    await putSettings({
-      donations: {
-        donatex: { enabled: $('#dt-donatex-on').checked, token: $('#dt-donatex-token').value.trim(), webhookSecret: $('#dt-donatex-wh').value.trim() },
-        da: { enabled: $('#dt-da-on').checked, token: $('#dt-da-token').value.trim(), webhookSecret: $('#dt-da-wh').value.trim() },
-        donatepay: { enabled: $('#dt-dpay-on').checked, token: $('#dt-dpay-token').value.trim(), webhookSecret: $('#dt-dpay-wh').value.trim() },
-      },
-    });
-    toast('Источники донатов сохранены 💰');
-  } catch (e) { toast(e.message, true); }
-});
+// ---------- 💰 донат-сервисы: панель (Настройки → подвкладка «💰 Донаты») ----------
+// Карточки источников перенесены сюда из секции таймера донатона: ключи настроек
+// те же settings.donations.{donatex,da,donatepay}, таймер остался чисто про время.
+
+const DN_SOURCES = [
+  { key: 'donatex', id: 'dn-donatex', name: 'DonateX' },
+  { key: 'da', id: 'dn-da', name: 'DonationAlerts' },
+  { key: 'donatepay', id: 'dn-dpay', name: 'DonatePay' },
+];
+
+let dnHydrated = false; // карточки заполнены с сервера — сейвить пустые нельзя (как vodHydrated)
+
+/** Загрузка карточек с сервера: при старте панели и после сохранения.
+ *  Фокус-гарды password-полей: пока юзер печатает, его ввод не перезаписываем. */
+async function loadDonateSources() {
+  const don = ((await api('/api/settings')).donations ?? {});
+  for (const s of DN_SOURCES) {
+    const src = don[s.key] ?? {};
+    const onEl = $(`#${s.id}-on`);
+    if (onEl && document.activeElement?.id !== `${s.id}-on`) onEl.checked = src.enabled === true;
+    const tokEl = $(`#${s.id}-token`);
+    if (tokEl && document.activeElement?.id !== `${s.id}-token`) tokEl.value = src.token ?? '';
+    const whEl = $(`#${s.id}-wh`);
+    if (whEl && document.activeElement?.id !== `${s.id}-wh`) whEl.value = src.webhookSecret ?? '';
+  }
+  dnHydrated = true;
+}
+
+// адрес приёма вебхуков: тот же роут, что ловит server.js (?source= — ключ настроек)
+for (const s of DN_SOURCES) {
+  $(`#${s.id}-url`).value = `${location.origin}/api/webhooks/donations?source=${s.key}`;
+
+  $(`#${s.id}-copy`).addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText($(`#${s.id}-url`).value); toast('Webhook URL скопирован ✅ — вставь его в кабинет сервиса'); }
+    catch { $(`#${s.id}-url`).select(); toast('Выделила поле — Ctrl+C', true); }
+  });
+
+  // сохранение ТОЛЬКО своей карточки: сервер мержит по ключу, остальные сервисы не трогаем
+  $(`#${s.id}-save`).addEventListener('click', async () => {
+    if (!dnHydrated) { toast('Настройки ещё грузятся — секунду', true); return; }
+    try {
+      await putSettings({
+        donations: {
+          [s.key]: {
+            enabled: $(`#${s.id}-on`).checked,
+            token: $(`#${s.id}-token`).value.trim(),
+            webhookSecret: $(`#${s.id}-wh`).value.trim(),
+          },
+        },
+      });
+      toast(`${s.name} сохранён 💰`);
+      loadDonateSources().catch(() => {});
+    } catch (e) { toast(e.message, true); }
+  });
+
+  // 🔌 ручная проверка: один запрос к API сервиса, ответ — в hint под карточкой
+  $(`#${s.id}-test`).addEventListener('click', async () => {
+    const status = $(`#${s.id}-status`);
+    status.textContent = 'проверяю…';
+    try {
+      const r = await api('/api/actions/donatsrctest', { method: 'POST', body: JSON.stringify({ source: s.key }) });
+      status.textContent = `✅ ${r.text}`;
+    } catch (e) {
+      status.textContent = `❌ ${e.message}`;
+    }
+  });
+}
 
 // вручную: ±минуты и донат
 $('#dt-set-btn').addEventListener('click', async () => {
@@ -6544,6 +6591,7 @@ const bootSongsTab = async () => {
 bootSongsTab();
 loadProxySettings().catch(() => {});
 loadVodSettings().catch(() => {});
+loadDonateSources().catch(() => {});
 loadQuotes().catch(() => {});
 // 🤖 дашборд открыт уже при загрузке (вкладка по умолчанию) — зарядим баланс бота
 if ($('#tab-dashboard').classList.contains('active')) requestAnimationFrame(() => loadBotPoints());

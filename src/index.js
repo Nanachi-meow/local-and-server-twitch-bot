@@ -1290,6 +1290,11 @@ const app = {
       case 'donatimeradd': { // ±минуты вручную (body.min — можно отрицательные)
         return app.donaTimer.addManualSec(Math.round((Number(body?.min ?? 0)) * 60));
       }
+      case 'donatsrctest': { // 🔌 проверка одного источника донатов (Настройки → 💰 Донаты): один запрос, без зачисления
+        const r = await app.donaTimer.testSource(String(body?.source ?? ''));
+        if (r?.error) { const e = new Error(r.error); e.status = 400; throw e; }
+        return { source: String(body?.source ?? ''), text: r.text };
+      }
       case 'donatimerset': { // установить оставшееся время ровно body.sec сек (поля ч/мин/сек панели)
         return app.donaTimer.setRemainingSec(Number(body?.sec ?? 0));
       }

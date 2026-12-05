@@ -75,6 +75,49 @@ export function parseDonationTime(v) {
   return null;
 }
 
+/** Канонические источники: ключ настроек → человекочитаемое имя. */
+const DONATION_SOURCE_TITLES = Object.freeze({ donatex: 'DonateX', da: 'DonationAlerts', donatepay: 'DonatePay' });
+export { DONATION_SOURCE_TITLES };
+
+/** Маршрут приёма вебхуков (server.js вешает на него POST — константа одна на двоих). */
+export const DONATION_WEBHOOK_PATH = '/api/webhooks/donations';
+
+/**
+ * Полный адрес вебхука для кабинета сервиса: origin + роут + ?source=<ключ>.
+ * null — если источник неизвестен. Хвостовые слэши origin не удваиваются.
+ */
+export function donationWebhookUrl(origin, source) {
+  const key = String(source ?? '').toLowerCase();
+  if (!DONATION_SOURCE_TITLES[key]) return null;
+  return `${String(origin ?? '').replace(/\/+$/, '')}${DONATION_WEBHOOK_PATH}?source=${key}`;
+}
+
+/** «T минут назад» для вывески проверки источника: 0 → «только что», дальше мин/ч/дни. */
+function agoText(atMs) {
+  const min = Math.max(0, Math.floor((Date.now() - atMs) / 60_000));
+  if (!min) return 'только что';
+  if (min < 60) return `${min} мин назад`;
+  const h = Math.floor(min / 60);
+  if (h < 24) return `${h} ч назад`;
+  return `${Math.floor(h / 24)} дн назад`;
+}
+
+/** Ошибка опроса источника → человеческий текст для панели (токен / лимит / сервис / сеть). */
+export function humanizeSourceError(sourceTitle, e) {
+  const msg = String(e?.message ?? e ?? '');
+  const m = /HTTP (\d{3})/.exec(msg);
+  if (m) {
+    const code = Number(m[1]);
+    if (code === 401 || code === 403) return `${sourceTitle}: токен отклонён (HTTP ${code}) — проверь, что скопирован целиком и не истёк`;
+    if (code === 429) return `${sourceTitle}: сервис просит притормозить (HTTP 429) — попробуй через минуту`;
+    return `${sourceTitle}: сервис ответил ошибкой HTTP ${code}`;
+  }
+  if (e instanceof TypeError || /fetch|network|ENOTFOUND|ECONNRESET|EAI_AGAIN|ETIMEDOUT|ECONNREFUSED/i.test(msg)) {
+    return `${sourceTitle}: не удалось соединиться с сервисом — проверь сеть или прокси`;
+  }
+  return `${sourceTitle}: ${msg || 'непонятная ошибка'}`;
+}
+
 export class DonaTimer {
   constructor({ logs, settings, live, fetcher = globalThis.fetch?.bind(globalThis) } = {}) {
     this.logs = logs;
@@ -287,61 +330,125 @@ export class DonaTimer {
     if (sc.donatepay?.enabled && sc.donatepay?.token) await this._pollDonatepay(sc.donatepay.token).catch(() => {});
   }
 
-  async _pollDonatex(token) {
+  /**
+   * Ручная проверка ОДНОГО источника (кнопка «🔌 Проверить»: Настройки → 💰 Донаты).
+   * Один запрос к API сервиса — БЕЗ addDonation, seen-дедупа и интервалов:
+   * статус таймера и счётчики не трогаем, это только человеческий ответ панели
+   * о живости подключения. Возвращает { ok, text } либо { error }.
+   */
+  async testSource(source) {
+    const key = String(source ?? '').toLowerCase();
+    const title = DONATION_SOURCE_TITLES[key];
+    if (!title) return { error: 'неизвестный источник — выбери карточку сервиса' };
+    const token = String(this.srcCfg()[key]?.token ?? '').trim();
+    if (!token) return { error: `${title}: токен не указан — заполни карточку и нажми «Сохранить»` };
+    let list;
+    try {
+      list = key === 'donatex' ? await this._fetchDonatex(token)
+        : key === 'da' ? await this._fetchDa(token)
+        : await this._fetchDonatepay(token);
+    } catch (e) {
+      return { error: humanizeSourceError(title, e) };
+    }
+    if (!list.length) return { ok: true, text: `${title} отвечает, токен принят — донатов пока не нашлось` };
+    // «последний» = самый поздний по времени; времени нет (donatex) — верим порядку ленты
+    const timed = list.filter((d) => d.at != null);
+    const last = timed.length ? timed.reduce((a, b) => (b.at > a.at ? b : a)) : list[0];
+    const rub = toRub(last.amount, last.currency);
+    return { ok: true, text: `последний донат: ${rub} ₽ от ${last.name || 'кого-то'}${last.at != null ? ` (${agoText(last.at)})` : ''}` };
+  }
+
+  // Опрос = загрузка+парсинг (_fetch*) + зачисление (_poll*). Разделение нужно
+  // testSource: проверка парсит тот же ответ сервису, но донаты НЕ зачисляет.
+
+  /** DonateX: список CurrentStream-донатов → нормализованные записи. */
+  async _fetchDonatex(token) {
     const r = await this.fetcher('https://donatex.gg/api/v1/donations?skip=0&take=25&period=CurrentStream&hideTest=false', {
       headers: { Authorization: `Bearer ${token}` },
     });
     if (!r.ok) throw new Error(`donatex HTTP ${r.status}`);
     const list = await r.json().catch(() => []);
-    for (const d of (Array.isArray(list) ? list : [])) {
+    return (Array.isArray(list) ? list : []).map((d) => ({
+      id: d.id,
+      amount: Number(d.amountInRub ?? d.amount) || 0,
+      currency: d.amountInRub != null ? 'RUB' : (d.currency || 'RUB'),
+      name: d.username || '',
+      message: d.message || '',
+      at: null, // API не отдаёт время доната — порядок ленты и есть свежесть
+    }));
+  }
+
+  async _pollDonatex(token) {
+    for (const d of await this._fetchDonatex(token)) {
       this.addDonation({
         id: donationKey('donatex', d.id),
-        amount: Number(d.amountInRub ?? d.amount) || 0,
-        currency: d.amountInRub != null ? 'RUB' : (d.currency || 'RUB'),
-        name: d.username || '',
-        message: d.message || '',
+        amount: d.amount,
+        currency: d.currency,
+        name: d.name,
+        message: d.message,
       });
     }
   }
 
-  async _pollDa(token) {
+  /** DonationAlerts: лента последних донатов (время — «YYYY-MM-DD HH:MM:SS» UTC). */
+  async _fetchDa(token) {
     const r = await this.fetcher('https://www.donationalerts.com/api/v1/alert/donations?limit=25', {
       headers: { Authorization: `Bearer ${token}` },
     });
     if (!r.ok) throw new Error(`DA HTTP ${r.status}`);
     const j = await r.json().catch(() => null);
+    return (j?.data ?? []).map((d) => ({
+      id: d.id,
+      amount: Number(d.amount) || 0,
+      currency: d.currency || 'RUB',
+      name: d.username || '',
+      message: d.message || '',
+      at: parseDonationTime(d?.created_at),
+    }));
+  }
+
+  async _pollDa(token) {
     const since = this._liveStartedAt();
-    for (const d of (j?.data ?? [])) {
+    for (const d of await this._fetchDa(token)) {
       // лента «последние 25» без фильтра тащила оффлайновые донаты в новый стрим (№7):
       // пропускаем донаты, случившиеся ДО старта текущего эфира. Времени нет/не
       // парсится или эфира нет (since=null) — не фильтруем, путь первого запуска жив
-      const at = parseDonationTime(d?.created_at);
-      if (since !== null && at !== null && at < since) continue;
+      if (since !== null && d.at !== null && d.at < since) continue;
       this.addDonation({
         id: donationKey('da', d.id),
-        amount: Number(d.amount) || 0,
-        currency: d.currency || 'RUB',
-        name: d.username || '',
-        message: d.message || '',
+        amount: d.amount,
+        currency: d.currency,
+        name: d.name,
+        message: d.message,
       });
     }
   }
 
-  async _pollDonatepay(token) {
+  /** DonatePay: транзакции (время — unix-сек или строка), donation/success считается донатом. */
+  async _fetchDonatepay(token) {
     const r = await this.fetcher(`https://donatepay.ru/api/v1/transactions?access_token=${encodeURIComponent(token)}&limit=25&sort=d-desc`);
     if (!r.ok) throw new Error(`DonatePay HTTP ${r.status}`);
     const j = await r.json().catch(() => null);
+    return (j?.data ?? []).filter((d) => d?.status === 'success' || d?.type === 'donation').map((d) => ({
+      id: d.id,
+      amount: Number(d.amount ?? d.sum) || 0,
+      currency: d.currency || 'RUB',
+      name: d.username ?? d.vars?.name ?? '',
+      message: d.comment ?? '',
+      at: parseDonationTime(d?.created_at ?? d?.createdAt),
+    }));
+  }
+
+  async _pollDonatepay(token) {
     const since = this._liveStartedAt();
-    for (const d of (j?.data ?? [])) {
-      if (d?.status !== 'success' && d?.type !== 'donation') continue;
-      const at = parseDonationTime(d?.created_at ?? d?.createdAt); // DonatePay: unix-сек или строка
-      if (since !== null && at !== null && at < since) continue; // оффлайновый — мимо (№7)
+    for (const d of await this._fetchDonatepay(token)) {
+      if (since !== null && d.at !== null && d.at < since) continue; // оффлайновый — мимо (№7)
       this.addDonation({
         id: donationKey('donatepay', d.id),
-        amount: Number(d.amount ?? d.sum) || 0,
-        currency: d.currency || 'RUB',
-        name: d.username ?? d.vars?.name ?? '',
-        message: d.comment ?? '',
+        amount: d.amount,
+        currency: d.currency,
+        name: d.name,
+        message: d.message,
       });
     }
   }

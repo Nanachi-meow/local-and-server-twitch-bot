@@ -651,7 +651,7 @@
       <details class="guide-box">
         <summary><b>⏱ Таймер донатона</b></summary>
         <div class="guide-body">
-          <p class="hint">Включается со старом стрима и встаёт на паузу после конца. Донаты добавляют время: сумма делится на цену минуты. Источники донатов опрашиваются каждые 15 сек.</p>
+          <p class="hint">Включается со старом стрима и встаёт на паузу после конца. Донаты добавляют время: сумма делится на цену минуты. Источники донатов (DonateX, DonationAlerts, DonatePay) настраиваются на вкладке «⚙️ Настройки → 💰 Донаты», опрос каждые 15 сек.</p>
           <div class="addrow">
             <input id="dt-embed-url" class="wide" readonly />
             <button class="act" id="dt-embed-copy">Скопировать</button>
@@ -682,20 +682,6 @@
           <div class="evcard" style="margin-top:10px">
             <div class="chips" id="dt-objects"></div>
             <div id="dt-props"></div>
-          </div>
-          <h3>💰 Источники донатов</h3>
-          <div class="evcard">
-            <label><input type="checkbox" id="dt-donatex-on" /> <b>DonateX</b> (donatex.gg — токен: кабинет → Настройки → API)</label>
-            <input type="password" id="dt-donatex-token" class="wide" placeholder="external token" autocomplete="off" />
-            <input type="password" id="dt-donatex-wh" class="wide" placeholder="webhook secret (необязательно: быстрый приём, HMAC-SHA256)" autocomplete="off" />
-            <label><input type="checkbox" id="dt-da-on" /> <b>DonationAlerts</b> (donationalerts.com — токен: кабинет → API)</label>
-            <input type="password" id="dt-da-token" class="wide" placeholder="api token" autocomplete="off" />
-            <input type="password" id="dt-da-wh" class="wide" placeholder="webhook secret (необязательно)" autocomplete="off" />
-            <label><input type="checkbox" id="dt-dpay-on" /> <b>DonatePay</b> (donatepay.ru — токен: кабинет → API)</label>
-            <input type="password" id="dt-dpay-token" class="wide" placeholder="api token" autocomplete="off" />
-            <input type="password" id="dt-dpay-wh" class="wide" placeholder="webhook secret (необязательно)" autocomplete="off" />
-            <div class="rp-row"><button class="act" id="dt-src-save">💾 Сохранить источники</button></div>
-            <p class="hint">Токены хранятся только на твоём ПК (data/settings.json, в git не попадают никогда). Включай только те сервисы, которыми реально пользуешься.</p>
           </div>
           <h3>🛠 Вручную</h3>
           <div class="evcard">
@@ -875,6 +861,7 @@
         <button class="subtab active" data-subtab="settings-main">⚙️ Настройки</button>
         <button class="subtab" data-subtab="settings-proxy">🌐 Прокси</button>
         <button class="subtab" data-subtab="settings-vod">💾 Сохранение VOD</button>
+        <button class="subtab" data-subtab="settings-donations">💰 Донаты</button>
         <button class="subtab" data-subtab="settings-credits">💜 Благодарности</button>
       </div>
 
@@ -1029,6 +1016,67 @@
             <div id="vod-journal" class="vod-journal"></div>
           </div>
         </details>
+      </div>
+
+      <div id="sub-settings-donations" class="hidden">
+        <div class="card">
+          <h2>💰 Подключения донат-сервисов</h2>
+          <p class="hint">Донаты от этих сервисов попадают в таймер донатона, алерты (вкладка «События» → подвкладка «Донаты») и ленту событий; опрос идёт каждые 15 сек. Хочешь мгновенный приём поверх опроса — скопируй Webhook URL карточки и вставь его в кабинет сервиса (там, где есть настройка webhook). Токены хранятся только на твоём ПК (data/settings.json, в git не попадают никогда). Включай только те сервисы, которыми реально пользуешься.</p>
+
+          <div class="evcard">
+            <label><input type="checkbox" id="dn-donatex-on" /> опрос включён</label>
+            <label>токен <span class="hint">— donatex.gg → кабинет → Настройки → API</span></label>
+            <input type="password" id="dn-donatex-token" class="wide" placeholder="external token" autocomplete="off" />
+            <label>webhook-секрет <span class="hint">— HMAC-SHA256, для проверки подписи входящих донатов</span></label>
+            <input type="password" id="dn-donatex-wh" class="wide" placeholder="(необязательно)" autocomplete="off" />
+            <label>Webhook URL <span class="hint">— вставь в кабинет сервиса</span></label>
+            <div class="addrow">
+              <input id="dn-donatex-url" class="wide" readonly />
+              <button class="act" id="dn-donatex-copy">Скопировать</button>
+            </div>
+            <div class="row">
+              <button class="act" id="dn-donatex-save">💾 Сохранить</button>
+              <button class="act ghost" id="dn-donatex-test" title="один запрос к API сервиса — проверка токена и последнего доната">🔌 Проверить</button>
+            </div>
+            <p class="hint" id="dn-donatex-status"></p>
+          </div>
+
+          <div class="evcard">
+            <label><input type="checkbox" id="dn-da-on" /> опрос включён</label>
+            <label>токен <span class="hint">— donationalerts.com → кабинет → API</span></label>
+            <input type="password" id="dn-da-token" class="wide" placeholder="api token" autocomplete="off" />
+            <label>webhook-секрет <span class="hint">— HMAC-SHA256, для проверки подписи входящих донатов</span></label>
+            <input type="password" id="dn-da-wh" class="wide" placeholder="(необязательно)" autocomplete="off" />
+            <label>Webhook URL <span class="hint">— вставь в кабинет сервиса</span></label>
+            <div class="addrow">
+              <input id="dn-da-url" class="wide" readonly />
+              <button class="act" id="dn-da-copy">Скопировать</button>
+            </div>
+            <div class="row">
+              <button class="act" id="dn-da-save">💾 Сохранить</button>
+              <button class="act ghost" id="dn-da-test" title="один запрос к API сервиса — проверка токена и последнего доната">🔌 Проверить</button>
+            </div>
+            <p class="hint" id="dn-da-status"></p>
+          </div>
+
+          <div class="evcard">
+            <label><input type="checkbox" id="dn-dpay-on" /> опрос включён</label>
+            <label>токен <span class="hint">— donatepay.ru → кабинет → API</span></label>
+            <input type="password" id="dn-dpay-token" class="wide" placeholder="api token" autocomplete="off" />
+            <label>webhook-секрет <span class="hint">— HMAC-SHA256, для проверки подписи входящих донатов</span></label>
+            <input type="password" id="dn-dpay-wh" class="wide" placeholder="(необязательно)" autocomplete="off" />
+            <label>Webhook URL <span class="hint">— вставь в кабинет сервиса</span></label>
+            <div class="addrow">
+              <input id="dn-dpay-url" class="wide" readonly />
+              <button class="act" id="dn-dpay-copy">Скопировать</button>
+            </div>
+            <div class="row">
+              <button class="act" id="dn-dpay-save">💾 Сохранить</button>
+              <button class="act ghost" id="dn-dpay-test" title="один запрос к API сервиса — проверка токена и последнего доната">🔌 Проверить</button>
+            </div>
+            <p class="hint" id="dn-dpay-status"></p>
+          </div>
+        </div>
       </div>
 
       <div id="sub-settings-main">

@@ -1806,6 +1806,45 @@ ok('obs: ошибка переключения подсказывает дост
   const noLiveDona = new DonaTimer({ logs: dtLogs, settings: fltSettings, fetcher: daFake, live: { snapshot: () => ({}) } });
   await noLiveDona._pollDa('t');
   ok('донатон-фильтр: эфира нет — по времени не фильтруем', noLiveDona._state.totalRub === 350);
+
+  // 🔌 кнопка «Проверить» (Настройки → 💰 Донаты): testSource() — один запрос к API
+  // сервиса, реюз парсеров опроса, но БЕЗ зачисления донатов и без троганья state
+  const tstSettings = { donaTimer: { enabled: true, baseMinutes: 10, pricePerMinute: 50 }, donations: { da: { enabled: true, token: 'live-token' }, donatepay: { enabled: false, token: '' } } };
+  const tstDaFake = async () => ({ ok: true, json: async () => ({ data: [
+    { id: 'l2', amount: 10, currency: 'RUB', username: 'Старый', created_at: fmtDa(Date.now() - 3 * 3600_000) },
+    { id: 'l1', amount: 300, currency: 'RUB', username: 'Лера', created_at: fmtDa(Date.now() - 5 * 60_000) },
+  ] }) });
+  const tst = new DonaTimer({ logs: dtLogs, settings: tstSettings, fetcher: tstDaFake });
+  const tr1 = await tst.testSource('da');
+  ok('проверка источника: последний донат — человеческим текстом (₽, ник, «мин назад»)',
+    tr1.ok === true && tr1.text.includes('300 ₽') && tr1.text.includes('Лера') && /мин назад/.test(tr1.text));
+  ok('проверка источника: state таймера и seen НЕ тронуты (тест не зачисляет донаты)',
+    tst._state.totalRub === 0 && tst._seen.size === 0);
+  const tr2 = await tst.testSource('donatepay');
+  ok('проверка источника: токен пуст — внятный отказ, не молчание', (tr2.error ?? '').includes('токен'));
+  const tr3 = await tst.testSource('nope');
+  ok('проверка источника: неизвестный ключ — отказ', (tr3.error ?? '').includes('неизвестный'));
+  const tstEmpty = new DonaTimer({ logs: dtLogs, settings: tstSettings, fetcher: async () => ({ ok: true, json: async () => ({ data: [] }) }) });
+  const tr4 = await tstEmpty.testSource('da');
+  ok('проверка источника: пустой ответ — «донатов не нашлось», но соединение/токен ок',
+    tr4.ok === true && tr4.text.includes('донатов') && tr4.text.includes('токен принят'));
+  const tst401 = new DonaTimer({ logs: dtLogs, settings: tstSettings, fetcher: async () => ({ ok: false, status: 401 }) });
+  const tr5 = await tst401.testSource('da');
+  ok('проверка источника: HTTP 401 — «токен отклонён», не сырое исключение',
+    (tr5.error ?? '').includes('токен') && (tr5.error ?? '').includes('HTTP 401'));
+  const tstNet = new DonaTimer({ logs: dtLogs, settings: tstSettings, fetcher: async () => { throw new TypeError('fetch failed'); } });
+  const tr6 = await tstNet.testSource('da');
+  ok('проверка источника: сеть упала — «не удалось соединиться», не сырое исключение',
+    (tr6.error ?? '').includes('соединиться'));
+
+  // webhook-URL для кабинета сервиса: строится по роуту server.js (+ ?source=ключу настроек)
+  const { donationWebhookUrl, DONATION_WEBHOOK_PATH } = await import('../src/bot/donatimer.js');
+  ok('webhook-URL: origin + маршрут + ?source= (хвостовые слэши не удваиваются)',
+    donationWebhookUrl('http://localhost:8080/', 'donatex') === 'http://localhost:8080/api/webhooks/donations?source=donatex'
+    && donationWebhookUrl('https://x.example', 'da') === 'https://x.example/api/webhooks/donations?source=da'
+    && donationWebhookUrl('http://localhost:8080', 'donatepay') === 'http://localhost:8080/api/webhooks/donations?source=donatepay');
+  ok('webhook-URL: неизвестный источник — null; константа маршрута — как в server.js',
+    donationWebhookUrl('http://x', 'nope') === null && DONATION_WEBHOOK_PATH === '/api/webhooks/donations');
   }
 }
 

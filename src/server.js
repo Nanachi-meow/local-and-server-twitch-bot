@@ -7,6 +7,7 @@ import { PUBLIC_DIR, ROOT } from './store.js';
 import { overlay } from './bot/alerts.js';
 import { httpRequest } from './bot/proxy.js';
 import { validateImportSchema, importBytesFit, IMPORT_MAX_BYTES } from './bot/donatealerts.js';
+import { DONATION_WEBHOOK_PATH } from './bot/donatimer.js';
 
 const STATIC = {
   '/': { file: 'index.html', type: 'text/html; charset=utf-8' },
@@ -596,8 +597,9 @@ export function createHttpServer({ app }) {
     }
 
     // webhook донатов таймера: HMAC-SHA256 подпись проверяется в donatimer.js
-    // (секрет из настроек donations[source].webhookSecret; ?source=donatex|da|donatepay)
-    if (route === '/api/webhooks/donations' && req.method === 'POST') {
+    // (секрет из настроек donations[source].webhookSecret; ?source=donatex|da|donatepay;
+    // путь — константа DONATION_WEBHOOK_PATH, её же панель показывает юзеру в кабинете сервиса)
+    if (route === DONATION_WEBHOOK_PATH && req.method === 'POST') {
       const source = String(u.searchParams.get('source') || 'donatex');
       const signature = String(req.headers['x-hub-signature'] || req.headers['x-donatex-signature'] || req.headers['x-signature'] || '');
       const raw = await readRawBody(req);
