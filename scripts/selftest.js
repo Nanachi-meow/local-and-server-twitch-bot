@@ -3100,7 +3100,7 @@ ok('obs: ошибка переключения подсказывает дост
   modSettings.agent.moderation = true;
   const r2 = await modMcp.callTool({ name: 'ban_user', args: { login: 'Toxic', reason: 'спам' }, via: 'chat', user: 'modguy', ctx: { broadcasterId: '100' } });
   ok('mcp: ban через chat при moderation=true — ДВУХШАГОВО: намерение отложено, Twitch не зовётся',
-    r2.ok === true && modBans.length === 0 && r2.pending?.tool === 'ban_user' && r2.pending?.login === 'Toxic'
+    r2.ok === true && modBans.length === 0 && r2.pending?.tool === 'ban_user' && r2.pending?.login === 'toxic'
     && /отложен/.test(r2.text));
   const r3 = await modMcp.callTool({ name: 'ban_user', args: { login: 'Toxic', reason: 'спам' }, via: 'chat', user: 'modguy', ctx: { broadcasterId: '100', confirm: true } });
   ok('mcp: ban с confirm:true (второй шаг «агент да») — выполняется (бот-мод, /moderation/bans), undo=unban',
@@ -3343,6 +3343,408 @@ ok('obs: ошибка переключения подсказывает дост
     offCalls.length === 0
     && noKeyLogs.system.filter((l) => l.level === 'warn').length === 1
     && /не настроен/.test(noKeyLogs.system[0].message));
+
+  // ---- 13b. FIX-ревью: кап вызовов, лимит опасных, guard целей, подтверждение бана ----
+  const mkFixDeps = (over = {}) => ({
+    helix: over.helix ?? {
+      async getUserByLogin(l) { return { id: '55', login: String(l).toLowerCase(), display_name: 'Toxic' }; },
+      async call(method, p, opts = {}) { throw new Error(`неожида${'емый'} путь: ${method} ${p}`); },
+    },
+    auth: modAuth, live: { snapshot: () => ({}), isLive: () => false },
+    channels: { list: () => [{ id: '100', login: 'mychannel' }], loginOf: () => 'mychannel' },
+    songs: null, obs: { status: 'off' }, processor: {}, donaTimer: {}, quotes: {},
+    commands: over.commands ?? { channelModerators: async () => ({ list: [], error: null }) },
+    settings: over.settings ?? {}, state: {},
+    persist: () => {},
+  });
+  const mkFixSettings = (over = {}) => ({
+    agent: {
+      enabled: true, provider: 'openai', apiKey: 'k', model: '', baseUrl: '',
+      triggerWord: 'агент', users: { streamer: true, mods: true, vips: false, all: false, list: [] },
+      moderation: over.moderation ?? false, mcpToken: '', cooldownSec: 0,
+      maxTokens: over.maxTokens ?? 1024, tokensTotal: 0, tokensStream: 0, requestsTotal: 0,
+    },
+  });
+  ok('агент: константы ревью — ≤3 исполнений на ответ, ≤2 опасных на пайплайн',
+    AGENT_MAX_CALLS_PER_REPLY === 3 && AGENT_MAX_DANGEROUS === 2);
+
+  // (а) кап исполнений: один ответ модели с 5 вызовами → исполнено 3, хвост «пропущено» + журнал
+  const fixCapSent = [];
+  const fixCapCalls = [];
+  const fixCapSettings = mkFixSettings();
+  const jCap = new AgentJournal({ file: path.join(process.env.BOT_DATA_DIR, 'agent-journal-cap.json') });
+  const fixCapMcp = new McpServer({ settings: fixCapSettings, journal: jCap, getContext: () => ({ broadcasterId: '100', channel: 'mychannel' }) })
+    .registerAll(buildAgentTools(mkFixDeps()));
+  let fixCapStep = 0;
+  const fixCapAgent = new ChatAgent({
+    settings: fixCapSettings, logs: { system: [] }, mcp: fixCapMcp, journal: jCap,
+    helix: { sendMessage: async ({ text }) => { fixCapSent.push(text); return {}; }, getUserByLogin: async (l) => ({ id: '55', login: String(l).toLowerCase(), display_name: 'Toxic' }) },
+    auth: at, live: { snapshot: () => ({}), isLive: () => false }, channels: { list: () => [{ id: '100', login: 'mychannel' }], loginOf: () => 'mychannel' },
+    fetcher: async (url, opts) => {
+      fixCapCalls.push(JSON.parse(opts.body));
+      fixCapStep += 1;
+      if (fixCapStep === 1) {
+        const five = ['t0', 't1', 't2', 't3', 't4'].map((id) => ({ id, type: 'function', function: { name: 'get_stream_info', arguments: '{}' } }));
+        return mkRes({ choices: [{ message: { role: 'assistant', content: '', tool_calls: five } }], usage: { prompt_tokens: 5, completion_tokens: 5 } });
+      }
+      return mkRes({ choices: [{ message: { role: 'assistant', content: 'итог.reply' } }], usage: { prompt_tokens: 3, completion_tokens: 2 } });
+    },
+  });
+  await fixCapAgent.handleChat(mkEv('агент, покажи эфир пять раз подряд, сразу'));
+  const fixCapToolMsgs = fixCapCalls[1].messages.filter((m) => m.role === 'tool');
+  ok('агент: кап вызовов — из 5 за один ответ исполнено 3, остальным честный tool-result',
+    fixCapToolMsgs.length === 5
+    && fixCapToolMsgs.filter((m) => /слишком много вызовов/.test(m.content)).length === 2
+    && fixCapToolMsgs.filter((m) => /эфир/.test(m.content)).length === 3
+    && fixCapSent.at(-1) === 'итог.reply');
+  ok('агент: журнал капа — каждый пропущенный вызов записан ok:false с причиной',
+    (() => {
+      const ref = jCap.entries().filter((e) => e.ok === false);
+      return ref.length === 2 && ref.every((e) => e.tool === 'get_stream_info' && /слишком много вызовов/.test(e.result) && e.via === 'chat');
+    })());
+
+  // (б) лимит опасных: 3 таймаута в одном ответе → исполнено 2, третий «пропущено»
+  const fixDgrBans = [];
+  const fixDgrCalls = [];
+  const fixDgrSettings = mkFixSettings({ moderation: true });
+  const jDgr = new AgentJournal({ file: path.join(process.env.BOT_DATA_DIR, 'agent-journal-dgr.json') });
+  const fixDgrMcp = new McpServer({ settings: fixDgrSettings, journal: jDgr, getContext: () => ({ broadcasterId: '100', channel: 'mychannel' }) })
+    .registerAll(buildAgentTools(mkFixDeps({
+      helix: {
+        async getUserByLogin(l) { return { id: String(9000 + fixDgrBans.length), login: String(l).toLowerCase(), display_name: String(l) }; },
+        async call(method, p, opts = {}) {
+          if (method === 'POST' && p === '/moderation/bans') { fixDgrBans.push(opts); return { data: [{}] }; }
+          throw new Error(`путь: ${method} ${p}`);
+        },
+      },
+    })));
+  let fixDgrStep = 0;
+  const fixDgrAgent = new ChatAgent({
+    settings: fixDgrSettings, logs: { system: [] }, mcp: fixDgrMcp, journal: jDgr,
+    helix: { sendMessage: async () => ({}) }, auth: modAuth,
+    live: { snapshot: () => ({}), isLive: () => false }, channels: { list: () => ({ id: '100', login: 'mychannel' }), loginOf: () => 'mychannel' },
+    fetcher: async (url, opts) => {
+      fixDgrCalls.push(JSON.parse(opts.body));
+      fixDgrStep += 1;
+      if (fixDgrStep === 1) {
+        const three = ['bad1', 'bad2', 'bad3'].map((login, i) => ({ id: `d${i}`, type: 'function', function: { name: 'timeout_user', arguments: JSON.stringify({ login, seconds: 60 }) } }));
+        return mkRes({ choices: [{ message: { role: 'assistant', content: '', tool_calls: three } }], usage: { prompt_tokens: 5, completion_tokens: 5 } });
+      }
+      return mkRes({ choices: [{ message: { role: 'assistant', content: 'двуногий итог' } }], usage: { prompt_tokens: 3, completion_tokens: 2 } });
+    },
+  });
+  await fixDgrAgent.handleChat(mkEv('агент, затаймауть bad1 bad2 bad3'));
+  ok('агент: лимит опасных — третий опасный вызов за пайплайн пропущен, модель увидела причину',
+    fixDgrBans.length === 2
+    && fixDgrCalls[1].messages.some((m) => m.role === 'tool' && /лимит опасных действий/.test(m.content))
+    && jDgr.entries().some((e) => e.ok === false && /лимит опасных действий/.test(e.result) && e.tool === 'timeout_user'));
+
+  // (в) guard целей: бот/стример/мод как цель бана-таймаута-варна → отказ
+  const guardHits = [];
+  const guardMcp = new McpServer({ settings: mkFixSettings({ moderation: true }), journal: new AgentJournal({ file: path.join(process.env.BOT_DATA_DIR, 'agent-journal-guard.json') }), getContext: () => ({ broadcasterId: '100', channel: 'mychannel' }) })
+    .registerAll(buildAgentTools(mkFixDeps({
+      helix: {
+        async getUserByLogin(l) {
+          const map = { streamerlogin: { id: '100', login: 'streamerlogin' }, botlogin: { id: '1', login: 'botlogin' }, modfriend: { id: '500', login: 'modfriend' }, plainviewer: { id: '900', login: 'plainviewer' } };
+          return map[String(l).toLowerCase()] ?? null;
+        },
+        async call(method, p, opts = {}) {
+          guardHits.push(`${method} ${p}`);
+          if (method === 'POST' && p === '/moderation/bans') return { data: [{}] };
+          if (method === 'POST' && p === '/moderation/warnings') return { data: [{}] };
+          if (method === 'DELETE' && p === '/moderation/bans') return {};
+          throw new Error(`путь: ${method} ${p}`);
+        },
+      },
+      commands: { channelModerators: async () => ({ list: ['modfriend'], error: null }) },
+    })));
+  const gCtx = { broadcasterId: '100' };
+  const gBanStream = await guardMcp.callTool({ name: 'ban_user', args: { login: 'streamerlogin' }, via: 'chat', user: 'modguy', ctx: { ...gCtx, confirm: true } });
+  const gTimeoutBot = await guardMcp.callTool({ name: 'timeout_user', args: { login: 'botlogin' }, via: 'chat', user: 'modguy', ctx: gCtx });
+  const gWarnMod = await guardMcp.callTool({ name: 'warn_user', args: { login: 'modfriend' }, via: 'chat', user: 'modguy', ctx: gCtx });
+  ok('агент: guard целей — стример, сам бот и модератор канала неприкосновенны (ни один вызов в Twitch)',
+    gBanStream.ok === false && /стример/.test(gBanStream.text)
+    && gTimeoutBot.ok === false && /бота/.test(gTimeoutBot.text)
+    && gWarnMod.ok === false && /модератор/.test(gWarnMod.text)
+    && guardHits.length === 0);
+  const gBanStreamNoKonfirm = await guardMcp.callTool({ name: 'ban_user', args: { login: 'streamerlogin' }, via: 'chat', user: 'modguy', ctx: gCtx });
+  ok('агент: guard целей срабатывает ДО отложения намерения — стример-цель не попадает и в подтверждение',
+    gBanStreamNoKonfirm.ok === false && /стример/.test(gBanStreamNoKonfirm.text) && !gBanStreamNoKonfirm.pending);
+  // fail-closed: список модов недоступен → банить вслепую нельзя
+  const guardBlindMcp = new McpServer({ settings: mkFixSettings({ moderation: true }), journal: new AgentJournal({ file: path.join(process.env.BOT_DATA_DIR, 'agent-journal-blind.json') }), getContext: () => ({ broadcasterId: '100', channel: 'mychannel' }) })
+    .registerAll(buildAgentTools(mkFixDeps({
+      commands: { channelModerators: async () => ({ list: [], error: 'нужен повторный «Вход как стример»' }) },
+    })));
+  const gBlind = await guardBlindMcp.callTool({ name: 'timeout_user', args: { login: 'plainviewer' }, via: 'chat', user: 'modguy', ctx: gCtx });
+  ok('агент: guard fail-closed — список модов не прочитан → честный отказ вместо слепого наказания',
+    gBlind.ok === false && /не могу проверить список модов/.test(gBlind.text));
+
+  // (г) двухшаговое подтверждение бана из чата: вопрос → TTL истёк = забыли; «агент да» = исполнено
+  const fixCfBans = [];
+  const fixCfSent = [];
+  const fixCfSettings = mkFixSettings({ moderation: true });
+  const jCf = new AgentJournal({ file: path.join(process.env.BOT_DATA_DIR, 'agent-journal-confirm.json') });
+  const fixCfMcp = new McpServer({ settings: fixCfSettings, journal: jCf, getContext: () => ({ broadcasterId: '100', channel: 'mychannel' }) })
+    .registerAll(buildAgentTools(mkFixDeps({
+      helix: {
+        async getUserByLogin(l) { return { id: '55', login: String(l).toLowerCase(), display_name: 'Toxic' }; },
+        async call(method, p, opts = {}) {
+          if (method === 'POST' && p === '/moderation/bans') { fixCfBans.push(opts); return { data: [{}] }; }
+          throw new Error(`путь: ${method} ${p}`);
+        },
+      },
+    })));
+  let fixCfStep = 0;
+  const fixCfAgent = new ChatAgent({
+    settings: fixCfSettings, logs: { system: [] }, mcp: fixCfMcp, journal: jCf,
+    helix: { sendMessage: async ({ text }) => { fixCfSent.push(text); return {}; } }, auth: modAuth,
+    live: { snapshot: () => ({}), isLive: () => false }, channels: { list: () => [{ id: '100', login: 'mychannel' }], loginOf: () => 'mychannel' },
+    fetcher: async (url, opts) => {
+      fixCfStep += 1;
+      if (fixCfStep === 1 || fixCfStep === 4) {
+        return mkRes({
+          choices: [{ message: { role: 'assistant', content: '', tool_calls: [{ id: `b${fixCfStep}`, type: 'function', function: { name: 'ban_user', arguments: JSON.stringify({ login: 'toxic', reason: 'спам' }) } }] } }],
+          usage: { prompt_tokens: 5, completion_tokens: 5 },
+        });
+      }
+      return mkRes({ choices: [{ message: { role: 'assistant', content: 'жду дальше' } }], usage: { prompt_tokens: 3, completion_tokens: 2 } });
+    },
+  });
+  await fixCfAgent.handleChat(mkEv('агент, забань toxic'));
+  ok('агент: двухшаговый бан — первый вызов не банит, в чат ушёл вопрос-подтверждение',
+    fixCfBans.length === 0
+    && fixCfSent.some((t) => /⚠️ агент: бан @toxic/.test(t) && /агент да/.test(t))
+    && fixCfSent.at(-1) === 'жду дальше'
+    && jCf.entries().some((e) => e.tool === 'ban_user' && e.ok === true && /отложен/.test(e.result)));
+  fixCfAgent._pendingAction.at = Date.now() - 61_000; // TTL истёк — окно подтверждения закрыто
+  await fixCfAgent.handleChat(mkEv('агент да'));
+  ok('агент: TTL 60с истёк — «агент да» не исполняет бан (забыли = безопасно), идёт обычный ответ',
+    fixCfBans.length === 0 && fixCfAgent._pendingAction === null && !fixCfSent.some((t) => /забанен/.test(t)));
+  await fixCfAgent.handleChat(mkEv('агент, забань toxic'));
+  await fixCfAgent.handleChat(mkEv('агент, да'));
+  ok('агент: «агент да» в окне — отложенный бан исполнен, отчёт в чат, journals фиксирует подтвердившего',
+    fixCfBans.length === 1 && fixCfBans[0].body.data[0].user_id === '55'
+    && fixCfSent.some((t) => /забанен/i.test(t) && /toxic/i.test(t))
+    && jCf.entries().some((e) => e.tool === 'ban_user' && e.ok === true && e.user === 'modguy' && /забанен/.test(e.result))
+    && fixCfAgent._pendingAction === null);
+  ok('агент: слово-подтверждение — «да»/«подтверждаю» (пунктуация и кавычки не мешают), «нет»/«дам» — нет',
+    isAgentConfirmWord('да') && isAgentConfirmWord('Да!') && isAgentConfirmWord('«подтверждаю»')
+    && isAgentConfirmWord('подтвердить.') && !isAgentConfirmWord('нет') && !isAgentConfirmWord('дам') && !isAgentConfirmWord(''));
+
+  // ---- 13c. FIX-ревью: бюджет пайплайна, семафор занятости ----
+  // (а) бюджет: суммарные usage ≥ settings.agent.maxTokens → новых итераций НЕТ
+  {
+    const fixBuSent = [];
+    const fixBuSettings = mkFixSettings({ maxTokens: 64 }); // 64 — нижняя граница бюджета
+    let fixBuCalls = 0;
+    const fixBuAgent = new ChatAgent({
+      settings: fixBuSettings, logs: { system: [] },
+      mcp: new McpServer({ settings: fixBuSettings, journal: new AgentJournal({ file: path.join(process.env.BOT_DATA_DIR, 'agent-journal-budget.json') }), getContext: () => ({}) })
+        .registerAll(buildAgentTools(mkFixDeps())),
+      journal: new AgentJournal({ file: path.join(process.env.BOT_DATA_DIR, 'agent-journal-budget2.json') }),
+      helix: { sendMessage: async ({ text }) => { fixBuSent.push(text); return {}; } }, auth: at,
+      live: { snapshot: () => ({}), isLive: () => false }, channels: { list: () => [{ id: '100', login: 'mychannel' }], loginOf: () => 'mychannel' },
+      fetcher: async () => {
+        fixBuCalls += 1;
+        return mkRes({
+          choices: [{ message: { role: 'assistant', content: '', tool_calls: [{ id: 'x1', type: 'function', function: { name: 'music_info', arguments: '{}' } }] } }],
+          usage: { prompt_tokens: 60, completion_tokens: 4 }, // ровно потолок: 64 ≥ 64
+        });
+      },
+    });
+    await fixBuAgent.handleChat(mkEv('агент, что играет'));
+    ok('агент: бюджет — сумма usage упёрлась в maxTokens → один вызов провайдера и честный «лимит бюджета»',
+      fixBuCalls === 1 && fixBuSent.at(-1) === 'агент: лимит бюджета на это сообщение'
+      && fixBuSettings.agent.tokensTotal === 64);
+  }
+  // (б) семафор: один пайплайн в полёте, второе сообщение при занятом — молчаливый игнор
+  {
+    const fixBusySettings = mkFixSettings();
+    let fixBusyCalls = 0;
+    const fixBusyAgent = new ChatAgent({
+      settings: fixBusySettings, logs: { system: [] },
+      mcp: new McpServer({ settings: fixBusySettings, getContext: () => ({}) }),
+      journal: new AgentJournal({ file: path.join(process.env.BOT_DATA_DIR, 'agent-journal-busy.json') }),
+      helix: { sendMessage: async () => ({}) }, auth: at,
+      live: { snapshot: () => ({}), isLive: () => false }, channels: { list: () => [{ id: '100', login: 'mychannel' }], loginOf: () => 'mychannel' },
+      fetcher: async () => {
+        fixBusyCalls += 1;
+        await new Promise((r) => setTimeout(r, 25)); // «медленный» провайдер — пайплайн в полёте
+        return mkRes({ choices: [{ message: { content: 'ок' } }], usage: {} });
+      },
+    });
+    const p1 = fixBusyAgent.handleChat(mkEv('агент привет'));
+    await fixBusyAgent.handleChat(mkEv('агент, ещё вопрос')); // занят — молча игнор
+    await p1;
+    ok('агент: семафор _busy — при занятом пайплайне второе сообщение НЕ ходит к провайдеру',
+      fixBusyCalls === 1);
+  }
+
+  // ---- 13d. FIX-ревью: валидация аргументов (schema → -32602), timingSafeEqual ----
+  const rBadTitle = await catMcp.callTool({ name: 'set_title', args: {}, via: 'chat', user: 'modguy', ctx: { broadcasterId: '100' } });
+  ok('агент: schema-валидация — required-поле отсутствует → отказ ДО хендлера, журнал ok:false',
+    rBadTitle.ok === false && rBadTitle.invalidParams === true
+    && /не хватает обязательного поля «title»/.test(rBadTitle.text)
+    && jCat.entries().at(-1).ok === false);
+  const rBadType = await catMcp.callTool({ name: 'music_volume', args: { percent: 'громко' }, via: 'chat', user: 'modguy', ctx: { broadcasterId: '100' } });
+  const rBadEnum = await catMcp.callTool({ name: 'alert_test', args: { kind: 'самопроизвольное' }, via: 'chat', user: 'modguy', ctx: { broadcasterId: '100' } });
+  ok('агент: schema-валидация — тип поля (number) и enum проверяются до хендлера',
+    rBadType.ok === false && /должно быть числом/.test(rBadType.text)
+    && rBadEnum.ok === false && /допустимо/.test(rBadEnum.text));
+  const rpcInvalid = await modMcp.handleRpc(
+    { jsonrpc: '2.0', id: 21, method: 'tools/call', params: { name: 'set_title', arguments: {} } },
+    { token: 'tok-1' },
+  );
+  ok('mcp: tools/call без required-поля — ошибка JSON-RPC -32602 (invalid params), не «выполнено с ошибкой»',
+    rpcInvalid.status === 200 && rpcInvalid.body.error.code === -32602 && /«title»/.test(rpcInvalid.body.error.message));
+  const rpcValidShape = await modMcp.handleRpc(
+    { jsonrpc: '2.0', id: 22, method: 'tools/call', params: { name: 'music_info', arguments: {} } },
+    { token: 'tok-1' },
+  );
+  ok('mcp: tools/call с корректными аргументами — по-прежнему result (не -32602)',
+    rpcValidShape.status === 200 && rpcValidShape.body.result && rpcValidShape.body.result.content[0].type === 'text');
+  const tokWrongLen = await modMcp.handleRpc({ jsonrpc: '2.0', id: 23, method: 'tools/list' }, { token: 'x' });
+  const tokSameLen = await modMcp.handleRpc({ jsonrpc: '2.0', id: 24, method: 'tools/list' }, { token: 'tok-2' });
+  const tokEmpty = await modMcp.handleRpc({ jsonrpc: '2.0', id: 25, method: 'tools/list' }, { token: '' });
+  const tokOk = await modMcp.handleRpc({ jsonrpc: '2.0', id: 26, method: 'tools/list' }, { token: 'tok-1' });
+  ok('mcp: timingSafeEqual — чужой токен другой длины/той же длины/пустой → 401, свой → 200',
+    tokWrongLen.status === 401 && tokSameLen.status === 401 && tokEmpty.status === 401 && tokOk.status === 200);
+
+  // ---- 13e. FIX-ревью: undo новых типов (бан/таймаут/команда/цитата/громкость), мёртвые записи ----
+  const { CommandEngine } = await import('../src/bot/commands.js');
+  const { QuotesManager } = await import('../src/bot/quotes.js');
+  const undoCalls = [];
+  const uqFile = path.join(process.env.BOT_DATA_DIR, 'quotes-undo.json');
+  fs.writeFileSync(uqFile, '[]');
+  const uEngine = new CommandEngine({
+    helix: {
+      sendMessage: async () => ({}),
+      getUserByLogin: async () => null,
+      // канал без модов: пустой ответ GET /moderation/moderators (список модов для guard'а)
+      async call(method, p) {
+        if (method === 'GET' && p === '/moderation/moderators') return { data: [], pagination: {} };
+        throw new Error(`путь: ${method} ${p}`);
+      },
+    },
+    auth: { tokens: { userId: '1', login: 'testbot', scopes: ['moderator:read:moderators'] } }, logs,
+    settings: { events: {} }, state: {},
+  });
+  const uQuotes = new QuotesManager({ logs, dataFile: uqFile });
+  const uSettings = { songs: { volume: 80 }, agent: { moderation: true, mcpToken: 'u' } };
+  const jUndo = new AgentJournal({ file: path.join(process.env.BOT_DATA_DIR, 'agent-journal-undotypes.json') });
+  const uMcp = new McpServer({ settings: uSettings, journal: jUndo, getContext: () => ({ broadcasterId: '100', channel: 'mychannel' }) })
+    .registerAll(buildAgentTools({
+      helix: {
+        async getUserByLogin(l) { return { id: '900', login: String(l).toLowerCase(), display_name: 'PlainViewer' }; },
+        async call(method, p, opts = {}) {
+          undoCalls.push({ method, p, opts });
+          if (method === 'POST' && p === '/moderation/bans') return { data: [{}] };
+          if (method === 'POST' && p === '/moderation/warnings') return { data: [{}] };
+          if (method === 'DELETE' && p === '/moderation/bans') return {};
+          throw new Error(`путь: ${method} ${p}`);
+        },
+      },
+      auth: { tokens: { userId: '1', login: 'testbot', scopes: ['moderator:manage:banned_users', 'moderator:manage:warnings'] } },
+      live: { snapshot: () => ({}), isLive: () => false },
+      channels: { list: () => [{ id: '100', login: 'mychannel' }], loginOf: () => 'mychannel' },
+      songs: null, obs: { status: 'off' }, processor: {}, donaTimer: {},
+      commands: uEngine, quotes: uQuotes, settings: uSettings, state: {},
+      persist: () => {},
+    }));
+  const uAgent = new ChatAgent({
+    settings: uSettings, logs: { system: [] }, mcp: uMcp, journal: jUndo,
+    helix: { sendMessage: async () => ({}) }, auth: { tokens: { userId: '1', login: 'testbot' } },
+    live: { snapshot: () => ({}), isLive: () => false }, channels: { list: () => [{ id: '100', login: 'mychannel' }], loginOf: () => 'mychannel' },
+  });
+  ok('mcp: служебные внутренние инструменты не светятся в реестре (size/defs/list), но зовутся через callTool',
+    uMcp.size() === 26
+    && !uMcp.listTools().some((t) => t.name === 'command_restore' || t.name === 'quote_delete')
+    && !uMcp.defs({ includeDangerous: true }).some((t) => t.function.name === 'quote_delete')
+    && uMcp.dangerOf('command_restore') === 'safe' && uMcp.dangerOf('нет-такого') === null);
+  await uMcp.callTool({ name: 'ban_user', args: { login: 'plainviewer', reason: 'спам' }, via: 'chat', user: 'modguy', ctx: { broadcasterId: '100', confirm: true } });
+  const uBan = await uAgent.undoLast(1);
+  const uDelBans = undoCalls.filter((c) => c.method === 'DELETE' && c.p === '/moderation/bans');
+  ok('агент: undo бана — анбан через DELETE /moderation/bans, запись помечена applied',
+    uBan.undone.length === 1 && uDelBans.length === 1 && uDelBans[0].opts.query.user_id === '900'
+    && jUndo.entries().find((e) => e.tool === 'ban_user' && e.undo?.applied === true) !== undefined);
+  await uMcp.callTool({ name: 'timeout_user', args: { login: 'plainviewer', seconds: 600 }, via: 'chat', user: 'modguy', ctx: { broadcasterId: '100' } });
+  const uTo = await uAgent.undoLast(1);
+  ok('агент: undo таймаута — тоже анбан (время вышло = мут снят), applied',
+    uTo.undone.length === 1 && undoCalls.filter((c) => c.method === 'DELETE').length === 2
+    && jUndo.entries().find((e) => e.tool === 'timeout_user' && e.undo?.applied === true) !== undefined);
+  const uUnban = await uMcp.callTool({ name: 'unban_user', args: { login: 'plainviewer' }, via: 'chat', user: 'modguy', ctx: { broadcasterId: '100' } });
+  const uWarn = await uMcp.callTool({ name: 'warn_user', args: { login: 'plainviewer', reason: 'спам' }, via: 'chat', user: 'modguy', ctx: { broadcasterId: '100' } });
+  ok('агент: честный undo — unban и warn необратимы в нашем контексте (possible:false)',
+    uUnban.ok === true && uUnban.undo.possible === false && uUnban.undo.type === 'unban'
+    && uWarn.ok === true && uWarn.undo.possible === false && uWarn.undo.type === 'warn');
+  await uMcp.callTool({ name: 'command_add', args: { name: 'тесткоманда', response: 'новинка' }, via: 'chat', user: 'modguy', ctx: { broadcasterId: '100' } });
+  const cmdAfterAdd = uEngine.custom.some((c) => c.name === 'тесткоманда');
+  const uCmd = await uAgent.undoLast(1);
+  ok('агент: undo command_add — созданная агентом команда удалена из движка',
+    cmdAfterAdd === true && uCmd.undone.length === 1 && /удалена/.test(uCmd.undone[0].text)
+    && uEngine.custom.some((c) => c.name === 'тесткоманда') === false);
+  uEngine.upsert({ name: 'тесткоманда2', response: 'прежний ответ', level: 'everyone', cooldown: 0 });
+  await uMcp.callTool({ name: 'command_add', args: { name: 'тесткоманда2', response: 'после агента' }, via: 'chat', user: 'modguy', ctx: { broadcasterId: '100' } });
+  const uCmd2 = await uAgent.undoLast(1);
+  const uCmd2Row = uEngine.custom.find((c) => c.name === 'тесткоманда2');
+  ok('агент: undo command_add поверх существующей — прежний вариант восстановлен, не потерян',
+    uCmd2.undone.length === 1 && uCmd2Row?.response === 'прежний ответ');
+  await uMcp.callTool({ name: 'quote_add', args: { text: 'цитата для отката' }, via: 'chat', user: 'modguy', ctx: { broadcasterId: '100', user: 'ModGuy' } });
+  const quotesAfterAdd = uQuotes.store.length;
+  const uQuote = await uAgent.undoLast(1);
+  ok('агент: undo quote_add — цитата удалена по номеру',
+    quotesAfterAdd === 1 && uQuote.undone.length === 1 && uQuotes.store.length === 0);
+  await uMcp.callTool({ name: 'music_volume', args: { percent: 40 }, via: 'chat', user: 'modguy', ctx: { broadcasterId: '100' } });
+  const volAfterSet = uSettings.songs.volume;
+  const uVol = await uAgent.undoLast(1);
+  ok('агент: undo music_volume — прежняя громкость вернулась (oldVolume из undo-данных)',
+    volAfterSet === 40 && uVol.undone.length === 1 && uSettings.songs.volume === 80
+    && /80/.test(uVol.undone[0].text));
+  // мёртвая запись: undo-тип существует, но данных нет → applied:true, очередь не залипает
+  // (отдельный журнал: undo music_volume порождает НОВУЮ undoable-запись — undo-of-undo,
+  //  для этого теста нужен журнал с контролируемым содержимым)
+  const jDead = new AgentJournal({ file: path.join(process.env.BOT_DATA_DIR, 'agent-journal-dead.json') });
+  jDead.add({ at: Date.now(), user: 'modguy', tool: 'announce', args: '{}', ok: true, result: 'анонс отправлен', channel: '100', via: 'chat', undo: null });
+  jDead.add({ at: Date.now(), user: 'modguy', tool: 'set_title', args: '{}', ok: true, result: 'название обновлено', channel: '100', via: 'chat', undo: { possible: true, type: 'title', data: {} } });
+  const uDeadAgent = new ChatAgent({
+    settings: uSettings, logs: { system: [] }, mcp: uMcp, journal: jDead,
+    helix: { sendMessage: async () => ({}) }, helixBc: catBc, broadcasterAuth: catDeps.broadcasterAuth,
+    auth: { tokens: { userId: '1', login: 'testbot' } },
+    live: { snapshot: () => ({}), isLive: () => false }, channels: { list: () => [{ id: '100', login: 'mychannel' }], loginOf: () => 'mychannel' },
+  });
+  const uDead = await uDeadAgent.undoLast(1);
+  const uDeadEntry = jDead.entries().find((e) => e.tool === 'set_title' && e.undo?.type === 'title' && e.undo?.applied === true);
+  const uDeadAgain = await uDeadAgent.undoLast(1);
+  ok('агент: мёртвая undo-запись помечается applied (с причиной) — повторный undoLast об неё не спотыкается',
+    uDead.undone.length === 0 && uDead.errors.length === 1 && /старое название неизвестно/.test(uDead.errors[0])
+    && uDeadEntry?.undo?.error !== undefined
+    && uDeadAgain.undone.length === 0 && uDeadAgain.errors.length === 0);
+
+  // ---- 13f. FIX-ревью: журнал-дебаунс, санитизация ошибок, merge-кулдаун ----
+  const djFile = path.join(process.env.BOT_DATA_DIR, 'agent-journal-debounce.json');
+  const dj = new AgentJournal({ file: djFile });
+  dj.add({ user: 'u', tool: 't', args: '{}', ok: true, result: 'р1', channel: '100', via: 'chat', undo: null });
+  const djWrittenEarly = fs.existsSync(djFile); // add() больше не пишет диск synchronously
+  dj.save();
+  ok('агент: журнал — add() не пишет диск на каждый вызов (позже сработает debounce 2с); save() пишет сразу',
+    djWrittenEarly === false && fs.existsSync(djFile) === true);
+  const scrubbed = agentErrorText(new AgentApiError('fetch https://api.deepseek.com/v1/chat/completions failed key deadbeefcafe0123', 0));
+  const scrubbedPlain = agentErrorText(new Error('сеть: токен aabbccddeeff0011223 умер'));
+  ok('агент: agentErrorText срезает URL и hex-хвосты (≥16) из текста ошибки для чата',
+    !/https?:\/\//.test(scrubbed) && scrubbed.includes('[ссылка]') && scrubbed.includes('[ключ]')
+    && !/[0-9a-f]{16}/i.test(scrubbedPlain) && !/https?:\/\//.test(scrubbedPlain));
+  const { mergeAgent } = await import('../src/bot/settings-merge.js');
+  const mcEnabled = { enabled: false, cooldownSec: 0 };
+  mergeAgent(mcEnabled, { enabled: true, cooldownSec: 0 }); // панель включила агента с нулевым кулдауном
+  const mcDisabled = { enabled: false, cooldownSec: 42 };
+  mergeAgent(mcDisabled, { cooldownSec: 0 }); // фича выключена — ноль не мешает, не трогаем
+  const mcBig = { enabled: true, cooldownSec: 600 };
+  mergeAgent(mcBig, { cooldownSec: 600 });
+  ok('агент: merge — при enabled кулдаун 0 тихо поднимается сервером до 3 сек; выключенной фиче 0 разрешён',
+    mcEnabled.enabled === true && mcEnabled.cooldownSec === 3
+    && mcDisabled.enabled === false && mcDisabled.cooldownSec === 0
+    && mcBig.cooldownSec === 600);
+  void CommandEngine;
 
   // ---- 14. журнал-кольцо: 100 записей, хвост для /api/state ----
   const ringJournal = new AgentJournal({ file: path.join(process.env.BOT_DATA_DIR, 'agent-journal-ring.json') });

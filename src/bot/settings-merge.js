@@ -238,6 +238,13 @@ export function mergeAgent(cur, a) {
         .slice(0, 50);
     }
   }
-  if (a.cooldownSec !== undefined) cur.cooldownSec = Math.max(0, Math.min(3600, Math.round(Number(a.cooldownSec) || 0)));
+  if (a.cooldownSec !== undefined) {
+    // панель позволяет поставить 0 — при ВКЛЮЧЁННОМ агенте это долбёжка платного API,
+    // сервер тихо поднимает кулдаун до минимальных 3 сек (selftest это отражает);
+    // выключенной фиче нулевой кулдаун не мешает — оставляем как есть
+    const enabled = a.enabled !== undefined ? Boolean(a.enabled) : cur.enabled === true;
+    const floor = enabled ? 3 : 0;
+    cur.cooldownSec = Math.max(floor, Math.min(3600, Math.round(Number(a.cooldownSec) || 0)));
+  }
   if (a.maxTokens !== undefined) cur.maxTokens = Math.max(64, Math.min(8192, Math.round(Number(a.maxTokens) || 1024)));
 }

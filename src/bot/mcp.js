@@ -7,11 +7,42 @@
 // один источник правды для обоих. Авторизация роута: Bearer = settings.agent.mcpToken
 // (токен = доверие хозяйки: внешнему клиенту доступны и опасные инструменты).
 
+import { timingSafeEqual } from 'node:crypto';
+
 /** Версия протокола MCP, которую сервер говорит в initialize (2025-06-18 — Streamable HTTP). */
 export const MCP_PROTOCOL_VERSION = '2025-06-18';
 
 /** Уровни риска инструментов: safe (чтение) / moderate (меняет состояние) / dangerous (модерация). */
 export const MCP_DANGERS = new Set(['safe', 'moderate', 'dangerous']);
+
+/**
+ * Валидация аргументов по inputSchema (type/required; enum-поля). null — всё в порядке,
+ * иначе текст проблемы для ответа инструмента/-32602. До хендлера: мусор не исполняется.
+ */
+export function validateToolArgs(schema, args) {
+  const s = schema && typeof schema === 'object' ? schema : {};
+  const a = args && typeof args === 'object' && !Array.isArray(args) ? args : {};
+  const props = s.properties && typeof s.properties === 'object' ? s.properties : {};
+  const required = Array.isArray(s.required) ? s.required : [];
+  for (const key of required) {
+    if (a[key] === undefined || a[key] === null || a[key] === '') return `не хватает обязательного поля «${key}»`;
+  }
+  const typeOf = (v) => (Array.isArray(v) ? 'array' : (v === null ? 'null' : typeof v));
+  for (const [key, spec] of Object.entries(props)) {
+    if (a[key] === undefined || a[key] === null) continue; // null у необязательного поля = «не задано»
+    const want = String(spec?.type ?? '');
+    const got = typeOf(a[key]);
+    if (want === 'string' && got !== 'string') return `поле «${key}» должно быть строкой`;
+    if (want === 'number' && got !== 'number') return `поле «${key}» должно быть числом`;
+    if (want === 'integer' && (got !== 'number' || !Number.isInteger(a[key]))) return `поле «${key}» должно быть целым числом`;
+    if (want === 'boolean' && got !== 'boolean') return `поле «${key}» должно быть true или false`;
+    if (want === 'object' && got !== 'object') return `поле «${key}» должно быть объектом`;
+    if (Array.isArray(spec?.enum) && !spec.enum.includes(a[key])) {
+      return `поле «${key}»: допустимо ${spec.enum.map((v) => JSON.stringify(v)).join(' | ')}`;
+    }
+  }
+  return null;
+}
 
 function rpcResult(id, result) {
   return { jsonrpc: '2.0', id, result };
@@ -54,14 +85,18 @@ export class McpServer {
     this.version = String(version);
     this.getContext = getContext; // () => { broadcasterId, channel } — канал по умолчанию для MCP
     this.tools = new Map();
+    this.internalTools = new Map(); // служебные (internal: true) — только для отката; наружу не светятся
   }
 
-  /** Зарегистрировать инструмент: { name, description, inputSchema, danger, handler }. */
+  /** Зарегистрировать инструмент: { name, description, inputSchema, danger, internal?, handler }. */
   register(tool) {
     const name = String(tool?.name ?? '').trim();
     if (!name) throw new Error('инструмент без имени');
-    if (this.tools.has(name)) throw new Error(`инструмент «${name}» уже зарегистрирован`);
-    this.tools.set(name, {
+    const registry = tool?.internal === true ? this.internalTools : this.tools;
+    if (registry.has(name) || this.tools.has(name) || this.internalTools.has(name)) {
+      throw new Error(`инструмент «${name}» уже зарегистрирован`);
+    }
+    registry.set(name, {
       name,
       description: String(tool?.description ?? ''),
       inputSchema: tool?.inputSchema && typeof tool.inputSchema === 'object'
@@ -113,40 +148,56 @@ export class McpServer {
     }));
   }
 
+  /** Уровень риска инструмента по имени (включая служебные); null — такого нет. */
+  dangerOf(name) {
+    const key = String(name ?? '');
+    return this.tools.get(key)?.danger ?? this.internalTools.get(key)?.danger ?? null;
+  }
+
   /**
    * Прямой вызов инструмента — единственная точка журналирования и danger-гейтов.
    * via: 'chat' — внутренний агент (опасные гейтятся тумблером settings.agent.moderation),
-   * via: 'mcp' — внешний клиент с токеном (токен = доверие, ограничений нет).
-   * Возвращает { ok, text, undo }.
+   * via: 'mcp' — внешний клиент с токеном (токен = доверие, ограничений нет),
+   * via: 'undo' — служебный откат (клик стримера по кнопке; danger-гейт не режет rollback).
+   * Возвращает { ok, text, undo, pending?, invalidParams? }.
    */
   async callTool({ name, args = {}, via = 'chat', user = '', ctx }) {
     const key = String(name ?? '');
-    const tool = this.tools.get(key);
+    const tool = this.tools.get(key) ?? this.internalTools.get(key);
     const channel = ctx?.broadcasterId ? String(ctx.broadcasterId) : '';
     if (!tool) {
       const text = `инструмент «${key || '—'}» не существует; доступные: ${[...this.tools.keys()].join(', ')}`.slice(0, 800);
       this._journalAdd({ via, user, tool: key, args, ok: false, result: text, channel, undo: null });
       return { ok: false, text, undo: null };
     }
-    if (via !== 'mcp' && tool.danger === 'dangerous' && this.settings?.agent?.moderation !== true) {
+    if (via !== 'mcp' && via !== 'undo' && tool.danger === 'dangerous' && this.settings?.agent?.moderation !== true) {
       const text = `инструмент «${tool.name}» выключен: модерация отключена в настройках агента`;
       this._journalAdd({ via, user, tool: tool.name, args, ok: false, result: text, channel, undo: null });
       return { ok: false, text, undo: null };
     }
+    // валидация аргументов по inputSchema ДО хендлера: -32602 для RPC, ok:false для чата
+    const invalid = validateToolArgs(tool.inputSchema, args ?? {});
+    if (invalid) {
+      const text = `аргументы неверны: ${invalid}`;
+      this._journalAdd({ via, user, tool: tool.name, args, ok: false, result: text, channel, undo: null });
+      return { ok: false, text, undo: null, invalidParams: true };
+    }
     let ok = true;
     let text = '';
     let undo = null;
+    let pending = null;
     try {
       const r = await tool.handler(args ?? {}, { ...(ctx ?? {}), via, user: String(user ?? '') });
       ok = r?.ok !== false;
       text = String(r?.text ?? '');
       undo = r?.undo ?? null;
+      pending = r?.pending ?? null;
     } catch (e) {
       ok = false;
       text = `сбой: ${e?.message ?? e}`;
     }
     this._journalAdd({ via, user, tool: tool.name, args, ok, result: text, channel, undo });
-    return { ok, text: (text || (ok ? 'готово' : 'отказ')).slice(0, 800), undo };
+    return { ok, text: (text || (ok ? 'готово' : 'отказ')).slice(0, 800), undo, pending };
   }
 
   _journalAdd(entry) {
@@ -171,8 +222,14 @@ export class McpServer {
    * Пакет (массив запросов) поддержан: отвечаем массивом, уведомления пропускаем.
    */
   async handleRpc(body, { token } = {}) {
-    const expected = String(this.settings?.agent?.mcpToken ?? '');
-    if (!expected || String(token ?? '') !== expected) {
+    const expected = Buffer.from(String(this.settings?.agent?.mcpToken ?? ''), 'utf8');
+    const given = Buffer.from(String(token ?? ''), 'utf8');
+    // постоянное время: длину сверяем заранее (претест в БАЙТАХ — кириллица длиннее
+    // в utf-8), потом timingSafeEqual — по времени ответа не вычислить ни символ, ни длину
+    const authorized = expected.length > 0
+      && expected.length === given.length
+      && timingSafeEqual(given, expected);
+    if (!authorized) {
       return { status: 401, body: rpcError(null, -32001, 'не авторизовано: MCP-токен неверен или отсутствует') };
     }
     if (Array.isArray(body)) {
@@ -213,6 +270,8 @@ export class McpServer {
           this.journal?.noteRequest?.(); // счётчик запросов копим в журнале (токены MCP-клиента не наши)
           const ctx = typeof this.getContext === 'function' ? (await this.getContext()) ?? {} : {};
           const r = await this.callTool({ name, args, via: 'mcp', user: 'mcp-client', ctx });
+          // провал валидации аргументов — это ошибка ПАРАМЕТРОВ вызова, а не инструмента: -32602
+          if (r.invalidParams) return rpcError(id, -32602, r.text);
           return rpcResult(id, {
             content: [{ type: 'text', text: r.text }],
             isError: r.ok === false,
