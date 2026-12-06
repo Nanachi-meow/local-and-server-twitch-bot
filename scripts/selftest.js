@@ -1712,6 +1712,37 @@ ok('obs: ошибка переключения подсказывает дост
     dtPaused.secondsLeft() === 3725 && dtPaused.state().running === false);
   dtSet.stop();
 
+  // ---------- панель: гейт полей таймера против poll() — баг «сбрасывается на 2» ----------
+  // юзер набирала «часы», кликала в «минуты» — и ближайший тик poll()/dtRender писал
+  // серверное значение поверх набранного: фокус-гард защищал только поле с фокусом.
+  // Фикс — флаги черновика (dtDraft/dtSetDraft) + чистая логика гейта dtWritable.
+  {
+    const panelSrc = fs.readFileSync(new URL('../src/public/app.js', import.meta.url), 'utf8');
+    const gate = panelSrc.match(/function dtWritable\(draft, activeId, fieldId\) \{[\s\S]*?\n\}/);
+    ok('донатон-панель: dtWritable есть в исходнике и извлекается',
+      !!gate && !!new Function(`return (${gate[0]})`)());
+    if (gate) {
+      const dtWritable = new Function(`return (${gate[0]})`)();
+      ok('донатон-панель: гейт полей — черновик держит набор даже без фокуса (суть бага)',
+        dtWritable(true, 'dt-base-m', 'dt-base-h') === false   // черновик: часы не трогаем, фокус ушёл в минуты
+        && dtWritable(true, 'dt-base-h', 'dt-base-h') === false // черновик + фокус в самом поле
+        && dtWritable(false, 'dt-base-h', 'dt-base-h') === false // классический фокус-гард жив
+        && dtWritable(false, 'dt-base-m', 'dt-base-h') === true  // без черновика и без фокуса — синхронизируем
+        && dtWritable(false, '', 'dt-set-s') === true);           // фокуса нет вовсе (body) — синхронизируем
+    }
+    const cfgGated = ['dt-base-h', 'dt-base-m', 'dt-base-s', 'dt-price', 'dt-label', 'dt-footer', 'dt-accent']
+      .every((id) => panelSrc.includes(`dtWritable(dtDraft, ae, '${id}')`));
+    const setGated = ['dt-set-h', 'dt-set-m', 'dt-set-s']
+      .every((id) => panelSrc.includes(`dtWritable(dtSetDraft, ae, '${id}')`));
+    ok('донатон-панель: все поля таймера зagateны черновиком, слушатели input и сброс на сейве на месте',
+      cfgGated && setGated
+      && panelSrc.includes("$('#dt-embed-url')") // секция найдена (не промахнулись по файлу)
+      && panelSrc.includes("addEventListener('input', () => { dtDraft = true; })")
+      && panelSrc.includes("addEventListener('input', () => { dtSetDraft = true; })")
+      && panelSrc.includes('dtDraft = false; // черновик стал сохранением')
+      && panelSrc.includes('dtSetDraft = false; // набранное установлено'));
+  }
+
   // ---------- baseSeconds: стартовое время с секундами ----------
   const dtSec = new DonaTimer({ logs: dtLogs, settings: { donaTimer: { enabled: true, baseMinutes: 0, baseSeconds: 30, pricePerMinute: 50 }, donations: {} } });
   dtSec.onStreamStart();

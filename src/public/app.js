@@ -3582,26 +3582,52 @@ $('#dt-embed-copy').addEventListener('click', async () => {
 });
 // читается из /api/state (donaTimer: {enabled, running, secondsLeft, totalRub, label, footer, accent})
 
+// Черновик формы таймера: input-евент любого поля = юзер редактирует и ЕЩЁ НЕ СОХРАНИЛ.
+// Пока черновик жив, dtRender не перетирает поля формы серверными значениями ВООБЩЕ —
+// классический фокус-гард защищал только поле, в котором сейчас фокус: юзер набирал
+// «часы», кликал в «минуты» — и ближайший тик poll() (2 сек) писал часы обратно
+// (серверные baseMinutes=120мин → «2» поверх набранного). Тот же класс бага: правка
+// «надписи»/«цены» умирала при переходе в соседнее поле; тумблер «таймер включён»
+// сносил всю несохранённую форму. Снимается флаг успешным сохранением (или set для
+// полей «сейчас») — после него poll() снова синхронизирует поля с сервера.
+let dtDraft = false;    // несохранённые правки настроек: стартовое время, цена, надписи, цвет
+let dtSetDraft = false; // несохранённый набор полей «сейчас» (ручная установка остатка)
+for (const id of ['dt-base-h', 'dt-base-m', 'dt-base-s', 'dt-price', 'dt-label', 'dt-footer', 'dt-accent']) {
+  $(`#${id}`)?.addEventListener('input', () => { dtDraft = true; });
+}
+for (const id of ['dt-set-h', 'dt-set-m', 'dt-set-s']) {
+  $(`#${id}`)?.addEventListener('input', () => { dtSetDraft = true; });
+}
+
+// чистая логика гейта: можно ли dtRender перезаписать поле серверным значением?
+// draft=true — нет (несохранённый черновик, даже если фокус ушёл из поля);
+// иначе — классический фокус-гард (не пишем поверх набираемого). selftest извлекает
+// эту функцию из исходника панели и гонит таблицу решений напрямую.
+function dtWritable(draft, activeId, fieldId) {
+  return draft === false && activeId !== fieldId;
+}
+
 function dtRender(st) {
   const dt = st.donaTimer ?? {};
   const cfg = window.__settings?.donaTimer ?? {};
   $('#dt-enabled').checked = dt.enabled === true;
   const baseTotal = (Number(cfg.baseMinutes) || 0) * 60 + (Number(cfg.baseSeconds) || 0);
-  if (document.activeElement?.id !== 'dt-base-h') $('#dt-base-h').value = Math.floor(baseTotal / 3600);
-  if (document.activeElement?.id !== 'dt-base-m') $('#dt-base-m').value = Math.floor((baseTotal % 3600) / 60);
-  if (document.activeElement?.id !== 'dt-base-s') $('#dt-base-s').value = baseTotal % 60;
-  if (document.activeElement?.id !== 'dt-price') $('#dt-price').value = dtPricePerHour(cfg);
-  if (document.activeElement?.id !== 'dt-label') $('#dt-label').value = cfg.label ?? 'стрим закончится через';
-  if (document.activeElement?.id !== 'dt-footer') $('#dt-footer').value = cfg.footer ?? 'продлить стрим: {price}₽ за час';
-  if (document.activeElement?.id !== 'dt-accent') $('#dt-accent').value = cfg.accent ?? '#ff5a4d';
+  const ae = document.activeElement?.id;
+  if (dtWritable(dtDraft, ae, 'dt-base-h')) $('#dt-base-h').value = Math.floor(baseTotal / 3600);
+  if (dtWritable(dtDraft, ae, 'dt-base-m')) $('#dt-base-m').value = Math.floor((baseTotal % 3600) / 60);
+  if (dtWritable(dtDraft, ae, 'dt-base-s')) $('#dt-base-s').value = baseTotal % 60;
+  if (dtWritable(dtDraft, ae, 'dt-price')) $('#dt-price').value = dtPricePerHour(cfg);
+  if (dtWritable(dtDraft, ae, 'dt-label')) $('#dt-label').value = cfg.label ?? 'стрим закончится через';
+  if (dtWritable(dtDraft, ae, 'dt-footer')) $('#dt-footer').value = cfg.footer ?? 'продлить стрим: {price}₽ за час';
+  if (dtWritable(dtDraft, ae, 'dt-accent')) $('#dt-accent').value = cfg.accent ?? '#ff5a4d';
   // (источники донатов переехали: Настройки → «💰 Донаты», сюда больше не входят)
   const h = Math.floor((dt.secondsLeft ?? 0) / 3600);
   const m = Math.floor(((dt.secondsLeft ?? 0) % 3600) / 60);
   const s = (dt.secondsLeft ?? 0) % 60;
   // поля «сейчас»: живой актуальный остаток; не перезаписываем то, что юзер печатает
-  if (document.activeElement?.id !== 'dt-set-h') $('#dt-set-h').value = h;
-  if (document.activeElement?.id !== 'dt-set-m') $('#dt-set-m').value = m;
-  if (document.activeElement?.id !== 'dt-set-s') $('#dt-set-s').value = s;
+  if (dtWritable(dtSetDraft, ae, 'dt-set-h')) $('#dt-set-h').value = h;
+  if (dtWritable(dtSetDraft, ae, 'dt-set-m')) $('#dt-set-m').value = m;
+  if (dtWritable(dtSetDraft, ae, 'dt-set-s')) $('#dt-set-s').value = s;
   $('#dt-status').textContent = dt.enabled
     ? `${dt.running ? '▶ тикает' : '⏸ пауза'} · ${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')} · собрано ${dt.totalRub ?? 0}₽`
     : 'выключен';
@@ -3632,6 +3658,7 @@ $('#dt-save').addEventListener('click', async () => {
         accent: $('#dt-accent').value,
       },
     });
+    dtDraft = false; // черновик стал сохранением: poll() снова синхронизирует поля с сервера
     toast('Таймер донатона сохранён ⏱');
     poll();
   } catch (e) { toast(e.message, true); }
@@ -3719,6 +3746,7 @@ $('#dt-set-btn').addEventListener('click', async () => {
   try {
     const r = await api('/api/actions/donatimerset', { method: 'POST', body: JSON.stringify({ sec }) });
     if (r.error) { toast(r.error, true); return; }
+    dtSetDraft = false; // набранное установлено: поля «сейчас» снова показывают живой остаток
     toast(sec > 0 ? `Установлено: ${$('#dt-set-h').value || 0}ч ${$('#dt-set-m').value || 0}м ${$('#dt-set-s').value || 0}с ⏱` : 'Таймер на нуле ⏱');
     poll();
   } catch (e) { toast(e.message, true); }
