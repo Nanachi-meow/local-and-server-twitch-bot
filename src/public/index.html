@@ -30,6 +30,7 @@
     <button class="tab" data-tab="songs">🎵 Музыка</button>
     <button class="tab" data-tab="overlay">📺 Оверлей</button>
     <button class="tab" data-tab="modules">🧩 Модули</button>
+    <button class="tab" data-tab="agent">🤖 Агент</button>
     <button class="tab" data-tab="settings">Настройки</button>
   </nav>
 
@@ -855,6 +856,105 @@
           <span class="hint" id="modules-count"></span>
         </div>
         <div id="modules-list"></div>
+      </div>
+    </section>
+
+    <!-- ============ 🤖 АГЕНТ ============ -->
+    <section id="tab-agent" class="tabpane">
+      <div class="card">
+        <h2>🤖 Настройки агента</h2>
+        <p class="hint">ИИ-ассистент в чате: откликается на триггер-слово в начале сообщения и может вызывать инструменты бота — категория, название, OBS-сцены, музыка, донат-таймер и др. <b>Из коробки агент молчит</b> — включи тумблер после вставки ключа провайдера.</p>
+        <div class="evcard">
+          <label><input type="checkbox" id="agent-enabled" /> включён <span class="hint">— из коробки выключен: агент молчит, пока ты не включишь его после вставки ключа</span></label>
+          <label>провайдер
+            <select id="agent-provider">
+              <option value="openai">OpenAI</option>
+              <option value="deepseek">DeepSeek</option>
+              <option value="qwen">Qwen (DashScope)</option>
+              <option value="grok">Grok (xAI)</option>
+              <option value="gemini">Gemini (OpenAI-режим)</option>
+              <option value="custom">Свой сервер</option>
+            </select>
+          </label>
+          <p class="hint" id="agent-provider-hint"></p>
+          <label>API-ключ <span class="hint">— как у password-полей донатов: оставь пустым, чтобы не менять сохранённый</span></label>
+          <input type="password" id="agent-api-key" class="wide" maxlength="300" placeholder="sk-…" autocomplete="off" />
+          <label>модель <span class="hint">— пусто = дефолтная модель провайдера</span></label>
+          <input type="text" id="agent-model" maxlength="100" placeholder="gpt-4o-mini" />
+          <div id="agent-baseurl-row" class="hidden">
+            <label>baseUrl <span class="hint">— адрес OpenAI-совместимого сервера, например http://127.0.0.1:8000/v1</span></label>
+            <input type="text" id="agent-baseurl" class="wide" maxlength="300" placeholder="http://127.0.0.1:8000/v1" />
+          </div>
+          <label>триггер-слова <span class="hint">— можно несколько через запятую; слово ставится в начале сообщения</span></label>
+          <input type="text" id="agent-trigger" class="wide" maxlength="200" placeholder="агент" />
+          <label>круг юзеров — кому агент отвечает</label>
+          <div class="rp-row">
+            <label class="hint"><input type="checkbox" id="agent-u-streamer" /> 👑 стример</label>
+            <label class="hint"><input type="checkbox" id="agent-u-mods" /> 🛡 моды</label>
+            <label class="hint"><input type="checkbox" id="agent-u-vips" /> 💎 випы</label>
+            <label class="hint"><input type="checkbox" id="agent-u-all" /> 🎭 все</label>
+          </div>
+          <label>доп. ники через запятую <span class="hint">— персональный круг поверх галок</span></label>
+          <input type="text" id="agent-u-list" class="wide" maxlength="300" placeholder="friend_login, ещё_ник" />
+          <label><input type="checkbox" id="agent-moderation" /> разрешить модерацию (бан/таймаут/варн)</label>
+          <p class="hint">опасные инструменты для агента в чате; ВЫКЛ = агент их не видит. Кому можно ещё — смотри тумблеры круга выше.</p>
+          <div class="rp-row">
+            <label class="hint">кулдаун, сек (между обращениями к ИИ) <input type="number" id="agent-cooldown" min="0" max="3600" style="width:90px" /></label>
+            <label class="hint">maxTokens (потолок ответа модели) <input type="number" id="agent-maxtokens" min="64" max="8192" style="width:90px" /></label>
+          </div>
+          <div class="row">
+            <button class="act" id="agent-save">💾 Сохранить настройки агента</button>
+            <button class="act ghost" id="agent-test" title="реальный вызов провайдера">🧪 Тест</button>
+          </div>
+          <div class="evcard" style="margin-top:10px">
+            <label>текст тестового запроса <span class="hint">— 🧪 Тест запускает пайплайн так, будто стример написала это в чат; ответ появится здесь и НЕ уйдёт в чат. ⚠️ тратит токены провайдера</span></label>
+            <input type="text" id="agent-test-text" class="wide" maxlength="480" placeholder="как дела? сколько зрителей?" />
+            <p class="hint" id="agent-test-result"></p>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>🔌 MCP-подключение</h2>
+        <p class="hint">Для внешних ИИ-клиентов с поддержкой MCP: подключись к адресу ниже с этим Bearer-токеном — станут доступны инструменты бота (стрим, OBS, музыка и др.).</p>
+        <div class="evcard">
+          <label>адрес MCP-сервера (POST)</label>
+          <div class="row">
+            <input type="text" id="agent-mcp-url" readonly style="flex:1; min-width:240px" />
+            <button class="act ghost" id="agent-mcp-copy">Скопировать</button>
+          </div>
+          <label>MCP-токен (Bearer)</label>
+          <div class="row">
+            <input type="password" id="agent-mcp-token" readonly autocomplete="off" style="flex:1; min-width:240px" />
+            <button class="act ghost" id="agent-mcp-show">Показать</button>
+            <button class="act ghost" id="agent-mcp-copy-token">Скопировать</button>
+            <button class="act ghost" id="agent-mcp-regen">⟳ Перегенерировать</button>
+          </div>
+          <p class="hint">⟳ Перегенерировать выдаёт новый токен — <b>старый перестаёт работать немедленно</b>, внешние клиенты придётся переподключить. Токен живёт только в локальных настройках (data\settings.json, gitignored).</p>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>📊 Статистика</h2>
+        <p class="hint" id="agent-status-line"></p>
+        <div class="statgrid">
+          <div class="stat"><div class="num" id="ag-st-tokens-total">—</div><div class="lbl">токенов всего</div></div>
+          <div class="stat"><div class="num" id="ag-st-tokens-stream">—</div><div class="lbl">за эфир</div></div>
+          <div class="stat"><div class="num" id="ag-st-requests">—</div><div class="lbl">запросов</div></div>
+        </div>
+        <div class="row">
+          <button class="act ghost" id="agent-stats-reset">обнулить счётчики</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>📒 Журнал действий</h2>
+        <p class="hint">Каждый вызов инструмента — агентом в чате или внешним MCP-клиентом: время, кто, что, результат. «↩ Откатить» — для категорий, названий, OBS-сцен, банов и таймаутов (старое значение хранится в записи); перед откатом панель спросит подтверждение.</p>
+        <div class="rp-row" style="margin-bottom:10px">
+          <button class="act ghost" id="agent-journal-reload">⟳ Обновить журнал</button>
+          <span class="hint" id="agent-journal-count"></span>
+        </div>
+        <div id="agent-journal" class="agent-journal"></div>
       </div>
     </section>
 

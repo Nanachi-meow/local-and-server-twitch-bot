@@ -542,6 +542,17 @@ details.guide-box .guide-body code:hover { text-decoration: underline; }
 .vod-journal .vj.warn { color: var(--warn); }
 .vod-journal .vj.error { color: var(--err); }
 
+/* 🤖 агент: журнал действий (вкладка «Агент») — строки как у VOD-журнала, кнопка отката справа */
+.agent-journal { display: flex; flex-direction: column; gap: 4px; font-size: 13px; line-height: 1.5; }
+.agent-journal .vj { padding: 4px 10px; border-radius: 6px; background: rgba(255,255,255,.04); word-break: break-word; }
+.agent-journal .vj .t { color: var(--muted); font-size: 11px; margin-right: 6px; white-space: nowrap; }
+.agent-journal .vj .via { color: var(--muted); font-size: 11px; margin-right: 6px; }
+.agent-journal .vj .tool { color: var(--accent); font-weight: 600; }
+.agent-journal .vj.ok { color: var(--ok); }
+.agent-journal .vj.err { color: var(--err); }
+.agent-journal .vj .act { padding: 2px 10px; font-size: 12px; margin-left: 8px; }
+.agent-journal .vj.done-undo { text-decoration: line-through; opacity: .6; }
+
 /* фан-команды: аккордеон-меню */
 .rp-item { border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; margin-bottom: 10px; background: rgba(255, 255, 255, 0.02); }
 .rp-item summary { cursor: pointer; list-style: none; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }

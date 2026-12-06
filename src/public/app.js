@@ -101,6 +101,11 @@ $$('.tab').forEach((btn) => {
     }
     if (btn.dataset.tab === 'autoso') requestAnimationFrame(() => { asoEngine.rerender(); });
     if (btn.dataset.tab === 'overlay') requestAnimationFrame(() => { wodEngine.rerender(); whEdLoad(whOverlay); });
+    // 🤖 агент: настройки и журнал тянем по открытию вкладки (НЕ в poll —journal тяжёлый)
+    if (btn.dataset.tab === 'agent') {
+      loadAgentSettings().catch(() => {});
+      loadAgentJournal().catch(() => {});
+    }
   });
 });
 
@@ -356,6 +361,9 @@ function renderState(st) {
 
   // 💾 VOD: статус модуля + журнал (обновляется вместе с остальным состоянием)
   try { renderVodState(st); } catch {}
+
+  // 🤖 агент: лёгкий срез /api/state — только числа/статус; журнал отдельно (кнопка «Обновить»)
+  try { renderAgentState(st.agent); } catch {}
 
   window.__state = st;
 }
@@ -5352,6 +5360,209 @@ $('#modules-list').addEventListener('click', async (e) => {
     toast('Настройки модуля сохранены ✅');
     loadModules();
   } catch (err) { toast(err.message, true); }
+});
+
+// ---------------- 🤖 ИИ-агент чата (вкладка «Агент», этап 2) ----------------
+// Паттерны — как у карточек донатов/VOD: гидрация с фокус-гардами (пока юзер
+// печатает, поля не перезаписываем), журнал — тяжёлый, тянем ТОЛЬКО по
+// открытию вкладки/кнопке (НЕ в poll), статистика — лёгкий срез из poll().
+
+// зеркалим пресеты сервера (agent.js AGENT_PROVIDERS): подпись, дефолтная модель,
+// подсказка про baseUrl (Qwen-Китай, Gemini и т.п.)
+const AGENT_PROVIDERS_PANEL = {
+  openai: { label: 'OpenAI', baseUrl: 'https://api.openai.com/v1', defaultModel: 'gpt-4o-mini', hint: 'ключ — на platform.openai.com' },
+  deepseek: { label: 'DeepSeek', baseUrl: 'https://api.deepseek.com/v1', defaultModel: 'deepseek-chat', hint: 'ключ — на platform.deepseek.com' },
+  qwen: { label: 'Qwen (DashScope)', baseUrl: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1', defaultModel: 'qwen-plus', hint: 'международный DashScope; для Китая впиши baseUrl: https://dashscope.aliyuncs.com/compatible-mode/v1' },
+  grok: { label: 'Grok (xAI)', baseUrl: 'https://api.x.ai/v1', defaultModel: 'grok-3-mini', hint: 'ключ — на console.x.ai' },
+  gemini: { label: 'Gemini', baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai/', defaultModel: 'gemini-2.0-flash', hint: 'OpenAI-совместимый режим Gemini; если регион не пускает — прокси на подвкладке 🌐 Прокси' },
+  custom: { label: 'Свой сервер', baseUrl: '', defaultModel: '', hint: 'впиши baseUrl и модель — любой OpenAI-совместимый сервер' },
+};
+const AGENT_PROVIDER_KEYS = Object.keys(AGENT_PROVIDERS_PANEL);
+
+let agentHydrated = false; // форма заполнена с сервера — сейвить пустую нельзя (как vodHydrated)
+
+/** Гидрация полей с фокус-гардами: активное поле юзера не трогаем. */
+async function loadAgentSettings() {
+  const a = (await api('/api/settings')).agent ?? {};
+  const hydrate = (sel, val) => { const el = $(sel); if (el && document.activeElement !== el) el.value = val; };
+  const hydrateChk = (sel, val) => { const el = $(sel); if (el && document.activeElement !== el) el.checked = val; };
+  hydrateChk('#agent-enabled', a.enabled === true);
+  hydrate('#agent-provider', AGENT_PROVIDER_KEYS.includes(a.provider) ? a.provider : 'deepseek');
+  applyAgentProviderUI($('#agent-provider').value);
+  hydrate('#agent-api-key', a.apiKey ?? ''); // как token-поля донатов: сервер возвращает, панель показываетmasked
+  hydrate('#agent-model', a.model ?? '');
+  hydrate('#agent-baseurl', a.baseUrl ?? '');
+  hydrate('#agent-trigger', a.triggerWord ?? '');
+  hydrateChk('#agent-u-streamer', a.users?.streamer !== false); // дефолт сервера: стримеру можно
+  hydrateChk('#agent-u-mods', a.users?.mods === true);
+  hydrateChk('#agent-u-vips', a.users?.vips === true);
+  hydrateChk('#agent-u-all', a.users?.all === true);
+  hydrate('#agent-u-list', (Array.isArray(a.users?.list) ? a.users.list : []).join(', '));
+  hydrateChk('#agent-moderation', a.moderation === true);
+  hydrate('#agent-cooldown', Number(a.cooldownSec) || 0);
+  hydrate('#agent-maxtokens', Number(a.maxTokens) || 1024);
+  hydrate('#agent-mcp-token', a.mcpToken ?? '');
+  agentHydrated = true;
+}
+
+/** Подпись провайдера + placeholder модели + видимость baseUrl (только «Свой»). */
+function applyAgentProviderUI(provider) {
+  const p = AGENT_PROVIDERS_PANEL[provider] ?? AGENT_PROVIDERS_PANEL.custom;
+  $('#agent-provider-hint').textContent = p.hint || (p.baseUrl ? `адрес API: ${p.baseUrl}/chat/completions` : '');
+  $('#agent-model').placeholder = p.defaultModel || '(имя модели, обязательно)';
+  $('#agent-baseurl-row').classList.toggle('hidden', provider !== 'custom');
+}
+$('#agent-provider').addEventListener('change', () => applyAgentProviderUI($('#agent-provider').value));
+
+// 💾 сохранение: патч settings.agent — merge-слой сервера сохранит неспомянутые
+$('#agent-save').addEventListener('click', async () => {
+  if (!agentHydrated) { toast('Настройки ещё грузятся — секунду', true); return; }
+  const provider = $('#agent-provider').value;
+  const patch = {
+    agent: {
+      enabled: $('#agent-enabled').checked,
+      provider,
+      model: $('#agent-model').value.trim(),
+      // пресет-провайдер: baseUrl пусто → сервер берёт адрес пресета; «Свой» — только явный
+      baseUrl: provider === 'custom' ? $('#agent-baseurl').value.trim() : '',
+      triggerWord: $('#agent-trigger').value.trim(),
+      moderation: $('#agent-moderation').checked,
+      users: {
+        streamer: $('#agent-u-streamer').checked,
+        mods: $('#agent-u-mods').checked,
+        vips: $('#agent-u-vips').checked,
+        all: $('#agent-u-all').checked,
+        list: $('#agent-u-list').value.split(',').map((s) => s.trim().replace(/^@/, '').toLowerCase()).filter(Boolean),
+      },
+      cooldownSec: Math.max(0, Number($('#agent-cooldown').value) || 0),
+      maxTokens: Math.max(64, Number($('#agent-maxtokens').value) || 1024),
+    },
+  };
+  const key = $('#agent-api-key').value.trim();
+  if (key) patch.agent.apiKey = key; // пустое поле — не затираем сохранённый ключ (паттерн obs-password)
+  try {
+    await putSettings(patch);
+    toast('Настройки агента сохранены ✅');
+    loadAgentSettings().catch(() => {});
+    poll();
+  } catch (e) { toast(e.message, true); }
+});
+
+// 🧪 тест: полный пайплайн от лица стримера, ответ в панель (тратит токены!)
+$('#agent-test').addEventListener('click', async () => {
+  const text = $('#agent-test-text').value.trim();
+  const out = $('#agent-test-result');
+  if (!text) { out.textContent = 'напиши текст запроса выше'; return; }
+  out.textContent = 'думаю… (реальный вызов провайдера — тратит токены)';
+  try {
+    const r = await api('/api/actions/agenttest', { method: 'POST', body: JSON.stringify({ text }) });
+    out.textContent = `🤖 ${r.answer || '(модель ответила пусто)'}`;
+    poll(); // счётчики могли вырасти
+  } catch (e) {
+    out.textContent = `❌ ${e.message}`;
+  }
+});
+
+// 🔌 MCP: адрес по факту этой панели + копирование в буфер (как webhook-строки донатов)
+$('#agent-mcp-url').value = `${location.origin}/mcp`;
+$('#agent-mcp-copy').addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText($('#agent-mcp-url').value); toast('MCP-адрес скопирован ✅'); }
+  catch { $('#agent-mcp-url').select(); toast('Выделила поле — Ctrl+C', true); }
+});
+$('#agent-mcp-copy-token').addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText($('#agent-mcp-token').value); toast('MCP-токен скопирован ✅'); }
+  catch { $('#agent-mcp-token').select(); toast('Выделила поле — Ctrl+C', true); }
+});
+$('#agent-mcp-show').addEventListener('click', () => {
+  const el = $('#agent-mcp-token');
+  const hidden = el.type === 'password';
+  el.type = hidden ? 'text' : 'password';
+  $('#agent-mcp-show').textContent = hidden ? 'Скрыть' : 'Показать';
+});
+$('#agent-mcp-regen').addEventListener('click', async () => {
+  if (!confirm('Перегенерировать MCP-токен? Старый перестанет работать НЕМЕДЛЕННО — внешние клиенты придётся переподключить.')) return;
+  try {
+    const r = await api('/api/actions/agentmcpregen', { method: 'POST', body: '{}' });
+    if (r?.mcpToken) $('#agent-mcp-token').value = r.mcpToken;
+    toast('MCP-токен перегенерирован 🔌');
+  } catch (e) { toast(e.message, true); }
+});
+
+// 📊 статистика: лёгкий agent-срез /api/state — обновляется в poll(), числа только
+function renderAgentState(a) {
+  if (!a) return;
+  const nums = {
+    '#ag-st-tokens-total': Number(a.tokensTotal ?? 0),
+    '#ag-st-tokens-stream': Number(a.tokensStream ?? 0),
+    '#ag-st-requests': Number(a.requestsTotal ?? 0),
+  };
+  for (const [sel, v] of Object.entries(nums)) {
+    const el = $(sel);
+    if (el && el.textContent !== String(v)) el.textContent = v;
+  }
+  const line = $('#agent-status-line');
+  if (line) {
+    const tools = a.tools ?? {};
+    const total = Number(tools.safe ?? 0) + Number(tools.moderate ?? 0) + Number(tools.dangerous ?? 0);
+    let bits;
+    if (a.enabled !== true) bits = '⏸ агент выключен — в чате молчит (из коробки так и живёт)';
+    else if (!a.configured) bits = '⚠️ включён, но ключ не вставлен — на обращения отвечает молчанием';
+    else bits = `✅ включён · ${AGENT_PROVIDERS_PANEL[a.provider]?.label ?? a.provider} · модель: ${a.modelChosen || '—'}`;
+    bits += ` · инструментов: ${total} (safe ${tools.safe ?? 0} / меняющие ${tools.moderate ?? 0} / опасные ${tools.dangerous ?? 0})`;
+    if (a.moderation === true) bits += ' · модерация разрешена ⚠️';
+    if (line.dataset.key !== bits) { line.dataset.key = bits; line.textContent = bits; }
+  }
+}
+
+$('#agent-stats-reset').addEventListener('click', async () => {
+  try {
+    await api('/api/actions/agentstatsreset', { method: 'POST', body: '{}' });
+    toast('Счётчики агента обнулены');
+    poll();
+  } catch (e) { toast(e.message, true); }
+});
+
+// 📒 журнал: последние 50 записей по кнопке/открытию вкладки (НЕ в poll — тяжёлый).
+// seq = позиция с конца кольца: по ней сервер делает адресный undoAt; {at, tool} —
+// отпечаток записи, сервер сверит его перед откатом (журнал мог сдвинуться).
+async function loadAgentJournal() {
+  const box = $('#agent-journal');
+  try {
+    const j = await api('/api/agent/journal?limit=50');
+    const entries = Array.isArray(j?.entries) ? j.entries : [];
+    $('#agent-journal-count').textContent = entries.length ? `записей: ${entries.length}` : '';
+    box.innerHTML = entries.length
+      ? [...entries].reverse().map((e) => {
+        const undoable = e.undo?.possible === true && e.undo?.applied !== true;
+        const undone = e.undo?.applied === true;
+        const args = String(e.args ?? '').length > 60 ? `${String(e.args).slice(0, 60)}…` : String(e.args ?? '');
+        return `<div class="vj ${e.ok === false ? 'err' : 'ok'}${undone ? ' done-undo' : ''}">
+  <span class="t">${fmtTime(e.at)}</span><span class="via">[${e.via === 'mcp' ? 'MCP' : 'чат'}]</span>${esc(e.user || '—')} → <span class="tool">${esc(e.tool)}</span>(${esc(args)}) — ${esc(e.result || (e.ok === false ? 'ошибка' : 'готово'))}${undoable ? ` <button class="act ghost a-undo" data-seq="${Number(e.seq) || 0}" data-at="${Number(e.at) || 0}" data-tool="${esc(e.tool)}">↩ Откатить</button>` : ''}${undone ? ' <span class="via">(откачено)</span>' : ''}
+</div>`;
+      }).join('')
+      : '<p class="hint">Журнал пуст — записи появятся, когда агент в чате или внешний MCP-клиент вызовут инструмент.</p>';
+  } catch (e) {
+    box.innerHTML = `<p class="hint">Журнал недоступен: ${esc(e.message)}</p>`;
+  }
+}
+
+$('#agent-journal-reload').addEventListener('click', () => loadAgentJournal().catch(() => {}));
+
+// ↩ адресный откат: подтверждение → экшен → перечитать журнал (запись пометится)
+$('#agent-journal').addEventListener('click', async (e) => {
+  const btn = e.target.closest('.a-undo');
+  if (!btn) return;
+  const what = `${btn.dataset.tool} (${fmtTime(Number(btn.dataset.at) || 0)})`;
+  if (!confirm(`Откатить запись: ${what}? Категория/название/сцена/бан вернутся к прежнему значению.`)) return;
+  btn.disabled = true;
+  try {
+    const r = await api('/api/actions/agentundo', {
+      method: 'POST',
+      body: JSON.stringify({ index: Number(btn.dataset.seq) || 0, at: Number(btn.dataset.at) || 0, tool: btn.dataset.tool }),
+    });
+    toast(r?.undone?.length ? `Откачено: ${r.undone[0].text}` : 'Откат завершён');
+  } catch (err) { toast(err.message, true); }
+  loadAgentJournal().catch(() => {}); // после undo — перечитать журнал
 });
 
 // ---------------- настройки ----------------

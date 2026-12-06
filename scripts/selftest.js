@@ -2858,8 +2858,10 @@ ok('obs: ошибка переключения подсказывает дост
   const {
     ChatAgent, AgentJournal, buildAgentTools,
     AGENT_PROVIDERS, AGENT_JOURNAL_MAX, AGENT_MAX_TOOL_LOOPS,
+    AGENT_MAX_CALLS_PER_REPLY, AGENT_MAX_DANGEROUS,
     parseTriggerWords, parseAgentTrigger, agentUserAllowed,
     buildChatRequest, parseUsage, sanitizeTitle,
+    agentErrorText, isAgentConfirmWord, AgentApiError,
   } = await import('../src/bot/agent.js');
   const { McpServer, MCP_PROTOCOL_VERSION } = await import('../src/bot/mcp.js');
   const { loadSettings } = await import('../src/bot/commands.js');
@@ -3063,7 +3065,7 @@ ok('obs: ошибка переключения подсказывает дост
     && loopMcp.defs({ includeDangerous: true }).some((t) => t.function.name === 'ban_user')
     && loopMcp.defs({ includeDangerous: true }).length === 26);
 
-  // ---- 8. опасный инструмент: chat — гейт, mcp (токен) — доверие ----
+  // ---- 8. опасный инструмент: chat — гейт, mcp (токен) — доверие, двухшаговый бан ----
   const modBans = [];
   const modHelix = {
     async getUserByLogin(l) { return { id: '55', login: l, display_name: 'Toxic' }; },
@@ -3076,7 +3078,9 @@ ok('obs: ошибка переключения подсказывает дост
   const modDeps = {
     helix: modHelix, auth: modAuth, live: { snapshot: () => ({}), isLive: () => false },
     channels: { list: () => [{ id: '100', login: 'mychannel' }], loginOf: () => 'mychannel' },
-    songs: null, obs: { status: 'off' }, commands: {}, processor: {}, donaTimer: {}, quotes: {},
+    songs: null, obs: { status: 'off' }, processor: {}, donaTimer: {}, quotes: {},
+    // guard целей: список модов канала — реюз механизма «!модеры» (60с-кеш)
+    commands: { channelModerators: async () => ({ list: [], error: null }) },
     settings: {}, state: {},
   };
   const modSettings = {
@@ -3095,10 +3099,15 @@ ok('obs: ошибка переключения подсказывает дост
     r1.ok === false && /выключен/.test(r1.text) && modBans.length === 0);
   modSettings.agent.moderation = true;
   const r2 = await modMcp.callTool({ name: 'ban_user', args: { login: 'Toxic', reason: 'спам' }, via: 'chat', user: 'modguy', ctx: { broadcasterId: '100' } });
-  ok('mcp: ban через chat при moderation=true — выполняется (бот-мод, /moderation/bans)',
-    r2.ok === true && modBans.length === 1
+  ok('mcp: ban через chat при moderation=true — ДВУХШАГОВО: намерение отложено, Twitch не зовётся',
+    r2.ok === true && modBans.length === 0 && r2.pending?.tool === 'ban_user' && r2.pending?.login === 'Toxic'
+    && /отложен/.test(r2.text));
+  const r3 = await modMcp.callTool({ name: 'ban_user', args: { login: 'Toxic', reason: 'спам' }, via: 'chat', user: 'modguy', ctx: { broadcasterId: '100', confirm: true } });
+  ok('mcp: ban с confirm:true (второй шаг «агент да») — выполняется (бот-мод, /moderation/bans), undo=unban',
+    r3.ok === true && modBans.length === 1
     && modBans[0].query.broadcaster_id === '100' && modBans[0].body.data[0].user_id === '55'
-    && modBans[0].body.data[0].reason === 'спам');
+    && modBans[0].body.data[0].reason === 'спам'
+    && r3.undo.possible === true && r3.undo.type === 'ban');
   await modMcp.handleRpc(
     { jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'timeout_user', arguments: { login: 'Toxic', seconds: 120 } } },
     { token: 'tok-1' },
@@ -3221,6 +3230,62 @@ ok('obs: ошибка переключения подсказывает дост
     && patchCalls.some((p) => p.body?.title === 'старый титул')
     && jCat.entries().find((e) => e.tool === 'set_title' && e.undo?.applied === true) !== undefined
     && undoBefore.length === 1);
+
+  // ---- 12b. undoAt: адресный откат записи по seq (0=новейшая) — кнопка «↩ Откатить» панели ----
+  const jAt = new AgentJournal({ file: path.join(process.env.BOT_DATA_DIR, 'agent-journal-undoat.json') });
+  jAt.add({ at: 111, user: 'modguy', tool: 'set_title', args: '{"title":"новый"}', ok: true, result: 'название обновлено', channel: '100', via: 'chat', undo: { possible: true, type: 'title', data: { oldTitle: 'старый титул' } } });
+  jAt.add({ at: 222, user: 'mcp-client', tool: 'announce', args: '{"text":"привет"}', ok: true, result: 'анонс отправлен', channel: '100', via: 'mcp', undo: { possible: false, type: 'announce', data: {} } });
+  const patchBeforeAt = patchCalls.length;
+  const agentUndoAt = new ChatAgent({
+    settings: catSettings, logs: { system: [] }, mcp: catMcp, journal: jAt,
+    helix: { sendMessage: async () => ({}) }, helixBc: catBc,
+    broadcasterAuth: catDeps.broadcasterAuth, auth: at, live: catDeps.live, channels: catDeps.channels,
+  });
+  const rAt = await agentUndoAt.undoAt(1, { at: 111, tool: 'set_title' });
+  ok('агент: undoAt — адресный откат по seq (0=новейшая), PATCH прежнего значения',
+    rAt.undone.length === 1 && rAt.undone[0].tool === 'set_title'
+    && patchCalls.length === patchBeforeAt + 1 && patchCalls.at(-1).body?.title === 'старый титул'
+    && jAt.entries().at(-2).undo?.applied === true);
+  let doubleUndo = null;
+  try { await agentUndoAt.undoAt(1, { at: 111, tool: 'set_title' }); } catch (e) { doubleUndo = e.message; }
+  ok('агент: undoAt — повторный откат той же записи честно отказывает', /уже откачена/.test(doubleUndo ?? ''));
+  jAt.add({ at: 333, user: 'u', tool: 'set_title', args: '{}', ok: true, result: 'ещё раз', channel: '100', via: 'chat', undo: { possible: true, type: 'title', data: { oldTitle: 'титул-2' } } });
+  let shifted = null;
+  try { await agentUndoAt.undoAt(1, { at: 111, tool: 'set_title' }); } catch (e) { shifted = e.message; }
+  ok('агент: undoAt — отпечаток {at,tool} ловит сдвиг журнала новыми записями (отказ вместо чужого откката)',
+    /журнал изменился/.test(shifted ?? ''));
+  let noUndo = null;
+  try { await agentUndoAt.undoAt(1, { at: 222, tool: 'announce' }); } catch (e) { noUndo = e.message; }
+  ok('агент: undoAt — у записи без отката (announce) честный отказ', /нет отката/.test(noUndo ?? ''));
+
+  // ---- 12c. runTest: полный пайплайн от лица стримера, ответ — в панель (экшен «🧪 Тест») ----
+  const testSent = [];
+  const testCalls = [];
+  const testSettings = {
+    agent: {
+      enabled: false, provider: 'openai', apiKey: '', model: '', baseUrl: '',
+      triggerWord: 'агент', users: { streamer: true, mods: false, vips: false, all: false, list: [] },
+      moderation: false, mcpToken: '', cooldownSec: 0, maxTokens: 1024, tokensTotal: 0, tokensStream: 0, requestsTotal: 0,
+    },
+  };
+  const mkTestAgent = (fetcher) => new ChatAgent({
+    settings: testSettings, logs: { system: [] }, helix: { sendMessage: async ({ text }) => { testSent.push(text); return {}; } }, auth: at,
+    live: { snapshot: () => ({}), isLive: () => false },
+    channels: { list: () => [{ id: '100', login: 'mychannel', displayName: 'MyChannel' }], loginOf: () => 'mychannel' },
+    mcp: new McpServer({ settings: testSettings, getContext: () => ({}) }),
+    journal: new AgentJournal({ file: path.join(process.env.BOT_DATA_DIR, `agent-journal-test-${testCalls.length}.json`) }),
+    fetcher,
+  });
+  let noKeyErr = null;
+  try { await mkTestAgent(async () => mkRes({ choices: [{ message: { content: 'не должен был' } }] })).runTest('привет'); } catch (e) { noKeyErr = e.message; }
+  ok('агент: runTest без ключа — честная ошибка про ключ, ни одного вызова провайдера',
+    /вставь ключ/.test(noKeyErr ?? '') && testCalls.length === 0);
+  testSettings.agent.apiKey = 'sk-test';
+  const answer = await mkTestAgent(async () => { testCalls.push(1); return mkRes({ choices: [{ message: { content: 'тест-ответ' } }], usage: { prompt_tokens: 5, completion_tokens: 5 } }); }).runTest('привет, тест из панели');
+  ok('агент: runTest с ключом — ответ вернулся в панель, в чат НЕ ушёл, счётчики честные',
+    answer === 'тест-ответ' && testCalls.length === 1 && testSent.length === 0
+    && testSettings.agent.requestsTotal === 1 && testSettings.agent.tokensTotal === 10
+    && testSettings.agent.tokensStream === 10);
 
   // ---- 13. счётчики/гейты: поток-сброс, кулдаун, тишина, warn без ключа ----
   aSettings.agent.tokensStream = 42; aSettings.agent.tokensTotal = 84;

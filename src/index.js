@@ -677,6 +677,19 @@ const app = {
     };
   },
 
+  /**
+   * 🤖 Хвост журнала агента для панели (GET /api/agent/journal — по кнопке
+   * «Обновить журнал»/открытию вкладки, НЕ в poll). Каждой записи приписываем
+   * seq — позицию с конца кольца (0 = новейшая); undoAt по ней делает адресный
+   * откат, {at, tool} рядом — отпечаток для защиты от сдвига журнала.
+   */
+  agentJournalTail(limit = 50) {
+    const all = agentJournal.entries(); // копии; кольцо ≤100 — полный список дешёвый
+    const n = Math.max(1, Math.min(100, Math.round(Number(limit) || 50)));
+    const tail = all.slice(-n);
+    return tail.map((e, i) => ({ ...e, seq: tail.length - 1 - i }));
+  },
+
   /** Баллы канала Twitch (Channel Points!), накопленные ботом на главном канале.
    *  Это НЕ внутренние botPoints — те живут отдельно в /api/state.
    *  Дорога одна — внутренний GraphQL Твича (публичного Helix-эндпоинта нет),
@@ -1367,6 +1380,32 @@ const app = {
           kind: picked.node.proto,
           list: nodes.slice(0, 10).map((n) => `${n.node.proto} · ${n.node.name || n.node.server}`),
         };
+      }
+      // ═══ 🤖 ИИ-агент чата: панель (вкладка «Агент», этап 2) ═══
+      case 'agentmcpregen': { // перегенерация Bearer-токена внешних MCP-клиентов (POST /mcp); старый перестаёт работать немедленно — подтверждение делает UI
+        const cfg = agent.cfg();
+        cfg.mcpToken = randomBytes(24).toString('hex');
+        saveJson(SETTINGS_FILE, settings);
+        logSystem('🤖 Агент: MCP-токен перегенерирован — старый перестал работать немедленно', 'warn');
+        return { mcpToken: cfg.mcpToken };
+      }
+      case 'agentstatsreset': { // обнулить счётчики токенов/запросов (карточка «Статистика»)
+        const cfg = agent.cfg();
+        cfg.tokensTotal = 0;
+        cfg.tokensStream = 0;
+        cfg.requestsTotal = 0;
+        saveJson(SETTINGS_FILE, settings);
+        logSystem('🤖 Агент: счётчики токенов и запросов обнулены из панели', 'info');
+        return { ok: true };
+      }
+      case 'agentundo': { // адресный откат записи журнала (кнопка «↩ Откатить»)
+        const r = await agent.undoAt(Number(body?.index ?? 0), { at: body?.at, tool: body?.tool });
+        logSystem(`🤖 Агент: откат из панели — ${r.undone.map((u) => u.text).join('; ')}`, 'warn');
+        return r;
+      }
+      case 'agenttest': { // 🧪 полный пайплайн от лица стримера, ответ — в панель (тратит токены!)
+        const answer = await agent.runTest(String(body?.text ?? ''));
+        return { answer };
       }
       default:
         throw new Error(`Неизвестное действие: ${action}`);

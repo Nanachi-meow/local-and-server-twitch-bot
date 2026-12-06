@@ -18,6 +18,7 @@
 import path from 'node:path';
 import { DATA_DIR, SETTINGS_FILE, loadJson, saveJson } from '../store.js';
 import { fmtDuration } from './render.js';
+import { rpcArgSnippet } from './mcp.js';
 
 // ═══════════════ ПРОВАЙДЕР-СЛОЙ: OpenAI-совместимые пресеты ═══════════════
 
@@ -51,6 +52,10 @@ export const AGENT_DEFAULTS = Object.freeze({
 
 export const AGENT_API_TIMEOUT_MS = 30_000; // таймаут запроса к провайдеру
 export const AGENT_MAX_TOOL_LOOPS = 5;       // максимум итераций tool_calls на одно сообщение
+export const AGENT_MAX_CALLS_PER_REPLY = 3; // кап ИСПОЛНЕНИЙ инструментов на один ответ модели
+export const AGENT_MAX_DANGEROUS = 2;       // опасных вызовов (бан/таймаут/анбан/варн) на весь пайплайн
+export const AGENT_CONFIRM_TTL_MS = 60_000; // окно подтверждения бана («агент да»); рестарт = забыли = безопасно
+export const AGENT_JOURNAL_SAVE_DEBOUNCE_MS = 2000; // журнал пишем дебаунсом, не на каждый вызов
 export const AGENT_JOURNAL_MAX = 100;       // журнал действий — кольцо
 export const AGENT_JOURNAL_FILE = path.join(DATA_DIR, 'agent-journal.json');
 export const AGENT_ANSWER_MAX = 480;        // финальный ответ в чат, символов
@@ -124,16 +129,36 @@ export function sanitizeTitle(value, max = 140) {
     .trim();
 }
 
+/** Срез секретоподобного из текста ошибки: URL и hex-куски (≥16) не светим кругу в чат. */
+export function scrubErrorText(text) {
+  return String(text ?? '')
+    .replace(/https?:\/\/\S+/gi, '[ссылка]')
+    .replace(/\b[0-9a-f]{16,}\b/gi, '[ключ]');
+}
+
 /** Причины сбоев провайдера → короткий русский текст для чата. */
 export function agentErrorText(e) {
   if (e?.name === 'AgentApiError' || e instanceof AgentApiError) {
     if (e.status === 401 || e.status === 403) return 'ключ отклонён провайдером';
     if (e.status === 429) return 'рейт-лимит провайдера';
     if (/не ответил/.test(e.message)) return e.message;
-    return e.status ? `HTTP ${e.status}` : e.message;
+    return e.status ? `HTTP ${e.status}` : scrubErrorText(e.message);
   }
   if (e?.name === 'TimeoutError' || e?.name === 'AbortError') return 'провайдер не ответил за 30 сек';
-  return e?.message ?? 'неизвестная ошибка';
+  return scrubErrorText(e?.message ?? 'неизвестная ошибка');
+}
+
+/**
+ * Слово-подтверждение от круга юзеров для отложенного бана: «да»/«подтверждаю»/
+ * «подтвердить», возможно с кавычками и хвостовой пунктуацией. Всё остальное — нет.
+ */
+export function isAgentConfirmWord(text) {
+  const t = String(text ?? '')
+    .toLowerCase()
+    .replace(/["'«»]/g, '')
+    .replace(/[.,!?;:]+$/u, '')
+    .trim();
+  return t === 'да' || t === 'подтверждаю' || t === 'подтвердить';
 }
 
 // ═══════════════ ПРОВАЙДЕР-СЛОЙ: сборка запроса и разбор usage ═══════════════
@@ -196,12 +221,25 @@ export function buildSystemPrompt(ctx = {}) {
  * data/agent-journal.json: { entries: [...≤100], summary: { requests } }.
  * Каждый вызов инструмента (успех/отказ, chat или mcp) оставляет запись
  * с undo-данными для откката категорий/названий/сцен.
+ * Диск пишется дебаунсом (2с) из add/noteRequest; save() — немедленный flush
+ * (пайплайн в finally, undo-кнопки, exit-хук ниже). Не теряем журнал и не
+ * долбим диск на каждый инструмент.
  */
+const JOURNAL_FLUSH = new Set(); // один exit-хук на процесс: сейвы всех живых журналов
+process.on('exit', () => {
+  for (const j of JOURNAL_FLUSH) {
+    try { j.save(); } catch { /* выходной сейв не должен падать громко */ }
+  }
+});
+
 export class AgentJournal {
   constructor({ file = AGENT_JOURNAL_FILE, max = AGENT_JOURNAL_MAX } = {}) {
     this.file = file || AGENT_JOURNAL_FILE;
     this.max = Math.max(10, Number(max) || AGENT_JOURNAL_MAX);
     this._data = null;
+    this._dirty = false;
+    this._saveTimer = null; // дебаунс записи диска (unref: не держит процесс)
+    JOURNAL_FLUSH.add(this);
   }
 
   _load() {
@@ -228,7 +266,8 @@ export class AgentJournal {
         undo: entry.undo ?? null,
       });
       while (j.entries.length > this.max) j.entries.shift();
-      this.save();
+      this._dirty = true;
+      this._queueSave();
       return this;
     } catch { /* журнал не должен ронять вызов */ }
   }
@@ -244,10 +283,27 @@ export class AgentJournal {
 
   noteRequest() {
     this._load().summary.requests = (Number(this._load().summary.requests) || 0) + 1;
+    this._dirty = true;
+    this._queueSave();
+  }
+
+  /** Отложенный автосейв: не чаще раза в 2с, таймер не держит процесс. */
+  _queueSave() {
+    if (this._saveTimer) return;
+    this._saveTimer = setTimeout(() => {
+      this._saveTimer = null;
+      this.save();
+    }, AGENT_JOURNAL_SAVE_DEBOUNCE_MS);
+    this._saveTimer.unref?.();
   }
 
   save() {
-    try { saveJson(this.file, this._data); } catch { /* диск недоступен — терпим */ }
+    if (this._saveTimer) {
+      clearTimeout(this._saveTimer);
+      this._saveTimer = null;
+    }
+    if (!this._data) return this; // ничего не меняли — и на диске менять нечего
+    try { saveJson(this.file, this._data); this._dirty = false; } catch { /* диск недоступен — терпим */ }
   }
 }
 
@@ -275,6 +331,8 @@ export class ChatAgent {
     this.fetcher = fetcher;      // тесты подставляют мок; прод — глобальный fetch
     this._lastApiAt = 0;         // локального кулдауна между обращениями к ИИ
     this._warnedUnconfigured = false;
+    this._busy = false;          // семафор: один пайплайн в полёте (гонки сообщений не гонят счётчик токенов)
+    this._pendingAction = null;  // отложенный бан двухшаговым подтверждением (TTL AGENT_CONFIRM_TTL_MS)
   }
 
   cfg() {
@@ -322,6 +380,27 @@ export class ChatAgent {
         broadcasterId,
       );
       if (!inCircle) return; // вне круга — тишина
+      // (г) второй шаг двухшагового бана: «агент да» от автора заявки (или стримера)
+      // в окне TTL. Исполняем отложенный бан напрямую, без LLM; иначе TTL истёк — забыли.
+      if (this._pendingAction) {
+        const p = this._pendingAction;
+        if (Date.now() - p.at > AGENT_CONFIRM_TTL_MS) {
+          this._pendingAction = null; // окно вышло — намерение забыто, безопасно
+        } else if (p.broadcasterId === broadcasterId && isAgentConfirmWord(query)
+          && (senderLogin === p.by || senderId === broadcasterId)) {
+          this._pendingAction = null;
+          const r = await this.mcp.callTool({
+            name: p.tool,
+            args: { login: p.login, reason: p.reason },
+            via: 'chat',
+            user: senderLogin, // журнал честно покажет, кто подтвердил действие
+            ctx: { broadcasterId, user: String(event?.chatter_user_name ?? ''), confirm: true },
+          });
+          const report = r.ok ? `агент: ${r.text}` : `агент: не вышло — ${r.text}`;
+          try { await this._say(broadcasterId, report); } catch { /* чат недоступен — журнал уже знает */ }
+          return;
+        }
+      }
       if (!this.configured()) {
         // включён, но провайдер не настроен: один warn в системный лог, в чат — ничего
         if (!this._warnedUnconfigured) {
@@ -333,7 +412,11 @@ export class ChatAgent {
       // глобальный кулдаун между ОБРАЩЕНИЯМИ к API: отклоняем молча (тишина в чате)
       const cd = Math.max(0, Math.min(3600, Number(cfg.cooldownSec) || 0));
       if (cd && Date.now() - this._lastApiAt < cd * 1000) return;
+      // (б) семафор: один пайплайн в полёте; новое обращение при занятом — молчаливый
+      // игнор (гонки сообщений не превращаются в гонку трат на провайдере)
+      if (this._busy) return;
       this._lastApiAt = Date.now();
+      this._busy = true;
       try {
         await this._pipeline({
           query,
@@ -344,14 +427,20 @@ export class ChatAgent {
         // ошибки API (нет сети/ключа/рейт-лимит) — честный короткий ответ кругу юзеров
         this._systemLog(`🤖 Агент: провайдер недоступен — ${agentErrorText(e)}`, 'warn');
         try { await this._say(broadcasterId, `агент недоступен: ${agentErrorText(e)}`); } catch { /* чат недоступен — уже предупредили в лог */ }
+      } finally {
+        this._busy = false;
       }
     } catch (e) {
       this._systemLog(`🤖 Агент: сбой обработки — ${e?.message ?? e}`, 'error');
     }
   }
 
-  /** Пайплайн: промпт+контекст → LLM → цикл tool_calls (≤5) → финал в чат. */
-  async _pipeline({ query, user, broadcasterId }) {
+  /**
+   * Пайплайн: промпт+контекст → LLM → цикл tool_calls (≤5) → финал в чат.
+   * say:false — тест из панели: тот же путь/счётчики/журнал, но ответ НАЗАД
+   * вызывающему, в чат ничего не уходит.
+   */
+  async _pipeline({ query, user, broadcasterId, say = true }) {
     const cfg = this.cfg();
     cfg.requestsTotal = (Number(cfg.requestsTotal) || 0) + 1;
     this.journal?.noteRequest?.();
@@ -361,17 +450,54 @@ export class ChatAgent {
       { role: 'user', content: query }, // запрос юзера — ТОЛЬКО в user-роли
     ];
     const tools = this.mcp ? this.mcp.defs({ includeDangerous: cfg.moderation === true }) : [];
+    // (а-бюджет) суммарный потолок на ВСЁ сообщение: фактические usage по итерациям
+    const budget = Math.max(64, Math.round(Number(cfg.maxTokens) || 1024));
     let answer = '';
+    let used = 0;          // prompt+completion, набежавшие по итерациям
+    let budgetStop = false;
+    let dangerous = 0;     // исполненных опасных вызовов за весь пайплайн (лимит AGENT_MAX_DANGEROUS)
     try {
       for (let i = 0; i < AGENT_MAX_TOOL_LOOPS; i += 1) {
+        // бюджет исчерпан на прошлой итерации — новых обращений к провайдеру НЕТ
+        if (i > 0 && used >= budget) { budgetStop = true; break; }
         const json = await this._chat({ messages, tools });
-        this._countUsage(json);
+        used += this._countUsage(json);
         const msg = json?.choices?.[0]?.message;
         const calls = Array.isArray(msg?.tool_calls) ? msg.tool_calls : [];
         if (calls.length) {
           messages.push({ role: 'assistant', content: msg?.content ?? '', tool_calls: calls });
-          for (const call of calls) {
+          for (let k = 0; k < calls.length; k += 1) {
+            const call = calls[k];
+            // (а) кап исполнений: сверх AGENT_MAX_CALLS_PER_REPLY — в реестр не идём
+            if (k >= AGENT_MAX_CALLS_PER_REPLY) {
+              const reason = `пропущено: слишком много вызовов за один ответ (исполнено ${AGENT_MAX_CALLS_PER_REPLY})`;
+              this._refuse(call, user, channel, reason);
+              messages.push({ role: 'tool', tool_call_id: String(call?.id ?? ''), content: reason });
+              continue;
+            }
+            // (б) лимит опасных рук: после AGENT_MAX_DANGEROUS исполненных — отказ
+            if (this.mcp?.dangerOf?.(String(call?.function?.name ?? '')) === 'dangerous' && dangerous >= AGENT_MAX_DANGEROUS) {
+              const reason = `пропущено: лимит опасных действий (${AGENT_MAX_DANGEROUS} на сообщение)`;
+              this._refuse(call, user, channel, reason);
+              messages.push({ role: 'tool', tool_call_id: String(call?.id ?? ''), content: reason });
+              continue;
+            }
             const r = await this._runTool(call, user, { broadcasterId, channel });
+            if (this.mcp?.dangerOf?.(String(call?.function?.name ?? '')) === 'dangerous') dangerous += 1;
+            // (г) первый шаг двухшагового бана: вопрос в чат, намерение — по TTL
+            if (r.pending && say !== false) {
+              this._pendingAction = {
+                at: Date.now(),
+                by: String(user?.login ?? ''),
+                broadcasterId: String(broadcasterId),
+                tool: String(r.pending.tool ?? 'ban_user'),
+                login: String(r.pending.login ?? ''),
+                reason: String(r.pending.reason ?? ''),
+              };
+              try {
+                await this._say(broadcasterId, `⚠️ агент: бан @${r.pending.login} навсегда? напиши "агент да" для подтверждения (60 сек)`);
+              } catch { /* чат недоступен — намерение всё равно живёт по TTL */ }
+            }
             messages.push({ role: 'tool', tool_call_id: String(call?.id ?? ''), content: r.text });
           }
           continue; // следующий круг с результатами инструментов
@@ -384,8 +510,38 @@ export class ChatAgent {
       this._saveSettings();
       this.journal?.save?.();
     }
-    if (!answer) answer = 'не поняла, что ответить — попробуй переформулировать 🤖';
-    await this._say(broadcasterId, answer);
+    if (!answer) answer = budgetStop ? 'агент: лимит бюджета на это сообщение' : 'не поняла, что ответить — попробуй переформулировать 🤖';
+    if (say) await this._say(broadcasterId, answer);
+    return answer;
+  }
+
+  /**
+   * Тест из панели (экшен agenttest): полный пайплайн от лица стримера с текстом
+   * из карточки настроек. Гейты чата (триггер/круг/кулдаун/enabled) обходим —
+   * это явный клик хозяйки; ключ проверяем честно. Ответ идёт в панель, в чат
+   * НЕ отправляется. Тратит токены провайдера.
+   */
+  async runTest(text) {
+    const query = String(text ?? '').trim().slice(0, 500);
+    if (!query) throw new Error('напиши текст запроса');
+    if (!this.configured()) throw new Error('сначала вставь ключ провайдера — без него агент мёртв');
+    if (this._busy) throw new Error('агент сейчас отвечает в чате — повтори тест через минуту');
+    const ch = this.channels?.list?.()?.[0] ?? {};
+    this._busy = true;
+    let answer;
+    try {
+      answer = await this._pipeline({
+        query,
+        user: { id: ch.id ?? '', login: ch.login ?? '', name: ch.displayName ?? 'Тест из панели' },
+        broadcasterId: String(ch.id ?? ''),
+        say: false,
+      });
+    } catch (e) {
+      throw new Error(agentErrorText(e));
+    } finally {
+      this._busy = false;
+    }
+    return String(answer ?? '');
   }
 
   /** Вызов инструмента через MCP-реестр: жв_journal, danger-гейты — всё внутри mcp.callTool. */
@@ -400,6 +556,26 @@ export class ChatAgent {
       ctx: { ...ctx, user: String(user?.name ?? user?.login ?? '') },
     });
     return r;
+  }
+
+  /**
+   * Журнал отклонённой руки пилота (кап вызовов / лимит опасных): запись ok:false
+   * с причиной — панель и ревью видят, ЧТО и ПОЧЕМУ не исполнили, а не загадочное молчание.
+   */
+  _refuse(call, user, channel, reason) {
+    try {
+      this.journal?.add?.({
+        at: Date.now(),
+        via: 'chat',
+        user: String(user?.login ?? ''),
+        tool: String(call?.function?.name ?? '—'),
+        args: rpcArgSnippet(call?.function?.arguments),
+        ok: false,
+        result: String(reason ?? '').slice(0, 200),
+        channel: String(channel ?? ''),
+        undo: null,
+      });
+    } catch { /* журнал не должен ронять пайплайн */ }
   }
 
   async _chat({ messages, tools }) {
@@ -530,14 +706,44 @@ export class ChatAgent {
           e.undo.applied = true;
           out.undone.push({ tool: e.tool, text });
         } catch (err) {
+          // мёртвая запись не должна занимать очередь undo навсегда: помечаем applied,
+          // следом undo идёт к более старым (повторные разы об эту запись не спотыкаются)
+          e.undo.applied = true;
+          e.undo.error = String(err?.message ?? err).slice(0, 160);
           out.errors.push(`${e.tool}: ${err?.message ?? err}`);
         }
       }
-      if (out.undone.length) this.journal?.save?.();
+      if (out.undone.length || out.errors.length) this.journal?.save?.();
     } catch (e) {
       out.errors.push(e?.message ?? String(e));
     }
     return out;
+  }
+
+  /**
+   * Адресный откат КОНКРЕТНОЙ записи журнала (кнопка «↩ Откатить» в панели).
+   * seq — позиция записи с конца кольца (0 = новейшая), expect {at, tool} —
+   * отпечаток записи на момент рендера: журнал мог сдвинуться новыми записями
+   * между рендером и кликом — тогда честный отказ вместо «не того» откката.
+   */
+  async undoAt(seq = 0, expect = null) {
+    const entries = this.journal?._load?.()?.entries;
+    if (!Array.isArray(entries) || !entries.length) throw new Error('журнал пуст');
+    const idx = entries.length - 1 - Math.max(0, Math.min(1000, Math.round(Number(seq) || 0)));
+    if (idx < 0) throw new Error('запись не найдена — обнови журнал');
+    const e = entries[idx];
+    if (expect) {
+      if (Number(expect.at) !== Number(e?.at) || String(expect.tool ?? '') !== String(e?.tool ?? '')) {
+        throw new Error('журнал изменился (были новые действия) — обнови список и попробуй снова');
+      }
+    }
+    if (!e || e.ok === false) throw new Error('эта запись — отказ, откатывать нечего');
+    if (e.undo?.possible !== true) throw new Error('у этой записи нет отката');
+    if (e.undo?.applied === true) throw new Error('эта запись уже откачена');
+    const text = await this._applyUndo(e);
+    e.undo.applied = true;
+    this.journal?.save?.();
+    return { undone: [{ tool: e.tool, text }], errors: [] };
   }
 
   async _applyUndo(entry) {
@@ -570,6 +776,64 @@ export class ChatAgent {
         if (!data.oldScene) throw new Error('старая сцена неизвестна');
         await this.obs.setCurrentProgramScene(String(data.oldScene));
         return `сцена восстановлена: «${data.oldScene}»`;
+      }
+      case 'ban':
+      case 'timeout': {
+        // обратный ход запретов — разбан: единственный честный эквивалент
+        const login = String(data.login ?? '').trim().replace(/^@/, '').toLowerCase();
+        if (!login) throw new Error('логин нарушителя неизвестен — откат невозможен');
+        if (typeof this.mcp?.callTool !== 'function') throw new Error('реестр инструментов недоступен');
+        const r = await this.mcp.callTool({
+          name: 'unban_user',
+          args: { login },
+          via: 'undo', // служебный вызов: danger-гейты отданы на совесть откатывающего (клик стримера)
+          user: 'undo',
+          ctx: { broadcasterId: String(entry.channel ?? ''), user: 'undo' },
+        });
+        if (r.ok === false) throw new Error(r.text);
+        return undo.type === 'ban' ? `бан с @${login} снят` : `таймаут @${login} снят`;
+      }
+      case 'command_add': {
+        const name = String(data.name ?? '');
+        if (!name) throw new Error('имя команды неизвестно — откат невозможен');
+        if (typeof this.mcp?.callTool !== 'function') throw new Error('реестр инструментов недоступен');
+        const r = await this.mcp.callTool({
+          name: 'command_restore',
+          args: { name, prev: data.prev ?? null },
+          via: 'undo',
+          user: 'undo',
+          ctx: { broadcasterId: String(entry.channel ?? ''), user: 'undo' },
+        });
+        if (r.ok === false) throw new Error(r.text);
+        return r.text;
+      }
+      case 'quote_add': {
+        const id = Math.floor(Number(data.id));
+        if (!Number.isFinite(id) || id <= 0) throw new Error('номер цитаты неизвестен — откат невозможен');
+        if (typeof this.mcp?.callTool !== 'function') throw new Error('реестр инструментов недоступен');
+        const r = await this.mcp.callTool({
+          name: 'quote_delete',
+          args: { id },
+          via: 'undo',
+          user: 'undo',
+          ctx: { broadcasterId: String(entry.channel ?? ''), user: 'undo' },
+        });
+        if (r.ok === false) throw new Error(r.text);
+        return r.text;
+      }
+      case 'music_volume': {
+        const old = Math.round(Number(data.oldVolume));
+        if (!Number.isFinite(old) || old < 0 || old > 100) throw new Error('прежняя громкость неизвестна');
+        if (typeof this.mcp?.callTool !== 'function') throw new Error('реестр инструментов недоступен');
+        const r = await this.mcp.callTool({
+          name: 'music_volume',
+          args: { percent: old },
+          via: 'undo',
+          user: 'undo',
+          ctx: { broadcasterId: String(entry.channel ?? ''), user: 'undo' },
+        });
+        if (r.ok === false) throw new Error(r.text);
+        return `громкость плеера: ${old}%`;
       }
       default:
         throw new Error(`откат типа «${undo.type ?? '—'}» не поддерживается`);
@@ -646,6 +910,27 @@ export function buildAgentTools(deps = {}) {
     } catch (e) {
       return { error: `Twitch не нашёл пользователя: ${e?.message ?? e}` };
     }
+  };
+  /**
+   * Guard целей модерации: бот не наказывает ни себя, ни стримера, ни модов канала.
+   * Список модов — реюз 60с-кеша команды «!модеры» (CommandEngine.channelModerators).
+   * Проверить не удалось (нет скоупа/сети) — честный отказ: fail-closed лучше слепого бана.
+   */
+  const modTargetGuard = async (targetUser, ctx) => {
+    const id = String(targetUser?.id ?? '');
+    const login = String(targetUser?.login ?? '').toLowerCase();
+    if (id && id === String(d.auth?.tokens?.userId ?? '')) return 'отказ: это аккаунт самого бота';
+    let broadcasterId = '';
+    try { broadcasterId = chan(ctx).broadcasterId; } catch { return 'отказ: канал не определён'; }
+    if (id && id === broadcasterId) return 'отказ: это сам стример — наказывать хозяйку нельзя';
+    let mods = null;
+    try { mods = await d.commands?.channelModerators?.(broadcasterId); } catch (e) { mods = { list: [], error: e?.message ?? e }; }
+    if (!mods || typeof mods !== 'object') mods = { list: [], error: 'список модов недоступен' };
+    if (mods.error) return `отказ: не могу проверить список модов канала (${cut(mods.error, 120)})`;
+    if (Array.isArray(mods.list) && mods.list.some((m) => String(m ?? '').toLowerCase() === login)) {
+      return 'отказ: это модератор канала — сначала сними модку вручную';
+    }
+    return null;
   };
   const isLive = (ctx) => Boolean(d.live?.isLive?.(chan(ctx).broadcasterId));
   const liveEntry = (ctx) => {
@@ -894,7 +1179,20 @@ export function buildAgentTools(deps = {}) {
         if (gate) return { ok: false, text: gate };
         const r = await resolveUser(args?.login);
         if (r.error) return { ok: false, text: r.error };
+        const guard = await modTargetGuard(r.user, ctx);
+        if (guard) return { ok: false, text: guard };
         const reason = cut(String(args?.reason ?? 'нарушение правил чата').slice(0, 500), 500);
+        // двухшаговое подтверждение: бан из чат-агента СНАЧАЛА спрашивает круг юзеров
+        // (вопрос в чат — второй шаг делает ChatAgent); MCP-клиент с токеном и явный
+        // повтор с confirm:true банят сразу
+        if (ctx?.via === 'chat' && ctx?.confirm !== true) {
+          return {
+            ok: true,
+            text: `бан @${r.user.login} отложен: жду «агент да» в чате (60 сек)`,
+            undo: null,
+            pending: { tool: 'ban_user', login: String(r.user.login), reason },
+          };
+        }
         const res = await botCall('POST', '/moderation/bans', {
           query: { broadcaster_id: chan(ctx).broadcasterId, moderator_id: botId() },
           body: { data: [{ user_id: String(r.user.id), reason }] },
@@ -921,6 +1219,8 @@ export function buildAgentTools(deps = {}) {
         if (gate) return { ok: false, text: gate };
         const r = await resolveUser(args?.login);
         if (r.error) return { ok: false, text: r.error };
+        const guard = await modTargetGuard(r.user, ctx);
+        if (guard) return { ok: false, text: guard };
         const seconds = Math.max(1, Math.min(1_209_600, Math.round(Number(args?.seconds) || 600)));
         const reason = cut(String(args?.reason ?? 'таймаут за нарушение правил').slice(0, 500), 500);
         const res = await botCall('POST', '/moderation/bans', {
@@ -950,7 +1250,8 @@ export function buildAgentTools(deps = {}) {
           query: { broadcaster_id: chan(ctx).broadcasterId, moderator_id: botId(), user_id: String(r.user.id) },
         });
         if (res.error) return { ok: false, text: `анбан не вышел: ${res.error}` };
-        return { ok: true, text: `бан с ${r.user.display_name} снят`, undo: { possible: true, type: 'unban', data: { userId: String(r.user.id) } } };
+        // честный откат невозможен: unban обратим только новым баном, а это НЕ эквивалент
+        return { ok: true, text: `бан с ${r.user.display_name} снят`, undo: { possible: false, type: 'unban', data: { userId: String(r.user.id), login: String(r.user.login) } } };
       },
     },
     {
@@ -970,13 +1271,16 @@ export function buildAgentTools(deps = {}) {
         if (gate) return { ok: false, text: gate };
         const r = await resolveUser(args?.login);
         if (r.error) return { ok: false, text: r.error };
+        const guard = await modTargetGuard(r.user, ctx);
+        if (guard) return { ok: false, text: guard };
         const reason = cut(String(args?.reason ?? 'предупреждение за нарушение правил').slice(0, 500), 500);
         const res = await botCall('POST', '/moderation/warnings', {
           query: { broadcaster_id: chan(ctx).broadcasterId, moderator_id: botId() },
           body: { user_id: String(r.user.id), reason },
         });
         if (res.error) return { ok: false, text: `предупреждение не выдано: ${res.error}` };
-        return { ok: true, text: `${r.user.display_name} получил(а) предупреждение`, undo: { possible: true, type: 'warn', data: { userId: String(r.user.id) } } };
+        // предупреждение из панели Twitch не забирается никак — откат невозможен честно
+        return { ok: true, text: `${r.user.display_name} получил(а) предупреждение`, undo: { possible: false, type: 'warn', data: { userId: String(r.user.id), login: String(r.user.login) } } };
       },
     },
 
@@ -1111,12 +1415,18 @@ export function buildAgentTools(deps = {}) {
         const response = String(args?.response ?? '').trim();
         const cooldown = Math.max(0, Math.min(3600, Math.round(Number(args?.cooldown) || 0)));
         if (!name || !response) return { ok: false, text: 'нужны имя команды и текст ответа' };
+        // прежняя версия (если имя уже занято) — для честного отката: не теряем её
+        let prev = null;
+        try {
+          prev = (d.commands?.custom ?? []).find((c) => c?.name === name) ?? null;
+          if (prev) prev = { response: String(prev.response ?? ''), level: prev.level ?? 'everyone', cooldown: Number(prev.cooldown) || 0 };
+        } catch { /* прежнюю не нашли — создание новой команды откатывается удалением */ }
         try {
           d.commands.upsert({ name, response, level: 'everyone', cooldown });
         } catch (e) {
           return { ok: false, text: `команда не создана: ${e?.message ?? e}` };
         }
-        return { ok: true, text: `команда !${name} создана`, undo: { possible: true, type: 'command_add', data: { name } } };
+        return { ok: true, text: `команда !${name} создана`, undo: { possible: true, type: 'command_add', data: { name, prev } } };
       },
     },
     {
@@ -1137,7 +1447,13 @@ export function buildAgentTools(deps = {}) {
           return { ok: false, text: `цитата не добавлена: ${e?.message ?? e}` };
         }
         const num = q && (q.id ?? q.index ?? q.number) ? ` (№${q.id ?? q.index ?? q.number})` : '';
-        return { ok: true, text: `цитата добавлена${num}`, undo: { possible: true, type: 'quote_add', data: { id: q?.id ?? null } } };
+        // записи без честного id не обещаем откат, которого не будет
+        const qid = q && (q.id ?? q.index ?? q.number);
+        return {
+          ok: true,
+          text: `цитата добавлена${num}`,
+          undo: qid ? { possible: true, type: 'quote_add', data: { id: q.id ?? q.index ?? q.number } } : { possible: false, type: 'quote_add', data: {} },
+        };
       },
     },
     {
@@ -1301,6 +1617,59 @@ export function buildAgentTools(deps = {}) {
           text: `источник «${source}» в сцене «${scene}»: ${args.enabled ? 'включён' : 'выключен'}`,
           undo: { possible: false, type: 'obs_source', data: { scene, source, enabled: args.enabled } },
         };
+      },
+    },
+
+    // ═══ Служебные (internal): только для отката — не светятся в defs/list/MCP ═══
+    {
+      name: 'command_restore',
+      description: 'Служебный откат command_add: удалить созданную агентом команду или вернуть прежнюю версию.',
+      danger: 'safe',
+      internal: true,
+      inputSchema: {
+        type: 'object',
+        properties: {
+          name: { type: 'string', description: 'имя команды без «!»' },
+          prev: { type: 'object', description: 'прежняя версия команды (если она существовала до агента) или null' },
+        },
+        required: ['name'],
+      },
+      async handler(args, ctx) {
+        void ctx;
+        const name = String(args?.name ?? '').toLowerCase().replace(/^!/, '').trim();
+        if (!name) return { ok: false, text: 'имя команды неизвестно' };
+        const prev = args?.prev && typeof args.prev === 'object' ? args.prev : null;
+        if (prev && prev.response) {
+          try {
+            d.commands.upsert({ name, response: String(prev.response), level: prev.level ?? 'everyone', cooldown: Number(prev.cooldown) || 0 });
+          } catch (e) {
+            return { ok: false, text: `команда !${name} не восстановлена: ${e?.message ?? e}` };
+          }
+          return { ok: true, text: `команда !${name} возвращена к прежнему виду` };
+        }
+        try { d.commands.remove(name); } catch (e) {
+          return { ok: false, text: `команда !${name} не удалена: ${e?.message ?? e}` };
+        }
+        return { ok: true, text: `команда !${name} удалена (создана агентом по ошибке)` };
+      },
+    },
+    {
+      name: 'quote_delete',
+      description: 'Служебный откат quote_add: удалить цитату по номеру.',
+      danger: 'safe',
+      internal: true,
+      inputSchema: {
+        type: 'object',
+        properties: { id: { type: 'number', description: 'номер цитаты' } },
+        required: ['id'],
+      },
+      async handler(args, ctx) {
+        void ctx;
+        const id = Math.floor(Number(args?.id));
+        if (!Number.isFinite(id) || id <= 0) return { ok: false, text: 'номер цитаты неизвестен' };
+        const removed = d.quotes?.remove?.(id) ?? null;
+        if (!removed) return { ok: false, text: `цитата №${id} не найдена — видимо, уже удалена вручную` };
+        return { ok: true, text: `цитата №${id} удалена` };
       },
     },
   ];

@@ -412,6 +412,15 @@ export function createHttpServer({ app }) {
       return;
     }
 
+    // ---------- 🤖 журнал агента: хвост до 50 записей по кнопке/открытию вкладки ----------
+    // Тяжёлее /api/state — панель дёргает его только при открытии вкладки «Агент»
+    // и по кнопке «Обновить журнал», НЕ в poll(). seq = позиция с конца (для undoAt).
+    if (route === '/api/agent/journal' && req.method === 'GET') {
+      const limit = Math.max(1, Math.min(100, Number(u.searchParams.get('limit')) || 50));
+      sendJson(res, 200, { entries: app.agentJournalTail(limit) });
+      return;
+    }
+
     // ---------- 🤖 MCP: реестр инструментов бота (JSON-RPC 2.0, Streamable HTTP) ----------
     // Авторизация: Bearer = settings.agent.mcpToken (генерится ботом при старте).
     // Ответы — всегда JSON-RPC (и ошибки); уведомления (без id) — 202 без тела.
