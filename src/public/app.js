@@ -2367,6 +2367,50 @@ function dtTextMock(o, div, api, text, centered) {
   div.textContent = text;
 }
 
+// ⏱ часы в превью редактора: актуальное время таймера, а не зашитый мок.
+// Формат как в оверлее: Ч без padStart, ММ:СС с паддингом (при <1ч — ММ:СС).
+function dtClockText(secTotal) {
+  const s = Math.max(0, Math.floor(Number(secTotal) || 0));
+  const h = Math.floor(s / 3600);
+  const m = String(Math.floor((s % 3600) / 60)).padStart(2, '0');
+  const ss = String(s % 60).padStart(2, '0');
+  return h > 0 ? `${h}:${m}:${ss}` : `${m}:${ss}`;
+}
+
+// что показать в часах превью СЕЙЧАС: живой остаток из /api/state тикает
+// локально (минус секунды, прошедшие с последнего poll); state ещё не пришёл,
+// или остаток 0 и таймер не бежит → стартовое время (база) — превью всегда
+// осмысленное. Чистая функция: (срез, cfg, now) → текст.
+function dtPreviewClockText(snap, cfg, nowMs) {
+  const base = Math.max(0, Number(cfg?.baseMinutes) || 0) * 60 + Math.max(0, Number(cfg?.baseSeconds) || 0);
+  let sec = base;
+  if (snap && typeof snap === 'object') {
+    const snapSec = Math.max(0, Math.floor(Number(snap.sec) || 0));
+    const snapAt = Number(snap.at); // Number.isFinite: at=0 — честная отметка, не «нет данных»
+    sec = snap.running !== true
+      ? snapSec
+      : Math.max(0, Math.floor(snapSec - (nowMs - (Number.isFinite(snapAt) ? snapAt : nowMs)) / 1000));
+    if (sec === 0 && snap.running !== true) sec = base; // пауза на нуле → её стартовое время
+  }
+  return dtClockText(sec);
+}
+
+// свежий срез таймера из /api/state (кладёт dtRender раз в poll, 2 сек);
+// посекундный тик ниже дочитывает его локально — poll ждать не надо
+let dtClockSnap = null; // { sec: secondsLeft, running: bool, at: Date.now() }
+
+// один посекундный тик на секцию: ререндеры сцены его НЕ плодят (дивы ищутся
+// по data-метке), правится ТОЛЬКО текстовый узел часов — выделение/рамки живы
+setInterval(() => {
+  const txt = dtPreviewClockText(dtClockSnap, window.__settings?.donaTimer, Date.now());
+  document.querySelectorAll('#dt-stage [data-dt-clock]').forEach((el) => {
+    const node = el.firstChild; // часовой текст — первый узел div'а, ручки выделения не трогаем
+    if (node && node.nodeType === Node.TEXT_NODE) {
+      if (node.nodeValue !== txt) node.nodeValue = txt;
+    } else if (el.textContent !== txt) el.textContent = txt;
+  });
+}, 1000);
+
 const dtEngine = EditorEngine.create({
   stage: $('#dt-stage'),
   chips: $('#dt-objects'),
@@ -2394,14 +2438,15 @@ const dtEngine = EditorEngine.create({
       props: (o) => dtPropsText(o, true),
       bind: (o, api) => dtBindText(o, api, true),
     },
-    // ⏱ часы HH:MM:SS — время подставляется само
+    // ⏱ часы HH:MM:SS — живой остаток таймера, тикает в превью сам
     clock: {
       label: '⏱ часы',
       render: (o, div, api) => {
         dtObjAura(o, div, api);
-        dtTextMock(o, div, api, '1:23:45', true);
+        div.dataset.dtClock = '1'; // метка посекундного тика: обновляется только текст
+        dtTextMock(o, div, api, dtPreviewClockText(dtClockSnap, window.__settings?.donaTimer, Date.now()), true);
       },
-      props: (o) => dtPropsText(o, false) + '<p class="hint">Время подставляется само: HH:MM:SS (часы — только если больше часа).</p>',
+      props: (o) => dtPropsText(o, false) + '<p class="hint">Часы показывают актуальное время таймера и тикают сами — тут только стиль.</p>',
       bind: (o, api) => dtBindText(o, api, false),
     },
     // 📝 нижняя строка
@@ -3593,7 +3638,7 @@ $('#dt-embed-copy').addEventListener('click', async () => {
 let dtDraft = false;    // несохранённые правки настроек: стартовое время, цена, надписи, цвет
 let dtSetDraft = false; // несохранённый набор полей «сейчас» (ручная установка остатка)
 for (const id of ['dt-base-h', 'dt-base-m', 'dt-base-s', 'dt-price', 'dt-label', 'dt-footer', 'dt-accent']) {
-  $(`#${id}`)?.addEventListener('input', () => { dtDraft = true; });
+  $(`#${id}`)?.addEventListener('input', () => { dtDraft = true; editorDirtyOn('dt-form'); }); // №16: и beforeunload-марка живого черновика
 }
 for (const id of ['dt-set-h', 'dt-set-m', 'dt-set-s']) {
   $(`#${id}`)?.addEventListener('input', () => { dtSetDraft = true; });
@@ -3609,6 +3654,8 @@ function dtWritable(draft, activeId, fieldId) {
 
 function dtRender(st) {
   const dt = st.donaTimer ?? {};
+  // свежий срез для посекундного тика часов редактора (см. dtPreviewClockText)
+  dtClockSnap = { sec: dt.secondsLeft ?? 0, running: dt.running === true, at: Date.now() };
   const cfg = window.__settings?.donaTimer ?? {};
   $('#dt-enabled').checked = dt.enabled === true;
   const baseTotal = (Number(cfg.baseMinutes) || 0) * 60 + (Number(cfg.baseSeconds) || 0);
@@ -3650,22 +3697,62 @@ function dtPricePerHour(cfg = {}) {
   return 1800;
 }
 
+// ⏱ страховка времени, слой 3: честный read-back — тост показывает то, что
+// РЕАЛЬНО легло на сервер: PUT-ответ уже несёт секцию ПОСЛЕ мержа и клампов
+// (warnings панель уже показала отдельно). Сервер поправил значение →
+// «Исправлено: старт …» вместо молчаливого «сохранено ✅».
+function dtSaveToastText(landed, sent) {
+  const j = landed ?? {};
+  const baseSec = Math.max(0, Number(j.baseMinutes) || 0) * 60 + Math.max(0, Number(j.baseSeconds) || 0);
+  const hour = Number(j.pricePerHour);
+  const minute = Number(j.pricePerMinute);
+  const price = Number.isFinite(hour) && hour > 0 ? hour : ((Number.isFinite(minute) && minute > 0) ? minute * 60 : 1800);
+  let txt = `Сохранено: старт ${dtClockText(baseSec)} · ${price}₽/час`;
+  if (sent && typeof sent === 'object') {
+    const sentSec = Math.max(0, Number(sent.baseMinutes) || 0) * 60 + Math.max(0, Number(sent.baseSeconds) || 0);
+    if (sentSec !== baseSec) txt = `Исправлено: старт ${dtClockText(baseSec)} (панель пыталась ${dtClockText(sentSec)})`;
+    const sentPrice = Number(sent.pricePerHour);
+    if (sentPrice > 0 && sentPrice !== price) txt += ` · цена исправлена на ${price}₽/час`;
+  }
+  return txt;
+}
+
 // сохранение настроек
 $('#dt-save').addEventListener('click', async () => {
+  const sentDonaTimer = {
+    baseMinutes: Math.max(0, Number($('#dt-base-h').value) || 0) * 60 + Math.max(0, Number($('#dt-base-m').value) || 0),
+    baseSeconds: Math.max(0, Number($('#dt-base-s').value) || 0),
+    pricePerHour: Number($('#dt-price').value) || 1800, // писалка шлёт ТОЛЬКО hour-цену (legacy не трогаем)
+  };
   try {
-    await putSettings({
+    const st = await putSettings({
       donaTimer: {
         enabled: $('#dt-enabled').checked,
-        baseMinutes: Math.max(0, Number($('#dt-base-h').value) || 0) * 60 + Math.max(0, Number($('#dt-base-m').value) || 0),
-        baseSeconds: Math.max(0, Number($('#dt-base-s').value) || 0),
-        pricePerHour: Number($('#dt-price').value) || 1800, // писалка шлёт ТОЛЬКО hour-цену (legacy не трогаем)
+        ...sentDonaTimer,
         label: $('#dt-label').value.trim(),
         footer: $('#dt-footer').value.trim(),
         accent: $('#dt-accent').value,
       },
     });
     dtDraft = false; // черновик стал сохранением: poll() снова синхронизирует поля с сервера
-    toast('Таймер донатона сохранён ⏱');
+    editorDirtyOff('dt-form'); // №16: beforeunload-марка снята
+    toast(dtSaveToastText(st?.donaTimer ?? {}, sentDonaTimer)); // что реально легло (слой 3)
+    poll();
+  } catch (e) { toast(e.message, true); }
+});
+
+// ↩ страховка времени, слой 2: вернуть прошлое время/цену/надписи из
+// серверного бэкапа секции (data/donatimer.backup.json, появляется после
+// первого изменения таймера). Подтверждение — деньги времени не шутят.
+$('#dt-restore').addEventListener('click', async () => {
+  if (!confirm('Вернуть время, цену и надписи таймера из последнего изменения? Текущие значения времени будут заменены.')) return;
+  try {
+    const r = await api('/api/actions/donatimerrestore', { method: 'POST', body: '{}' });
+    const d = r?.restored ?? {};
+    dtDraft = false; // восстановление = сохранение: поля перезальёт poll с сервера
+    editorDirtyOff('dt-form');
+    window.__settings = await api('/api/settings'); // гидратация формы — честные значения
+    toast(`↩ Возвращено: старт ${dtClockText(Math.max(0, Number(d.baseMinutes) || 0) * 60 + Math.max(0, Number(d.baseSeconds) || 0))} · ${dtPricePerHour(d)}₽/час`);
     poll();
   } catch (e) { toast(e.message, true); }
 });

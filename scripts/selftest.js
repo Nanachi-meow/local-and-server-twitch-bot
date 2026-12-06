@@ -1737,7 +1737,7 @@ ok('obs: ошибка переключения подсказывает дост
     ok('донатон-панель: все поля таймера зagateны черновиком, слушатели input и сброс на сейве на месте',
       cfgGated && setGated
       && panelSrc.includes("$('#dt-embed-url')") // секция найдена (не промахнулись по файлу)
-      && panelSrc.includes("addEventListener('input', () => { dtDraft = true; })")
+      && panelSrc.includes("addEventListener('input', () => { dtDraft = true; editorDirtyOn('dt-form'); })") // №16: черновик флагает и beforeunload-марку
       && panelSrc.includes("addEventListener('input', () => { dtSetDraft = true; })")
       && panelSrc.includes('dtDraft = false; // черновик стал сохранением')
       && panelSrc.includes('dtSetDraft = false; // набранное установлено'));
@@ -2865,7 +2865,7 @@ ok('obs: ошибка переключения подсказывает дост
   // ТЕГА, null, и форма оставалась пустой при живых настройках; «Сохранить» уносил
   // пустоту на сервер. Эти тесты держат контракт: тощий патч НЕ убивает соседние поля,
   // юзерские значения НЕ сбрасываются дефолтами, ЧС и пауза ведут себя предсказуемо.
-  const { mergeSongs, mergeDonaTimer, mergeDonations, mergeDonateAlerts, mergeProxy, mergeVod, normalizeAutoShoutoutUsers } = await import('../src/bot/settings-merge.js');
+  const { mergeSongs, mergeDonaTimer, mergeDonations, mergeDonateAlerts, mergeProxy, mergeVod, normalizeAutoShoutoutUsers, donaTimerBackupSlice, donaTimerRestorePicks, donaTimerSectionValid } = await import('../src/bot/settings-merge.js');
   const { SETTINGS_FILE, saveJson } = await import('../src/store.js');
   const { loadSettings } = await import('../src/bot/commands.js');
 
@@ -2961,6 +2961,92 @@ ok('obs: ошибка переключения подсказывает дост
   bigDt.setRemainingSec(999_999 * 3600 + 30);
   ok('донат-таймер: setRemainingSec принимает 999999 часов без потолка', bigDt.secondsLeft() === 999_999 * 3600 + 30);
   bigDt.stop();
+
+  // ═══════ ⏱ ТРИ СЛОЯ СТРАХОВКИ ВРЕМЕНИ: бэкап секции → восстановление → read-back ═══════
+  // Слой 1: сервер перед мержем снимает прежнюю валидную секцию в data/donatimer.backup.json
+  // (решение — чистая donaTimerBackupSlice; файл пишет index.js). Слой 2: экшен
+  // donatimerrestore мержит только поля времени/цены/надписей. Слой 3: тост после
+  // «💾 Сохранить» показывает то, что РЕАЛЬНО легло (PUT-ответ после клампов).
+  {
+    const herDt = () => structuredClone({
+      enabled: true, baseMinutes: 48345, baseSeconds: 59, pricePerHour: 1800, pricePerMinute: 30,
+      label: 'стрим закончится через', footer: 'продлить стрим: {price}₽ за час', accent: '#ff5a4d',
+      objects: [{ id: 'clock-0', type: 'clock', x: 20, w: 440, h: 76, opacity: 100, z: 4, color: '#ff5a4d', text: '', radius: 0, rotate: 0, fontSize: 60, fontFamily: '', visible: true, borderColor: '', borderWidth: 0 }],
+    });
+    // 1) сейв с изменением → в бэкап уезжает СТАРАЯ версия (вся секция малым JSON)
+    const dtA = herDt();
+    const dtABefore = structuredClone(dtA);
+    mergeDonaTimer(dtA, { accent: '#00ff00' });
+    const sliceA = donaTimerBackupSlice(dtABefore, dtA);
+    ok('страховка 1: изменение секции → бэкап получает СТАРУЮ версию (её время, раскладка, прежний акцент)',
+      sliceA !== null && sliceA.accent === '#ff5a4d' && sliceA.baseMinutes === 48345 && sliceA.baseSeconds === 59
+      && sliceA.objects.length === 1);
+    // 2) сейв без изменений → бэкап не пишется (не плодить одинаковых копий)
+    const dtBBefore = structuredClone(dtA);
+    mergeDonaTimer(dtA, { accent: '#00ff00' }); // то же значение второй раз
+    ok('страховка 1: одинаковый сейв не плодит копий бэкапа', donaTimerBackupSlice(dtBBefore, dtA) === null);
+    // 3) мусорный сейв (кламп) → в бэкапе остаётся прежнее осмысленное время
+    const dtCBefore = structuredClone(dtA);
+    mergeDonaTimer(dtA, { baseMinutes: 'мусор' }); // NaN → кламп в 0
+    const sliceC = donaTimerBackupSlice(dtCBefore, dtA);
+    ok('страховка 1: мусорный ввод (кламп в 0) — бэкап хранит её прежние 48345:59, не «мусор до клампа»',
+      sliceC !== null && sliceC.baseMinutes === 48345 && dtA.baseMinutes === 0);
+    // 4) невалидная старая/новая секция бэкапом не становится
+    ok('страховка 1: невалидная секция (за диапазоном/отрицательная/пустая) в бэкап не идёт',
+      donaTimerBackupSlice(dtABefore, { baseMinutes: 999_999_999 }) === null // новая невалидна
+      && donaTimerBackupSlice({ baseMinutes: -5 }, { ...dtA }) === null      // прежняя невалидна
+      && donaTimerSectionValid(null) === false);
+
+    // 5) восстановление: в мерж идут только поля времени/цены/надписей
+    const picksA = donaTimerRestorePicks(sliceA);
+    ok('страховка 2: из бэкапа мержатся ТОЛЬКО таймер-поля (base/price/label/footer/accent)',
+      picksA.baseMinutes === 48345 && picksA.baseSeconds === 59 && picksA.accent === '#ff5a4d'
+      && picksA.pricePerHour === 1800 && !('objects' in picksA) && !('enabled' in picksA));
+    // 6) сценарий «ой, сохранилось не то»: restore-цикл возвращает её время,
+    //    не трогая раскладку/тумблер секции и посторонние секции settings.json
+    const world = { donaTimer: { enabled: false, baseMinutes: 42, baseSeconds: 1, pricePerHour: 500, label: 'плохо', footer: 'плохо', accent: '#000000', objects: [{ id: 'label-0', type: 'label', text: 'не трогать' }] }, so: { template: 'не трогать' } };
+    mergeDonaTimer(world.donaTimer, picksA); // тот же мерж, что у restoreDonaTimerBackup()
+    ok('страховка 2: save→restore цикл возвращает 805:45:59, раскладка/тумблер/соседние секции целы',
+      world.donaTimer.baseMinutes === 48345 && world.donaTimer.baseSeconds === 59
+      && world.donaTimer.pricePerHour === 1800 && world.donaTimer.accent === '#ff5a4d'
+      && world.donaTimer.objects.length === 1 && world.donaTimer.objects[0].text === 'не трогать'
+      && world.donaTimer.enabled === false && world.so.template === 'не трогать');
+    // 7) бэкапа нет / пустой → честное «нечего восстанавливать»
+    ok('страховка 2: отсутствующий/пустой бэкап → пустые picks, мерж — no-op',
+      Object.keys(donaTimerRestorePicks(null)).length === 0
+      && Object.keys(donaTimerRestorePicks({ objects: [] })).length === 0);
+
+    // 8-12) слой 3 + живые часы: чистые функции панели — извлекаем и проверяем
+    const panel2Src = fs.readFileSync(new URL('../src/public/app.js', import.meta.url), 'utf8');
+    const reClock = /function dtClockText\(secTotal\) \{[\s\S]*?\n\}/;
+    const rePreview = /function dtPreviewClockText\(snap, cfg, nowMs\) \{[\s\S]*?\n\}/;
+    const reToast = /function dtSaveToastText\(landed, sent\) \{[\s\S]*?\n\}/;
+    ok('страховка/часы: чистые функции панели (формат, тик-обновитель, read-back) присутствуют и извлекаются',
+      reClock.test(panel2Src) && rePreview.test(panel2Src) && reToast.test(panel2Src));
+    const dtClockText = new Function(`return (${panel2Src.match(reClock)[0]})`)();
+    const dtPreviewClockText = new Function('dtClockText', `return (${panel2Src.match(rePreview)[0]})`)(dtClockText);
+    const dtSaveToastText = new Function('dtClockText', `return (${panel2Src.match(reToast)[0]})`)(dtClockText);
+    ok('часы-превью: формат как в оверлее — часы без padStart, ММ:СС с паддингом',
+      dtClockText(48345 * 60 + 59) === '805:45:59' && dtClockText(59) === '00:59' && dtClockText(3600) === '1:00:00');
+    const cfgHer = { baseMinutes: 48345, baseSeconds: 59 };
+    ok('часы-превью: без state и пауза на нуле показывают БАЗУ (её 805:45:59)',
+      dtPreviewClockText(null, cfgHer, 123_456) === '805:45:59'
+      && dtPreviewClockText({ sec: 0, running: false, at: 0 }, cfgHer, 999_999) === '805:45:59');
+    ok('часы-превью: бегущий остаток тикает локально (минус секунды с poll), ниже нуля не падает',
+      dtPreviewClockText({ sec: 3720, running: true, at: 0 }, cfgHer, 1000) === '1:01:59'
+      && dtPreviewClockText({ sec: 5, running: true, at: 0 }, cfgHer, 20_000) === '00:00');
+    ok('страховка 3: read-back честен — послала 805:45:59, легло 805:45:59, тост показывает факт',
+      dtSaveToastText({ baseMinutes: 48345, baseSeconds: 59, pricePerHour: 1800 }, { baseMinutes: 48345, baseSeconds: 59, pricePerHour: 1800 })
+      === 'Сохранено: старт 805:45:59 · 1800₽/час');
+    ok('страховка 3: сервер клампнул — тост ОБЯЗАН сказать «Исправлено» (время и цена)',
+      dtSaveToastText({ baseMinutes: 59_999_940, baseSeconds: 0, pricePerHour: 1800 }, { baseMinutes: 60_000_000, baseSeconds: 0, pricePerHour: 500 })
+      === 'Исправлено: старт 999999:00:00 (панель пыталась 1000000:00:00) · цена исправлена на 1800₽/час');
+    ok('страховка/UI: кнопка «↩ Вернуть прошлое время» с confirm, мок часов убит, посекундный тик один на секцию',
+      fs.readFileSync(new URL('../src/public/index.html', import.meta.url), 'utf8').includes('id="dt-restore"')
+      && panel2Src.includes("if (!confirm('Вернуть время")
+      && !panel2Src.includes("'1:23:45'")
+      && (panel2Src.match(/setInterval\(\(\) => \{\r?\n\s*const txt = dtPreviewClockText/g) ?? []).length === 1);
+  }
 
   // 3г) автошатауты: потолок 50 снят — большие списки проходят нормализацию целиком
   const asoMany = normalizeAutoShoutoutUsers(Array.from({ length: 150 }, (_, i) => ({ login: `user${i}`, text: '' })));

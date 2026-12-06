@@ -673,7 +673,10 @@
             <label>надпись над часами <input type="text" id="dt-label" class="wide" maxlength="80" placeholder="стрим закончится через" /></label>
             <label>строка под часами <input type="text" id="dt-footer" class="wide" maxlength="120" placeholder="продлить стрим: {price}₽ за час" /></label>
             <label>цвет цифр <input type="color" id="dt-accent" style="width:46px" /></label>
-            <div class="rp-row"><button class="act" id="dt-save">💾 Сохранить</button></div>
+            <div class="rp-row">
+              <button class="act" id="dt-save">💾 Сохранить</button>
+              <button class="act ghost" id="dt-restore" title="вернуть время, цену и надписи из последнего изменения — страховка на случай «сохранилось не то». Резервная копия появляется после первого изменения таймера">↩ Вернуть прошлое время</button>
+            </div>
           </div>
           <h3>🎨 Раскладка виджета</h3>
           <div class="rp-row" style="margin-bottom:8px">

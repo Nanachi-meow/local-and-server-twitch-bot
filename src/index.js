@@ -23,7 +23,7 @@ import { ModuleWriter } from './bot/module-writer.js';
 import { McpServer } from './bot/mcp.js';
 import { randomBytes } from 'node:crypto';
 // мердж-слой секций настроек: тонкий PUT обязан сохранять неспомянутые поля (слёт настроек)
-import { mergeSongs, mergeDonaTimer, mergeDonations, mergeDonateAlerts, mergeProxy, mergeVod, mergeAgent, mergeModuleWriter, normalizeAutoShoutoutUsers } from './bot/settings-merge.js';
+import { mergeSongs, mergeDonaTimer, mergeDonations, mergeDonateAlerts, mergeProxy, mergeVod, mergeAgent, mergeModuleWriter, normalizeAutoShoutoutUsers, donaTimerBackupSlice, donaTimerRestorePicks } from './bot/settings-merge.js';
 import { CoreRunner, parseSubscription, parseProxyLink } from './bot/proxy-cores.js';
 import { setCoreAddress, httpRequest, probeSocksPortWithRetries } from './bot/proxy.js';
 import { loadJson, DONATIMER_FILE, botPointsBalance, CONFIG_FILE } from './store.js';
@@ -37,7 +37,7 @@ import { diagStart, diagAttach, diagLog } from './bot/diag.js';
 import {
   loadConfig, saveConfig, isConfigured, effectivePort,
 } from './config.js';
-import { SETTINGS_FILE, saveJson } from './store.js';
+import { SETTINGS_FILE, saveJson, DONATIMER_BACKUP_FILE } from './store.js';
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
 
@@ -908,7 +908,19 @@ const app = {
     }
     // ⏱ таймер донатона: настройки + токены источников (мульти)
     if (patch.donaTimer !== undefined && patch.donaTimer !== null && typeof patch.donaTimer === 'object') {
+      // ⏱ страховка времени, слой 1: прежняя валидная версия секции — в
+      // data/donatimer.backup.json (одна копия; пишем только при реальном
+      // изменении — одинаковые сейвы не плодят копий). Снимок берём ДО мержа:
+      // если новый сейв мусорный (кламп), в бэкап уедет именно прежнее
+      // осмысленное время, к которому можно вернуться кнопкой «↩ Вернуть».
+      const dtBackupBefore = structuredClone(settings.donaTimer ?? {});
       mergeDonaTimer(settings.donaTimer ??= {}, patch.donaTimer);
+      const dtBackupSlice = donaTimerBackupSlice(dtBackupBefore, settings.donaTimer);
+      // страховка не имеет права уронить само сохранение: диск полон/права —
+      // настройки всё равно сохраняются, просто без копии на этот раз
+      try {
+        if (dtBackupSlice) saveJson(DONATIMER_BACKUP_FILE, { savedAt: new Date().toISOString(), section: dtBackupSlice });
+      } catch { logSystem('Бэкап прежнего времени таймера не записался (диск/права) — сохранение продолжено', 'warn'); }
       try { donaTimer.push(true); } catch {}
       const cur = settings.donaTimer;
       if (cur.enabled && !donaTimer._tick) donaTimer.start();
@@ -1074,6 +1086,39 @@ const app = {
     return { warnings }; // PUT /api/settings отдаёт их панели — юзер видит отказ, а не «тихий сброс»
   },
 
+  /** ⏱ страховка времени, слой 2: «ой, сохранилось не то» — вернуть прежнее
+   *  время/цену/надписи таймера из data/donatimer.backup.json. Мержим ТОЛЬКО
+   *  поля baseMinutes/baseSeconds/pricePerHour/pricePerMinute/label/footer/accent
+   *  (donaTimerRestorePicks): раскладка
+   *  (objects), тумблер (enabled) и остальные секции settings.json не трогаем.
+   *  Бэкап-файл restore НЕ переписывает (повторное нажатие идемпотентно), сам
+   *  путь идёт мимо saveSettings — слой 1 не срабатывает на восстановлении.
+   *  Нет файла/нет полей → честная ошибка { error } (панель покажет тостом). */
+  restoreDonaTimerBackup() {
+    const raw = loadJson(DONATIMER_BACKUP_FILE, null);
+    const sec = raw?.section;
+    if (!sec || typeof sec !== 'object') {
+      const e = new Error('Нечего восстанавливать: резервная копия ещё не создана (появится после первого изменения таймера)');
+      e.status = 404;
+      throw e;
+    }
+    const picks = donaTimerRestorePicks(sec);
+    if (!Object.keys(picks).length) {
+      const e = new Error('Нечего восстанавливать: в резервной копии нет полей таймера');
+      e.status = 404;
+      throw e;
+    }
+    const cur = settings.donaTimer ??= {};
+    mergeDonaTimer(cur, picks); // клампы те же, что у обычного сохранения — бэкап не обходит стены
+    saveJson(SETTINGS_FILE, settings);
+    try { donaTimer.push(true); } catch {} // толчок в оверлей сразу, не дожидаясь тика
+    logSystem(`⏱ таймер донатона: восстановлено из бэкапа (${raw.savedAt ?? 'без отметки времени'})`);
+    return {
+      backupAt: raw.savedAt ?? null,
+      restored: donaTimerRestorePicks(cur), // что реально легло после клампов
+    };
+  },
+
   /** Выход стримера: сброс токена + пересборка подписок (награды канала отпадают). */
   async broadcasterLogout() {
     broadcaster.stopAutoRefresh();
@@ -1231,6 +1276,9 @@ const app = {
       }
       case 'donatimerset': { // установить оставшееся время ровно body.sec сек (поля ч/мин/сек панели)
         return app.donaTimer.setRemainingSec(Number(body?.sec ?? 0));
+      }
+      case 'donatimerrestore': { // ↩ вернуть прошлое время/цену/надписи из бэкапа секции (страховка №2)
+        return app.restoreDonaTimerBackup();
       }
       case 'chattest': { // тест-сообщение чат-виджета (Оверлеи → Чат-виджет → «тест»)
         return app.chatWidget.test({

@@ -20,6 +20,10 @@ export const SONGS_FILE = path.join(DATA_DIR, 'songs.json');
 export const QUOTES_FILE = path.join(DATA_DIR, 'quotes.json');
 export const WORDOFDAY_FILE = path.join(DATA_DIR, 'wordofday.json');
 export const DONATIMER_FILE = path.join(DATA_DIR, 'donatimer.json');
+// ⏱ страховка времени: прежняя валидная версия секции donaTimer (settings.json).
+// Одна последняя копия — не история; появляется после первого реального
+// изменения секции, недоступна git (data/), в gitignore не нуждается.
+export const DONATIMER_BACKUP_FILE = path.join(DATA_DIR, 'donatimer.backup.json');
 export const POINTS_FILE = path.join(DATA_DIR, 'points.json');
 
 export function ensureDataDir() {

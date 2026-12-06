@@ -171,6 +171,46 @@ export function mergeDonaTimer(cur, a) {
   }
 }
 
+/** ⏱ СТРАХОВКА ВРЕМЕНИ, слой 1 (валидность): секция осмысленная, если её числа
+ *  уже внутри клампов обычного сохранения — такая версия годится как «прошлая
+ *  хорошая» и её восстановление не будет додумывать значения заново. */
+export function donaTimerSectionValid(sec) {
+  if (!sec || typeof sec !== 'object') return false;
+  const intInRange = (v, min, max) => Number.isInteger(v) && v >= min && v <= max;
+  // стартовое время обязательно: без него восстанавливать нечего
+  if (!intInRange(sec.baseMinutes, 0, 59_999_940)) return false;
+  if (sec.baseSeconds !== undefined && !intInRange(sec.baseSeconds, 0, 59)) return false;
+  if (sec.pricePerHour !== undefined && !intInRange(sec.pricePerHour, 1, 100_000)) return false;
+  if (sec.pricePerMinute !== undefined && !intInRange(sec.pricePerMinute, 1, 100_000)) return false;
+  return true;
+}
+
+/** ⏱ СТРАХОВКА ВРЕМЕНИ, слой 1 (бэкап): решить, писать ли прежнюю версию секции
+ *  в data/donatimer.backup.json. Возвращается глубокая копия BEFORE, если новая
+ *  версия валидна и РЕАЛЬНО отличается (одинаковые сейвы не плодят копий);
+ *  иначе null. Решение чистое — файл пишет index.js (saveJson).
+ *  Сценарий: «ой, сохранилось не то» — мусорный сейв (кламп в 0/дефолт)
+ *  отличается от прежнего, значит в бэкап уезжает именно прежнее осмысленное
+ *  значение (её 48345:59 в терминах живых настроек), а не «мусор до клампа». */
+export function donaTimerBackupSlice(before, after) {
+  if (!donaTimerSectionValid(before) || !donaTimerSectionValid(after)) return null;
+  if (JSON.stringify(before) === JSON.stringify(after)) return null;
+  return structuredClone(before);
+}
+
+/** ⏱ СТРАХОВКА ВРЕМЕНИ, слой 2 (восстановление): из бэкапа в мерж идут ТОЛЬКО
+ *  поля времени/цены/надписей — раскладка (objects) и тумблер (enabled) не
+ *  трогаем: «вернуть прошлое время» не должно уносить чужие правки секции. */
+export const DONATIMER_RESTORE_FIELDS = ['baseMinutes', 'baseSeconds', 'pricePerHour', 'pricePerMinute', 'label', 'footer', 'accent'];
+
+export function donaTimerRestorePicks(sec) {
+  const picks = {};
+  for (const k of DONATIMER_RESTORE_FIELDS) {
+    if (sec?.[k] !== undefined) picks[k] = sec[k];
+  }
+  return picks;
+}
+
 /** 💰 источники донатов (мульти): donatex / da / donatepay. */
 export function mergeDonations(cur, a) {
   for (const key of ['donatex', 'da', 'donatepay']) {
