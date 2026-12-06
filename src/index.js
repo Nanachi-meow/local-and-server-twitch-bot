@@ -16,6 +16,8 @@ import { DonaTimer } from './bot/donatimer.js';
 import { DonateAlerts } from './bot/donatealerts.js';
 import { ChatWidget, normalizeTheme } from './bot/chatwidget.js';
 import { VodAutoSave } from './bot/vod.js';
+// 📣 уведомления об обновлениях: GitHub-релизы против package.json, без автоскачивания
+import { UpdateCheck } from './bot/updates.js';
 // 🤖 ИИ-агент чата + MCP-реестр инструментов: ассистент с доступом к функциям бота.
 // Из коробки выключен (settings.agent.enabled=false) — бот не зовёт ни ИИ, ни /mcp.
 import { ChatAgent, AgentJournal, buildAgentTools } from './bot/agent.js';
@@ -23,7 +25,7 @@ import { ModuleWriter } from './bot/module-writer.js';
 import { McpServer } from './bot/mcp.js';
 import { randomBytes } from 'node:crypto';
 // мердж-слой секций настроек: тонкий PUT обязан сохранять неспомянутые поля (слёт настроек)
-import { mergeSongs, mergeDonaTimer, mergeDonations, mergeDonateAlerts, mergeProxy, mergeVod, mergeAgent, mergeModuleWriter, mergeWordOfDay, normalizeAutoShoutoutUsers, donaTimerBackupSlice, donaTimerRestorePicks } from './bot/settings-merge.js';
+import { mergeSongs, mergeDonaTimer, mergeDonations, mergeDonateAlerts, mergeProxy, mergeVod, mergeAgent, mergeModuleWriter, mergeWordOfDay, mergeUpdates, normalizeAutoShoutoutUsers, donaTimerBackupSlice, donaTimerRestorePicks } from './bot/settings-merge.js';
 import { CoreRunner, parseSubscription, parseProxyLink } from './bot/proxy-cores.js';
 import { setCoreAddress, httpRequest, probeSocksPortWithRetries } from './bot/proxy.js';
 import { loadJson, DONATIMER_FILE, botPointsBalance, CONFIG_FILE } from './store.js';
@@ -220,6 +222,22 @@ if (settings.vod?.enabled) {
 
 const quotes = new QuotesManager({ logs }); // цитаты канала: data/quotes.json, без таймеров
 commands.setQuotes(quotes);
+
+// 📣 проверка обновлений: последний релиз GitHub против package.json. Ничего не
+// качает — только подсказка «вышла новая версия» (обновление всегда через update.bat
+// вручную). Из коробки ВЫКЛЮЧЕНО: автопериод взводится тумблером в Настройках;
+// ручной чек (экшен updatecheck) не зависит от тумблера. Сеть — httpRequest с
+// честным settings.proxy; фейл не роняет бот (один warn в diag per сутки).
+const updates = new UpdateCheck({
+  current: VERSION,
+  isEnabled: () => settings.updates?.enabled === true,
+  request: (url, opts) => httpRequest(url, { ...opts, proxy: settings.proxy }),
+  diagWarn: (message) => diagLog('warn', `📣 Проверка обновлений не удалась: ${message}`),
+});
+if (settings.updates?.enabled) {
+  updates.apply(); // первый чек через минуту (после старта), дальше раз в сутки
+  logSystem('📣 Автопроверка обновлений включена — смотрю релизы GitHub раз в сутки', 'info');
+}
 
 // 🤖 ИИ-агент чата + MCP-реестр инструментов: единый источник правды для внутреннего
 // ИИ (прямой вызов handler'ов, via 'chat') и внешних MCP-клиентов (POST /mcp, via 'mcp').
@@ -626,6 +644,7 @@ const app = {
   donaTimer,
   donateAlerts,
   vod,
+  updates, // 📣 проверка обновлений (state-срез + ручной чек экшеном updatecheck)
   chatWidget,
   socket,
   mcp,   // 🤖 MCP-реестр инструментов (POST /mcp)
@@ -687,6 +706,8 @@ const app = {
       agent: { ...agent.state(), moduleWriter: moduleWriter.state() }, // 🧬 срез генератора: {enabled:false} из коробки
       // 💾 VOD-модуль: тумблер, подключение YouTube, журнал (хвост 10), следующая проверка, бинарники
       vod: vod.state(),
+      // 📣 обновления бота: тумблер автопроверки, текущая/последняя версия, есть ли новая
+      updates: updates.state(),
       counters: state.counters,
       // внутренние баллы бота (points-система), НЕ Twitch Channel Points — тех API не отдаёт
       botPoints: botPointsBalance(auth.tokens?.login),
@@ -1037,6 +1058,11 @@ const app = {
     if (patch.vod && typeof patch.vod === 'object') {
       mergeVod(settings.vod ??= {}, patch.vod);
       vod.apply(); // таймеры по тумблеру; включение триггерит первую проверку сразу
+    }
+    // 📣 обновления: тумблер «проверять раз в сутки»; ручная кнопка чека тумблером не рулится
+    if (patch.updates !== undefined && patch.updates !== null && typeof patch.updates === 'object') {
+      mergeUpdates(settings.updates ??= { enabled: false }, patch.updates);
+      updates.apply(); // взводит/гасит автопериод сразу, без перезапуска бота
     }
     // 🤖 ИИ-агент чата (этап 1: серверное ядро; UI — следующий этап). Счётчики и
     // mcpToken из патча НЕ читаются — их пишет только сам бот (см. mergeAgent).
@@ -1391,6 +1417,15 @@ const app = {
         }
         return { ok: true };
       }
+      case 'updatecheck': { // 📣 ручная проверка обновлений — доступна всегда, даже при выключенном тумблере
+        const r = await updates.check();
+        if (r?.error) {
+          const e = new Error(r.error);
+          e.status = 502;
+          throw e;
+        }
+        return { ...updates.state(), note: r.note ?? '' };
+      }
       case 'proxysubupdate': { // обновить юрл-подписку: скачать (напрямую), распарсить, выбрать узел
         const subUrl = String(settings.proxy?.core?.subUrl ?? '').trim();
         if (!subUrl) return { error: 'укажи URL подписки' };
@@ -1531,6 +1566,7 @@ const shutdown = async () => {
   quotes.stop();
   obs.stop();
   vod.stop(); // 💾 VOD: снять таймеры планировщика (идущие этапы завершатся сами)
+  updates.stop(); // 📣 обновления: погасить автопериод
   broadcaster.stopAutoRefresh();
   await broadcasterSocket?.stop(); // сокет стримера гасим первым
   await socket.stop();

@@ -287,6 +287,21 @@ function renderState(st) {
   const badge = $('#version-badge');
   if (badge) badge.textContent = `v${st.version}`;
 
+  // 📣 обновления: постоянный бейдж, пока hasUpdate; тост — строго один за сессию
+  const up = st.updates ?? {};
+  const chipUp = $('#chip-update');
+  if (chipUp) {
+    chipUp.classList.toggle('hidden', !up.hasUpdate);
+    if (up.hasUpdate) {
+      chipUp.textContent = `📣 v${up.latest} доступна`;
+      if (!updToastShown) {
+        updToastShown = true;
+        toast(`📣 Вышла новая версия бота: v${up.latest} — ${UPD_HINT}`);
+      }
+    }
+  }
+  try { renderUpdStatus(up); } catch {}
+
   const onboarding = $('#onboarding');
   if (configured && a.login && rt.eventsub?.connected) {
     onboarding.classList.add('hidden');
@@ -1311,6 +1326,60 @@ $('#obs-test').addEventListener('click', async () => {
   } finally {
     btn.disabled = false;
   }
+});
+
+// ---------------- 📣 обновления бота (бейдж в шапке + карточка в Настройках) ----------------
+
+const UPD_HINT = 'обновись через update.bat вручную (автоскачивания в боте нет)';
+let updToastShown = false; // тост о новой версии — один раз за сессию панели, не каждые 2с
+
+async function loadUpdSettings() {
+  const u = (await api('/api/settings')).updates ?? {};
+  $('#upd-enabled').checked = Boolean(u.enabled);
+}
+
+// статус в карточке: тумблер + результат последней проверки (ручной или авто)
+function renderUpdStatus(up) {
+  const el = $('#upd-status');
+  if (!el || !up) return;
+  const bits = [up.enabled ? 'автопроверка раз в сутки включена' : 'автопроверка выключена'];
+  if (up.lastCheckAt) bits.push(`последняя проверка: ${new Date(up.lastCheckAt).toLocaleString('ru-RU')}`);
+  if (up.hasUpdate) bits.push(`вышла v${up.latest}`);
+  else if (up.current) bits.push(`у тебя v${up.current}`);
+  if (up.lastError) bits.push(`ошибка: ${up.lastError}`);
+  el.textContent = bits.join(' · ');
+}
+
+$('#upd-save').addEventListener('click', async () => {
+  try {
+    await putSettings({ updates: { enabled: $('#upd-enabled').checked } });
+    toast($('#upd-enabled').checked
+      ? 'Автопроверка обновлений включена — первый чек через минуту ✅'
+      : 'Автопроверка обновлений выключена ✅ (кнопка «Проверить сейчас» работает всегда)');
+  } catch (e) { toast(e.message, true); }
+});
+
+$('#upd-check').addEventListener('click', async () => {
+  const btn = $('#upd-check');
+  btn.disabled = true;
+  $('#upd-status').textContent = 'Проверяю GitHub…';
+  try {
+    const r = await api('/api/actions/updatecheck', { method: 'POST', body: JSON.stringify({}) });
+    if (r.hasUpdate) toast(`📣 Вышла v${r.latest} — ${UPD_HINT}`);
+    else toast(`У тебя последняя версия (v${r.current}) ✅`);
+    renderUpdStatus(r);
+  } catch (e) {
+    toast(`Не удалось проверить: ${e.message}`, true);
+    renderUpdStatus({ enabled: $('#upd-enabled').checked, lastError: e.message });
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+// бейдж в шапке: клик — подсказка «как обновляться» (title дублирует на десктопе)
+$('#chip-update').addEventListener('click', () => {
+  const up = window.__state?.updates ?? {};
+  toast(up.hasUpdate ? `📣 Вышла v${up.latest} — ${UPD_HINT}` : 'Новой версии нет');
 });
 
 // ---------------- автошатауты ----------------
@@ -6000,6 +6069,7 @@ const bootSongsTab = async () => {
 bootSongsTab();
 loadProxySettings().catch(() => {});
 loadVodSettings().catch(() => {});
+loadUpdSettings().catch(() => {});
 loadDonateSources().catch(() => {});
 loadQuotes().catch(() => {});
 // 🤖 дашборд открыт уже при загрузке (вкладка по умолчанию) — зарядим баланс бота

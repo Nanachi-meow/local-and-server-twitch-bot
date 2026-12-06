@@ -4676,6 +4676,81 @@ ${fence}`;
   }
 }
 
+// ---- 26. 📣 уведомления об обновлениях (src/bot/updates.js): semver, моки GitHub, автопериод ----
+{
+  const { parseVersionTag, compareSemver, UpdateCheck, FIRST_CHECK_DELAY_MS } = await import('../src/bot/updates.js');
+  const { mergeUpdates } = await import('../src/bot/settings-merge.js');
+
+  ok('updates: тег с v-префиксом → чистая версия', parseVersionTag('v1.16.1') === '1.16.1');
+  ok('updates: semver — равные версии', compareSemver('1.16.1', 'v1.16.1') === 0);
+  ok('updates: semver — latest больше (v1.17.0 > 1.16.1)', compareSemver('1.17.0', '1.16.1') === 1);
+  ok('updates: semver — latest меньше (v1.15.9 < 1.16.1)', compareSemver('v1.15.9', '1.16.1') === -1);
+  ok('updates: semver — двузначный патч (v1.16.10 > v1.16.9)', compareSemver('1.16.10', '1.16.9') === 1);
+  ok('updates: мусор-теги не разбираются', parseVersionTag('latest') === null
+    && parseVersionTag('') === null && compareSemver('не-версия', '1.16.1') === null);
+
+  // мок-сеть (реального GitHub в самотесте нет): релиз / мусор / 403 rate-limit / обрыв
+  const mkUpd = (request, extra = {}) => new UpdateCheck({ current: '1.16.1', request, ...extra });
+  const fresh = await step('updates: мок-чек релиза', mkUpd(async () => ({ status: 200, body: JSON.stringify({ tag_name: 'v9.9.9' }) })).check());
+  ok('updates: чек — новый тег даёт hasUpdate и подсказку про ручной update.bat',
+    fresh.current === '1.16.1' && fresh.latest === '9.9.9' && fresh.hasUpdate === true && /update\.bat/.test(fresh.note));
+  ok('updates: чек — своя версия значит обновления нет (без v-префикса и с суффиксом)',
+    (await step('updates: мок-чек «мы и есть latest»', mkUpd(async () => ({ status: 200, body: JSON.stringify({ tag_name: '1.16.1-rc1' }) })).check())).hasUpdate === false);
+  const garbage = await mkUpd(async () => ({ status: 200, body: 'совсем не json' })).check();
+  ok('updates: чек — мусорный ответ → {error}, бот не падает', Boolean(garbage.error));
+  const limit = await mkUpd(async () => ({ status: 403, body: '{"message":"API rate limit exceeded"}' })).check();
+  ok('updates: чек — 403 rate-limit → человеческая формулировка, без сырого кода',
+    Boolean(limit.error) && /лимит/i.test(limit.error) && !/403/.test(limit.error));
+  const net = await mkUpd(async () => { throw new Error('getaddrinfo ENOTFOUND api.github.com'); }).check();
+  ok('updates: чек — сеть упала → человеческая формулировка, без сырого errno',
+    Boolean(net.error) && /недоступен/i.test(net.error) && !/ENOTFOUND/.test(net.error));
+
+  // state-срез: панель рисует бейдж/тост/статус из него
+  const withState = mkUpd(async () => ({ status: 200, body: JSON.stringify({ tag_name: 'v2.0.0' }) }), { isEnabled: () => false });
+  await step('updates: прогон перед срезом', withState.check());
+  const slice = withState.state();
+  ok('updates: state-срез сформирован полностью (enabled=false из коробки)',
+    slice.enabled === false && slice.current === '1.16.1' && slice.latest === '2.0.0'
+    && slice.hasUpdate === true && typeof slice.lastCheckAt === 'number' && slice.lastError === null);
+
+  // автопериод: шпион на таймере — при выключенном тумблере не заводится вообще
+  const timers = [];
+  const spySchedule = (fn, ms) => { timers.push(ms); return { unref() {} }; };
+  const canceled = [];
+  const mkSchedulable = (enabled) => new UpdateCheck({
+    current: '1.16.1',
+    isEnabled: () => enabled,
+    request: async () => ({ status: 200, body: JSON.stringify({ tag_name: 'v1.16.1' }) }),
+    schedule: spySchedule,
+    cancel: (h) => canceled.push(h),
+  });
+  mkSchedulable(false).apply();
+  const onUpd = mkSchedulable(true);
+  onUpd.apply();
+  onUpd.stop();
+  ok('updates: автопериод НЕ заводится при enabled=false; при enabled=true первый чек через минуту, stop гасит',
+    timers.length === 1 && timers[0] === FIRST_CHECK_DELAY_MS && canceled.length === 1);
+
+  // автофейл молчит в диагностике: один warn per сутки, state это помнит
+  let warns = 0;
+  const failing = new UpdateCheck({
+    current: '1.16.1',
+    request: async () => { throw new Error('таймаут запроса'); },
+    diagWarn: () => { warns += 1; },
+  });
+  await step('updates: автофейл 1', failing.check({ auto: true }));
+  await step('updates: автофейл 2', failing.check({ auto: true }));
+  ok('updates: автофейл — один diag-warn на сутки, бейдж погашен, lastError написан',
+    warns === 1 && failing.state().hasUpdate === false && Boolean(failing.state().lastError));
+
+  // sanitize: из панели принимается только boolean-тумблер
+  const ucur = { enabled: true };
+  mergeUpdates(ucur, { enabled: 0, downloads: true, url: 'http://зло' });
+  ok('updates: mergeUpdates — только boolean enabled, чужие поля не проходят',
+    ucur.enabled === false && ucur.downloads === undefined && ucur.url === undefined);
+  ok('updates: дефолт loadSettings — проверка обновлений выключена', loadSettings().updates.enabled === false);
+}
+
 // ---- selfcheck watchdog-а (№8): лёгкий — читаем свой исходник, 20 минут не ждём ----
 {
   const src = fs.readFileSync(new URL(import.meta.url), 'utf8');

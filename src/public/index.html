@@ -15,6 +15,7 @@
       <span class="chip" id="chip-auth">вход</span>
       <span class="chip" id="chip-conn">чат</span>
       <span class="chip err hidden" id="chip-panel" title="нет ответа сервера — панель сама переподключится"></span>
+      <span class="chip upd hidden" id="chip-update" title="есть новая версия — обновись через update.bat вручную (автоскачивания в боте нет)"></span>
       <span class="chip dim" id="chip-version"></span>
     </div>
   </header>
@@ -1384,6 +1385,18 @@
           <button class="act ghost" id="obs-test">Проверить связь</button>
         </div>
         <p class="hint" id="obs-result"></p>
+      </div>
+      <div class="card">
+        <h2>📣 Обновления бота</h2>
+        <p class="hint">Бот может посмотреть последний релиз на GitHub и подсказать, что вышла новая версия (бейдж 📣 в шапке + уведомление). <b>Ничего не скачивает и не устанавливает</b> — обновление всегда вручную: выключи бота и запусти <code>update.bat</code> в папке бота.</p>
+        <div class="form">
+          <label><input type="checkbox" id="upd-enabled" /> проверять обновления (раз в сутки)</label>
+          <div class="row">
+            <button class="act" id="upd-save">Сохранить</button>
+            <button class="act ghost" id="upd-check">Проверить сейчас</button>
+          </div>
+          <p class="hint" id="upd-status"></p>
+        </div>
       </div>
       </div>
 

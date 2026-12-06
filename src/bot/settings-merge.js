@@ -299,6 +299,13 @@ export function mergeProxy(cur, a) {
   if (a.mtprotoSecret !== undefined) cur.mtprotoSecret = String(a.mtprotoSecret).trim().slice(0, 200);
 }
 
+/** 📣 уведомления об обновлениях: только boolean-тумблер «проверять раз в сутки».
+ *  Ручной чек из панели доступен всегда и настройками не рулится; частоту
+ *  (24 часа) и адрес GitHub панель прислать не может — только enabled. */
+export function mergeUpdates(cur, a) {
+  if (a.enabled !== undefined) cur.enabled = Boolean(a.enabled);
+}
+
 /** 💾 автосохранение VOD: Twitch → YouTube. */
 export function mergeVod(cur, a) {
   if (a.enabled !== undefined) cur.enabled = Boolean(a.enabled);

@@ -60,6 +60,9 @@ header {
 .chip.err { color: var(--err); border-color: color-mix(in srgb, var(--err) 40%, transparent); }
 .chip.warn { color: var(--warn); }
 .chip.dim { opacity: .7; }
+/* 📣 новая версия бота: заметный, но не кричащий бейдж; клик — подсказка про update.bat */
+.chip.upd { cursor: pointer; color: var(--ok); background: color-mix(in srgb, var(--ok) 12%, var(--card2)); border-color: color-mix(in srgb, var(--ok) 45%, transparent); }
+.chip.upd:hover { filter: brightness(1.2); }
 
 nav {
   display: flex;
