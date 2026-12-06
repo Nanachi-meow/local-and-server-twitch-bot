@@ -148,6 +148,17 @@ export class DonaTimer {
   cfg() { return this.settings?.donaTimer ?? {}; }
   srcCfg() { return this.settings?.donations ?? {}; }
 
+  /**
+   * Есть ли эфир хоть на одном канале бота (live-трекер, ближайший из каналов).
+   * Для оверлея: страница /dtimer различает «в эфире дотикал до нуля» (честные
+   * нули) и «вне эфира, не бежит, пусто» (база вместо нулей). Трекер не передан
+   * или молчит → false (нет данных об эфире = считаем офлайном).
+   */
+  anyLive() {
+    try { return Object.values(this.live?.snapshot?.() ?? {}).some((v) => v?.live === true); }
+    catch { return false; }
+  }
+
   // ---------- хранение (data/donatimer.json делает index.js) ----------
   /** Для файла: стейт + seen-ключи анти-дубля (рестарт бота не должен
    *  обнулять дедуп — donatex period=CurrentStream отдаёт всё заново) (№7). */
@@ -480,6 +491,11 @@ export class DonaTimer {
         .replaceAll('{price}', String(pricePerHourOf(cfg))),
       accent: cfg.accent ?? '#ff5a4d',
       objects: Array.isArray(cfg.objects) ? cfg.objects : [],
+      // база (стартовое время, сек) и факт эфира: оверлею этого хватает, чтобы
+      // вне эфира с нулёвым остатком показать базу вместо нечестных нулей
+      baseSec: Math.max(0, Math.round(Number(cfg.baseMinutes ?? 0) || 0)) * 60
+        + Math.max(0, Math.round(Number(cfg.baseSeconds ?? 0) || 0)),
+      live: this.anyLive(),
     };
   }
 

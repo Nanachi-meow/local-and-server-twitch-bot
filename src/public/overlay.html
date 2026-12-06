@@ -606,7 +606,7 @@
   const dtWidget = document.getElementById('donatimer-widget');
   const dtNodes = new Map();
   let dtCfg = { enabled: false, objects: [] };
-  let dtEv = { label: '', footer: '', accent: '#ff5a4d', running: false, secondsLeft: 0 };
+  let dtEv = { label: '', footer: '', accent: '#ff5a4d', running: false, secondsLeft: 0, live: false, baseSec: 0 };
   let dtLastSec = 0, dtTs = 0, dtRunning = false;
 
   function dtDefaultObjects() {
@@ -652,6 +652,21 @@
     return { enabled: Boolean(c.enabled), objects };
   }
 
+  /**
+   * Что показывать часам виджета — чистая функция правила базы (selftest
+   * гоняет все ветки). Оверлей различает четыре состояния:
+   *   • вне эфира, таймер не бежит, остаток 0 → БАЗА (стартовое время):
+   *     часы-носки у нуля вне стрима бессмысленны, превью должно радовать глаз;
+   *   • бежит → живой остаток (локальный тик вычел прошедшие секунды);
+   *   • в эфире дотикал до нуля → честные нули, база НЕ подменяет;
+   *   • на паузе с остатком → замороженный остаток как был.
+   */
+  function dtShownSeconds({ live, running, secondsLeft, baseSec }) {
+    const left = Math.max(0, Math.floor(Number(secondsLeft) || 0));
+    if (!live && running !== true && left === 0 && Number(baseSec) > 0) return Number(baseSec);
+    return left;
+  }
+
   function dtFormat(sec) {
     const s = Math.max(0, Math.floor(sec));
     const h = Math.floor(s / 3600);
@@ -686,7 +701,12 @@
         dtNodes.set(o.id, div);
       }
     }
-    const left = dtRunning ? Math.max(0, dtLastSec - (Date.now() - dtTs) / 1000) : dtLastSec;
+    const left = dtShownSeconds({
+      live: dtEv.live,
+      running: dtRunning,
+      secondsLeft: dtRunning ? dtLastSec - (Date.now() - dtTs) / 1000 : dtLastSec,
+      baseSec: dtEv.baseSec,
+    });
     const clockTxt = dtFormat(left);
     for (const o of dtCfg.objects) {
       const div = dtNodes.get(o.id);
@@ -737,7 +757,11 @@
   function dtOnEvent(ev) {
     if (Array.isArray(ev.objects)) dtCfg = dtNormalize({ enabled: ev.enabled, objects: ev.objects });
     dtCfg.enabled = ev.enabled !== false;
-    dtEv = { label: ev.label || '', footer: ev.footer || '', accent: ev.accent || '#ff5a4d', running: ev.running !== false, secondsLeft: Math.max(0, Number(ev.secondsLeft) || 0) };
+    dtEv = {
+      label: ev.label || '', footer: ev.footer || '', accent: ev.accent || '#ff5a4d',
+      running: ev.running !== false, secondsLeft: Math.max(0, Number(ev.secondsLeft) || 0),
+      live: ev.live === true, baseSec: Math.max(0, Math.floor(Number(ev.baseSec) || 0)),
+    };
     dtLastSec = dtEv.secondsLeft;
     dtTs = Date.now();
     dtRunning = dtEv.running;

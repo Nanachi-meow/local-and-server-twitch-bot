@@ -3048,6 +3048,48 @@ ok('obs: ошибка переключения подсказывает дост
       && (panel2Src.match(/setInterval\(\(\) => \{\r?\n\s*const txt = dtPreviewClockText/g) ?? []).length === 1);
   }
 
+  // ═══════ ⏱ ОВЕРЛЕЙ: БАЗА ВМЕСТО НУЛЕЙ ВНЕ ЭФИРА (страница /dtimer) ═══════
+  // Виджет таймера на overlay.html: когда таймер включён, НЕ бежит, эфира нет и
+  // остаток 0 — часы показывают БАЗУ (805:45:59 в её терминах), а не нули.
+  // В эфире дотикал до нуля → честные нули, база НЕ подменяет. Различение — по
+  // live-полю payload таймера (bot: live-трекер; живой канал один — его флаг).
+  {
+    const ovSrc = fs.readFileSync(new URL('../src/public/overlay.html', import.meta.url), 'utf8');
+    const reShown = /function dtShownSeconds\(\{ live, running, secondsLeft, baseSec \}\) \{[\s\S]*?\n  \}/;
+    ok('оверлей-база: правило «что показывать» живёт в overlay.html и извлекается',
+      reShown.test(ovSrc) && ovSrc.includes('live: ev.live === true') && ovSrc.includes('baseSec: dtEv.baseSec'));
+    if (reShown.test(ovSrc)) {
+      const dtShownSeconds = new Function(`return (${ovSrc.match(reShown)[0]})`)();
+      const HER_BASE = 48345 * 60 + 59; // её 805:45:59
+      ok('оверлей-база: вне эфира, не бежит, остаток 0 → БАЗА, не нули (её случай: 805:45:59)',
+        dtShownSeconds({ live: false, running: false, secondsLeft: 0, baseSec: HER_BASE }) === HER_BASE);
+      ok('оверлей-база: бежит → живой остаток, клампится в ноль (в тике не в минус)',
+        dtShownSeconds({ live: true, running: true, secondsLeft: 2678, baseSec: HER_BASE }) === 2678
+        && dtShownSeconds({ live: true, running: true, secondsLeft: 0, baseSec: HER_BASE }) === 0);
+      ok('оверлей-база: в эфире дотикал до нуля → честные нули, база не подменяет',
+        dtShownSeconds({ live: true, running: false, secondsLeft: 0, baseSec: HER_BASE }) === 0
+        && dtShownSeconds({ live: true, running: false, secondsLeft: 0, baseSec: 0 }) === 0);
+      ok('оверлей-база: пауза с остатком → замороженный остаток; мусорный минус в тике клампится',
+        dtShownSeconds({ live: false, running: false, secondsLeft: 777, baseSec: HER_BASE }) === 777
+        && dtShownSeconds({ live: true, running: true, secondsLeft: -50, baseSec: HER_BASE }) === 0);
+    }
+
+    // серверное состояние: live и baseSec едут в payload таймера (SSE + /api/state),
+    // поэтому /dtimer различает эфир и базу без хардкодов и лишних запросов
+    const { DonaTimer: DtPayload } = await import('../src/bot/donatimer.js');
+    const dtPayloadLogs = { events: { push: () => {} }, system: { push: () => {} } };
+    const dtOffAir = new DtPayload({ logs: dtPayloadLogs,
+      settings: { donaTimer: { enabled: true, baseMinutes: 48345, baseSeconds: 59 }, donations: {} },
+      live: { snapshot: () => ({ mychannel: { live: false, startedAt: null } }) } });
+    const dtOnAir = new DtPayload({ logs: dtPayloadLogs,
+      settings: { donaTimer: { enabled: true, baseMinutes: 48345, baseSeconds: 59 }, donations: {} },
+      live: { snapshot: () => ({ mychannel: { live: true, startedAt: Date.now() } }) } });
+    ok('оверлей-база: state() несёт live и baseSec — офлайн/эфир различаются, база = 805:45:59',
+      dtOffAir.state().live === false && dtOnAir.state().live === true
+      && dtOffAir.state().baseSec === 48345 * 60 + 59 && dtOnAir.state().baseSec === 48345 * 60 + 59);
+    dtOffAir.stop(); dtOnAir.stop();
+  }
+
   // 3г) автошатауты: потолок 50 снят — большие списки проходят нормализацию целиком
   const asoMany = normalizeAutoShoutoutUsers(Array.from({ length: 150 }, (_, i) => ({ login: `user${i}`, text: '' })));
   ok('автошатауты: 150 человек проходят нормализацию без обрезки (лимит 50 снят)',
