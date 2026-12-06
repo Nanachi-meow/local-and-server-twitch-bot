@@ -5,8 +5,9 @@
 // 🧬 ГЕНЕРАТОР МОДУЛЕЙ (система «Агент», этап 3). Хозяйка пишет в чате
 // «модуль, сделай команду !погладить кота с рандомным ответом» → ИИ пишет код
 // модуля → бот проверяет его (размер, node --check, пробная загрузка в
-// изолированном дочернем процессе) → двухшаговое подтверждение «модуль да» →
-// файл в modules\ → hot-reload ModuleManager подхватывает → работает.
+// изолированном дочернем процессе) → окно «модуль да / модуль отмена» →
+// файл в modules\ (выключенным — включение руками в панели Модули) → hot-reload
+// ModuleManager подхватывает.
 //
 // Броня гейтов: settings.agent.moduleWriter выключен ПО УМОЛЧАНИЮ (даже при
 // вставленных ключах — глухая тишина); провайдер/модель/ключ пустые → фолбэк
@@ -18,8 +19,13 @@
 // вообще — только текстовый ответ с кодом. Имя файла считает бот (slug из
 // d.name), ИИ его не выбирает.
 //
-// ⚠️ Генератор исполняет код ИИ на машине хозяйки — за это отвечает включённый
-// осознанно тумблер плюс двухшаговое подтверждение установки (hint в панели).
+// ⚠️ ЧЕСТНО (финальное ревью №1): код ИИ исполняется на машине хозяйки УЖЕ на
+// шаге проверки — пробная загрузка импортирует модуль до всякого «да».
+// Подтверждение «модуль да» защищает ТОЛЬКО установку, не просмотр. Барьеры
+// пробной загрузки: env только SystemRoot (никаких секретов и PATH), cwd =
+// os.tmpdir() (относительные пути к data/ не работают), таймаут-kill ДЕРЕВОМ
+// (taskkill /T — сироты-потомки не выживают). Главный барьер остаётся
+// организационным: круг генератора держите узким — из коробки только стример.
 
 import fs from 'node:fs';
 import os from 'node:os';
@@ -30,13 +36,17 @@ import { DATA_DIR, MODULES_DIR, SETTINGS_FILE, saveJson } from '../store.js';
 import {
   AGENT_ANSWER_MAX,
   AGENT_CONFIRM_TTL_MS,
+  AgentApiError,
   agentErrorText,
   agentUserAllowed,
   buildChatRequest,
+  isAgentCancelWord,
   isAgentConfirmWord,
   parseAgentTrigger,
   parseUsage,
+  scrubErrorText,
 } from './agent.js';
+import { killTree } from './vod.js';
 
 /** Дефолты секции settings.agent.moduleWriter (commands.js loadSettings разворачивает их же). */
 export const MODULE_WRITER_DEFAULTS = Object.freeze({
@@ -44,6 +54,7 @@ export const MODULE_WRITER_DEFAULTS = Object.freeze({
   provider: '',         // '' → фолбэк на провайдера основного агента
   model: '',            // '' → модель агента или дефолт пресета
   apiKey: '',           // '' → ключ агента; пусто и там → фича мертва
+  baseUrl: '',          // '' → база пресета/агента; провайдеру custom нужен явный (№9)
   triggerWord: 'модуль', // другой префикс, та же механика ядра (список через запятую)
   users: Object.freeze({ streamer: true, mods: false, vips: false, all: false, list: Object.freeze([]) }),
   maxTokens: 4096,      // потолок ответа модели (длинный код)
@@ -83,13 +94,13 @@ export function moduleStoreFile(name) {
 }
 
 /**
- * Окружение дочерних процессов проверок: экскурс процесс.env ЗАПРЕЩЁН — только
- * PATH (и SystemRoot на Windows, без него-node не стартует). Секретов тут нет
- * и быть не может: ключи живут в settings, не в env.
+ * Окружение дочерних процессов проверок: экскурс process.env ЗАПРЕЩЁН. PATH для
+ * node НЕ нужен — exe запускаем по абсолютному пути (process.execPath); из env
+ * оставляем ТОЛЬКО SystemRoot (на Windows без него node не стартует). Секретов
+ * тут нет и быть не может: ключи живут в settings, не в env (№1).
  */
 function childEnv() {
   const env = {};
-  if (process.env.PATH) env.PATH = process.env.PATH;
   if (process.env.SystemRoot) env.SystemRoot = process.env.SystemRoot;
   return env;
 }
@@ -118,7 +129,7 @@ export function buildModuleWriterSystemPrompt() {
 export class ModuleWriter {
   constructor({
     settings, logs, journal,
-    helix = null, auth = null, channels = null,
+    helix = null, auth = null, channels = null, modules = null,
     dir = MODULES_DIR, tempDir = os.tmpdir(),
     log = null, fetcher = null, spawner = null,
   } = {}) {
@@ -128,6 +139,7 @@ export class ModuleWriter {
     this.helix = helix;       // sendMessage — вопросы и отчёты в чат
     this.auth = auth;         // токен бота: отсев собственных сообщений
     this.channels = channels;
+    this.modules = modules;   // ModuleManager — авто-выключение установленного модуля (№10)
     this.dir = dir;           // куда ставим модуль (прод: modules\)
     this.tempDir = tempDir;   // черновики проверок (прод: os.tmpdir, НЕ modules)
     this.log = log;           // (message, level) — системный лог
@@ -136,7 +148,7 @@ export class ModuleWriter {
     this._lastApiAt = 0;      // свой кулдаун 30с (бюджет на длинной генерации)
     this._warnedUnconfigured = false;
     this._busy = false;       // СВОЙ семафор: один модуль в «полёте», чат-агент не страдает
-    this._pending = null;     // { at, by, broadcasterId, code, name, kb, keys, checkFile } — окно «модуль да»
+    this._pending = null;     // { at, by, broadcasterId, code, name, kb, keys, checkFile } — окно «модуль да / модуль отмена»
   }
 
   cfg() {
@@ -206,22 +218,40 @@ export class ModuleWriter {
         broadcasterId,
       );
       if (!inCircle) return; // вне круга — тишина
-      // второй шаг: «модуль да» от автора заявки (или стримера) в окне TTL
+      // Окно подтверждения (№3): приоритетнее генерации — живое намерение нельзя
+      // ни молча затереть новым, ни просмотреть хвостом. Сообщение с триггером:
+      //   • «да» (+ «пж»/«спасибо»-хвосты, №12) от автора/стримера → установка
+      //   • «отмена» от автора/стримера → дроп окна + черновик вычищен (№13)
+      //   • ЛЮБОЙ другой запрос → подсказка «подтверди или отмени», НЕ генерация
       if (this._pending) {
         const p = this._pending;
         if (Date.now() - p.at > MODULE_WRITER_PENDING_TTL_MS) {
-          this._pending = null; // окно вышло — черновик умирает в temp, ничего не ставится
-          this._journalAdd({ tool: 'module_preview', ok: false, user: p.by, channel: broadcasterId, args: 'TTL', result: 'окно подтверждения истекло — модуль не установлен' });
-        } else if (p.broadcasterId === broadcasterId && isAgentConfirmWord(query)
-          && (senderLogin === p.by || senderId === broadcasterId)) {
-          this._pending = null;
-          try {
-            const file = this._install(p);
-            try { await this._say(broadcasterId, `агент: модуль «${p.name}» установлен (modules/${path.basename(file)}) — команды заработают через пару секунд 🧬`); } catch { /* чат недоступен — журнал уже знает */ }
-          } catch (e) {
-            this._journalAdd({ tool: 'module_write', ok: false, user: senderLogin, channel: broadcasterId, args: `install ${p.name}`, result: `установка не удалась: ${agentErrorText(e)}`, undo: null });
-            try { await this._say(broadcasterId, `агент: модуль не установлен — ${agentErrorText(e)}`); } catch { /* чат недоступен */ }
+          this._dropPending(p, 'TTL', 'окно подтверждения истекло — модуль не установлен');
+          // хвост старого намерения («да»/«отмена» после TTL) — не новая заявка
+          if (isAgentConfirmWord(query) || isAgentCancelWord(query)) return;
+        } else if (p.broadcasterId === broadcasterId) {
+          const canDecide = senderLogin === p.by || senderId === broadcasterId;
+          if (canDecide && isAgentCancelWord(query)) {
+            this._dropPending(p, 'отмена', 'отменён пользователем — модуль не установлен');
+            try { await this._say(broadcasterId, `агент: модуль «${p.name}» отменён — черновик удалён, окно закрыто`); } catch { /* чат недоступен — журнал уже знает */ }
+            return;
           }
+          if (canDecide && isAgentConfirmWord(query)) {
+            this._pending = null;
+            try {
+              const file = this._install(p, senderLogin);
+              try { await this._say(broadcasterId, `агент: модуль «${p.name}» установлен (modules/${path.basename(file)}) — пока ВЫКЛЮЧЕН, включи в панели Модули 🧬`); } catch { /* чат недоступен — журнал уже знает */ }
+            } catch (e) {
+              this._rmDraft(p); // установка не удалась — черновик не сиротим (№13)
+              this._journalAdd({ tool: 'module_write', ok: false, user: senderLogin, channel: broadcasterId, args: `install ${p.name}`, result: `установка не удалась: ${agentErrorText(e)}`, undo: null });
+              try { await this._say(broadcasterId, `агент: модуль не установлен — ${agentErrorText(e)}`); } catch { /* чат недоступен */ }
+            }
+            return;
+          }
+          // живое окно + другой запрос: подсказка вместо генерации (лечит и гонку
+          // поколений, и хвосты-огрызки — новых вызовов провайдера НЕ будет)
+          this._journalAdd({ tool: 'module_preview', ok: false, user: senderLogin, channel: broadcasterId, args: query, result: 'живое окно подтверждения: жду «да» или «отмену» прежнего модуля' });
+          try { await this._say(broadcasterId, `агент: подтверди или отмени предыдущий модуль «${p.name}» — "${cfg.triggerWord} да" / "${cfg.triggerWord} отмена"`); } catch { /* чат недоступен */ }
           return;
         }
       }
@@ -245,13 +275,20 @@ export class ModuleWriter {
         if (r.ok) {
           this._pending = { at: Date.now(), by: senderLogin, broadcasterId, code: r.code, name: r.name, kb: r.kb, keys: r.keys, checkFile: r.checkFile };
           const what = [r.keys.includes('commands') ? 'commands' : '', r.keys.includes('events') ? 'events' : ''].filter(Boolean).join(', ') || '—';
-          this._journalAdd({ tool: 'module_preview', ok: true, user: senderLogin, channel: broadcasterId, args: query, result: `модуль «${r.name}» (${kb} КБ) готов — жду «${cfg.triggerWord} да»` });
+          // №2: срезка кода (400 симв, scrub вырезает URI/hex) и путь черновика —
+          // в журнал, чтобы «да» было осознанным: панель Агент → Журнал показывает код
+          this._journalAdd({
+            tool: 'module_preview', ok: true, user: senderLogin, channel: broadcasterId, args: query,
+            result: `модуль «${r.name}» (${kb} КБ) готов — жду «${cfg.triggerWord} да»`,
+            code: scrubErrorText(String(r.code).slice(0, 400)),
+            file: r.checkFile,
+          });
           try {
-            await this._say(broadcasterId, `⚠️ агент: модуль "${r.name}" (${kb} КБ, ключи: ${what}) готов. Напиши "${cfg.triggerWord} да" для установки (60 сек)`);
+            await this._say(broadcasterId, `⚠️ агент: модуль "${r.name}" (${kb} КБ, ключи: ${what}) готов. Напиши "${cfg.triggerWord} да" для установки (60 сек). Код можно глянуть: Агент → Журнал`);
           } catch { /* чат недоступен — намерение живёт по TTL */ }
         } else {
-          // отказ: код остаётся черновиком в temp, в modules\ ничего не попадает
-          this._journalAdd({ tool: 'module_preview', ok: false, user: senderLogin, channel: broadcasterId, args: query, result: `отказ: ${r.reason}${r.checkFile ? `; черновик: ${r.checkFile}` : ''}` });
+          // отказ: черновик вычищен в _generate (№13), в modules\ ничего не попадает
+          this._journalAdd({ tool: 'module_preview', ok: false, user: senderLogin, channel: broadcasterId, args: query, result: `отказ: ${r.reason}` });
           try { await this._say(broadcasterId, `агент: модуль не получился — ${r.reason}`); } catch { /* чат недоступен */ }
         }
       } catch (e) {
@@ -279,7 +316,7 @@ export class ModuleWriter {
     this._busy = true;
     try {
       const r = await this._generate(query, '');
-      if (!r.ok) return `❌ ${r.reason}${r.checkFile ? ` (черновик сохранён: ${r.checkFile})` : ''}`;
+      if (!r.ok) return `❌ ${r.reason}`;
       const kb = Math.round(r.kb * 10) / 10;
       return `✅ код прошёл проверки: модуль «${r.name}», ${kb} КБ, экспорт: ${r.keys.join(', ')}. Это тест — файл НЕ установлен; черновик: ${r.checkFile}`;
     } catch (e) {
@@ -292,8 +329,11 @@ export class ModuleWriter {
   /**
    * Пайплайн генерации: промпт → провайдер (БЕЗ tools) → выборка кода →
    * (а) лимит размера → (б) node --check черновика в temp → (в) пробная
-   * загрузка изолированным дочерним процессом (env без секретов) → слепок
-   * экспорта {keys, name}. Счётчики usage — общий бюджет с агентом.
+   * загрузка изолированным дочерним процессом (env без секретов, cwd во
+   * ВРЕМЕННОЙ папке — относительные пути к data/ в нём не работают, №1) →
+   * слепок экспорта {keys, name}. Счётчики usage — общий бюджет с агентом.
+   * Отказ на любом шаге вычищает свой черновик mw-* из temp (№13): осиротить
+   * temp не можем; живой черновик бывает только у окна подтверждения.
    */
   async _generate(query, broadcasterId) {
     void broadcasterId;
@@ -320,62 +360,100 @@ export class ModuleWriter {
     }
     const code = extractJsCodeBlock(String(json?.choices?.[0]?.message?.content ?? ''));
     if (!code) return { ok: false, reason: 'модель не вернула код в блоке ```js' };
-    // (а) размер: черновик пишем в temp ДО отказа — код не теряется
+    // (а) размер: черновик пишем в temp ДО проверок — чтобы отказ был осмысленным
     const maxKb = Math.max(8, Math.min(256, Math.round(Number(wcfg.maxModuleKb) || 32)));
     const bytes = Buffer.byteLength(code, 'utf8');
     const kb = bytes / 1024;
     const tmpDir = fs.mkdtempSync(path.join(this.tempDir, 'mw-'));
     const checkFile = path.join(tmpDir, `draft-${Date.now()}.js`);
     fs.writeFileSync(checkFile, code, 'utf8');
-    if (bytes > maxKb * 1024) return { ok: false, reason: `код ${Math.round(kb)} КБ больше лимита ${maxKb} КБ`, kb, checkFile };
+    // отказ = черновик убран сразу: temp не копит мусор после отказов (№13)
+    const fail = (reason) => {
+      try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch { /* temp мог уже уйти */ }
+      return { ok: false, reason, kb, checkFile };
+    };
+    if (bytes > maxKb * 1024) return fail(`код ${Math.round(kb)} КБ больше лимита ${maxKb} КБ`);
     // (б) синтаксис: node --check по черновику (путь в temp, НЕ в modules)
     const chk = await this._run(process.execPath, ['--check', checkFile], MODULE_WRITER_CHECK_TIMEOUT_MS);
-    if (chk.code !== 0) return { ok: false, reason: 'синтаксическая ошибка в коде', kb, checkFile };
+    if (chk.code !== 0) return fail('синтаксическая ошибка в коде');
     // (в) пробная загрузка в изолированном дочернем процессе: топ-левел код
-    // исполняется — потому установка и просит подтверждение; env без секретов
+    // ИСПОЛНЯЕТСЯ (честно — уже на этом шаге, до всякого «да», см. шапку №1);
+    // env без секретов, cwd=temp — читай что хочешь, data/ недоступен
     const script = `import(${JSON.stringify(pathToFileURL(checkFile).href)}).then((m)=>{const d=m.default??m;if(!d||typeof d!=='object'||Array.isArray(d))process.exit(2);console.log(JSON.stringify({keys:Object.keys(d),name:typeof d.name==='string'?d.name:''}))}).catch(()=>process.exit(1))`;
     const load = await this._run(process.execPath, ['--input-type=module', '-e', script], MODULE_WRITER_LOAD_TIMEOUT_MS);
     if (load.code !== 0) {
       const why = load.code === 2 ? 'экспорт модуля — не объект' : 'модуль падает при загрузке';
-      return { ok: false, reason: `${why}${load.stderr ? `: ${String(load.stderr).slice(0, 120)}` : ''}`, kb, checkFile };
+      return fail(`${why}${load.stderr ? `: ${String(load.stderr).slice(0, 120)}` : ''}`);
     }
     let parsed;
     try { parsed = JSON.parse(String(load.stdout).trim().split('\n').pop()); } catch { parsed = null; }
-    if (!parsed || !Array.isArray(parsed.keys)) return { ok: false, reason: 'не смогли разобрать экспорт модуля', kb, checkFile };
+    if (!parsed || !Array.isArray(parsed.keys)) return fail('не смогли разобрать экспорт модуля');
     const name = String(parsed.name ?? '').trim().slice(0, 60) || 'module';
     return { ok: true, code, name, keys: parsed.keys.map((k) => String(k).slice(0, 40)), kb, checkFile };
   }
 
-  /** Установка по подтверждению: файл modules/ai-<slug>-<timestamp>.js — имя считает бот. */
-  _install(p) {
+  /** Черновик намерения (mw-<rand>/draft-*.js) — убрать из temp целиком (№13). */
+  _rmDraft(p) {
+    try { if (p?.checkFile) fs.rmSync(path.dirname(p.checkFile), { recursive: true, force: true }); } catch { /* temp мог уже уйти */ }
+  }
+
+  /**
+   * Убить живое намерение (TTL / «модуль отмена», №3): окно закрыто, черновик
+   * mw-* вычищен из temp (№13), журнал фиксирует причину. Установка не проходит
+   * этим путём (у неё свой journal-запись с undo).
+   */
+  _dropPending(p, args, result) {
+    this._pending = null;
+    this._rmDraft(p);
+    this._journalAdd({ tool: 'module_preview', ok: false, user: p.by, channel: p.broadcasterId, args, result });
+  }
+
+  /**
+   * Установка по подтверждению: файл modules/ai-<slug>-<timestamp>.js — имя
+   * считает бот. Модуль ставится ВЫКЛЮЧЕННЫМ (№10): авто-старт сгенерированного
+   * кода выключен — ModuleManager подхватит файл hot-reload'ем, но lifecycle
+   * start() не пройдёт до ручного включения в панели Модули. Журнал пишет
+   * ПОДТВЕРДИВШЕГО (кто сказал «да», №11), не заявителя.
+   */
+  _install(p, confirmedBy = '') {
     const slug = slugifyModuleName(p.name);
     const file = path.join(this.dir, `ai-${slug}-${Date.now()}.js`);
     fs.mkdirSync(this.dir, { recursive: true });
     fs.writeFileSync(file, p.code, 'utf8');
+    // имя модуля ModuleManager приводит к нижнему регистру — флаг пишем тем же ключом
+    const modName = String(p.name || '').trim().toLowerCase();
+    try { if (this.modules && modName) this.modules.setEnabled(modName, false); } catch { /* менеджера нет (тесты) — флага не будет, модуль скрыт из панели только дефолтом */ }
     // fs.watch ModuleManager перегрузит список сам через полсекунды — hot-reload
     this._journalAdd({
       tool: 'module_write',
       ok: true,
-      user: p.by,
+      user: String(confirmedBy || p.by), // №11: атрибуция — подтвердивший «да»
       channel: p.broadcasterId,
       args: `install ${p.name}`,
-      result: `модуль «${p.name}» установлен: ${path.basename(file)}`,
-      undo: { possible: true, type: 'module_delete', data: { file, storeFile: moduleStoreFile(p.name) } },
+      result: `модуль «${p.name}» установлен (пока выключен): ${path.basename(file)}`,
+      // №4: хранилище ModuleManager именует в нижнем регистре — undo должен
+      // чистить petcat.json, а не PetCat.json; №10: модуль-ключ — undo снимет флаг
+      undo: { possible: true, type: 'module_delete', data: { file, storeFile: moduleStoreFile(modName), moduleName: modName } },
     });
-    try { fs.rmSync(p.checkFile, { force: true }); } catch { /* черновик в temp — не критично */ }
+    this._rmDraft(p); // черновик больше не нужен — файл установлен (№13)
     return file;
   }
 
   /**
    * Запуск дочернего процесса с таймаутом: { code, stdout, stderr }.
+   * Барьеры (№1): env — только SystemRoot (без PATH: node идёт по абсолютному
+   * process.execPath, искать по путям нечему), cwd = os.tmpdir() — относительные
+   * пути к data/ из проверяемого кода не работают. Таймаут-kill — ДЕРЕВОМ
+   * (killTree: taskkill /T /F на Windows): сгенерированный код мог успеть
+   * поднять собственных потомков — прямой child.kill() их бы осиротил.
    * Тесты подменяют spawner; прод — spawn с минимальным env (без process.env!).
    */
   _run(cmd, args, timeoutMs) {
-    if (typeof this._spawner === 'function') return this._spawner(cmd, args, { timeoutMs, env: childEnv() });
+    if (typeof this._spawner === 'function') return this._spawner(cmd, args, { timeoutMs, env: childEnv(), cwd: os.tmpdir() });
     return new Promise((resolve) => {
       let child;
       try {
-        child = spawn(cmd, args, { env: childEnv(), windowsHide: true });
+        child = spawn(cmd, args, { env: childEnv(), cwd: os.tmpdir(), windowsHide: true });
       } catch (e) {
         resolve({ code: -1, stdout: '', stderr: String(e?.message ?? e) });
         return;
@@ -383,7 +461,7 @@ export class ModuleWriter {
       let stdout = '';
       let stderr = '';
       let settled = false;
-      const timer = setTimeout(() => { if (!settled) child.kill(); }, timeoutMs);
+      const timer = setTimeout(() => { if (!settled) killTree(child); }, timeoutMs);
       timer.unref?.();
       const done = (code) => {
         if (settled) return;
@@ -398,11 +476,12 @@ export class ModuleWriter {
     });
   }
 
-  /** Вызов /chat/completions (без tools). Ошибки — как у ядра: AgentApiError-sense. */
+  /** Вызов /chat/completions (без tools). Ошибки — как у ядра: AgentApiError
+   *  со статусом (401/403 → панель и чат честно говорят «ключ отклонён», №5). */
   async _chat(eff, messages) {
     const req = buildChatRequest({ cfg: eff, messages });
-    if (!req.url) throw new Error('провайдер не настроен: baseUrl пуст');
-    if (!req.body.model) throw new Error('модель не выбрана');
+    if (!req.url) throw new AgentApiError('провайдер не настроен: baseUrl пуст');
+    if (!req.body.model) throw new AgentApiError('модель не выбрана');
     const doFetch = this.fetcher ?? fetch;
     let res;
     try {
@@ -413,20 +492,18 @@ export class ModuleWriter {
         signal: AbortSignal.timeout(MODULE_WRITER_API_TIMEOUT_MS),
       });
     } catch (e) {
-      if (e?.name === 'TimeoutError' || e?.name === 'AbortError') throw new Error('провайдер не ответил за 60 сек');
-      throw new Error(e?.cause?.message || e?.message || 'сеть недоступна');
+      if (e?.name === 'TimeoutError' || e?.name === 'AbortError') throw new AgentApiError('провайдер не ответил за 60 сек');
+      throw new AgentApiError(e?.cause?.message || e?.message || 'сеть недоступна');
     }
     const json = await res.json?.().catch?.(() => null) ?? null;
     if (!res.ok) {
       const msg = json?.error?.message || json?.message || `HTTP ${res.status}`;
-      const err = new Error(String(msg).slice(0, 200));
-      err.status = res.status;
-      throw err;
+      throw new AgentApiError(String(msg).slice(0, 200), res.status);
     }
     return json;
   }
 
-  _journalAdd({ tool, ok, user, channel, args, result, undo = null }) {
+  _journalAdd({ tool, ok, user, channel, args, result, undo = null, code = '', file = '' }) {
     try {
       this.journal?.add?.({
         at: Date.now(),
@@ -438,6 +515,8 @@ export class ModuleWriter {
         result: String(result ?? '').slice(0, 120),
         channel: String(channel ?? '').slice(0, 40),
         undo,
+        code: String(code ?? '').slice(0, 400), // №2: срезка кода превью — панель читает перед «да»
+        file: String(file ?? '').slice(0, 300), // №2: путь черновика превью
       });
     } catch { /* журнал не должен ронять генератор */ }
   }

@@ -252,15 +252,17 @@ const agent = new ChatAgent({
   mcp, journal: agentJournal,
   helix, helixBc, broadcasterAuth: broadcaster,
   auth, live, channels, obs,
+  modules, // undo генератора модулей чистит флаг «выключен при установке» (№10)
   log: (m, l) => logSystem(m, l),
 });
 
 // 🧬 Генератор модулей (этап 3): тот же журнал (кнопка «↩» панели откатит
 // установку), свои гейты/кулдаун/семафор — чат-агент не страдает. Свойства
-// модулей: пишет modules\ai-<slug>-<ts>.js, ModuleManager подхватит fs.watch'ем.
+// модулей: пишет modules\ai-<slug>-<ts>.js ВЫКЛЮЧЕННЫМ (включение — руками в
+// панели Модули, №10), ModuleManager подхватит fs.watch'ем.
 const moduleWriter = new ModuleWriter({
   settings, logs, journal: agentJournal,
-  helix, auth, channels,
+  helix, auth, channels, modules, // менеджер — авто-выключение установленного (№10)
   log: (m, l) => logSystem(m, l),
 });
 
@@ -698,8 +700,8 @@ const app = {
    * откат, {at, tool} рядом — отпечаток для защиты от сдвига журнала.
    */
   agentJournalTail(limit = 50) {
-    const all = agentJournal.entries(); // копии; кольцо ≤100 — полный список дешёвый
-    const n = Math.max(1, Math.min(100, Math.round(Number(limit) || 50)));
+    const all = agentJournal.entries(); // копии; кольцо ≤300 — полный список дешёвый
+    const n = Math.max(1, Math.min(50, Math.round(Number(limit) || 50))); // кап чтения панели — 50 (тяжёлых записей стало больше: срезки кода, №7)
     const tail = all.slice(-n);
     return tail.map((e, i) => ({ ...e, seq: tail.length - 1 - i }));
   },
@@ -1072,7 +1074,7 @@ const app = {
       // патч карточки генератора не имеет права тронуть соседние поля агента
       const mw = patch.agent.moduleWriter;
       if (mw !== undefined && mw !== null && typeof mw === 'object') {
-        settings.agent.moduleWriter ??= { enabled: false, provider: '', model: '', apiKey: '', triggerWord: 'модуль', users: { streamer: true, mods: false, vips: false, all: false, list: [] }, maxTokens: 4096, maxModuleKb: 32 };
+        settings.agent.moduleWriter ??= { enabled: false, provider: '', model: '', apiKey: '', baseUrl: '', triggerWord: 'модуль', users: { streamer: true, mods: false, vips: false, all: false, list: [] }, maxTokens: 4096, maxModuleKb: 32 };
         mergeModuleWriter(settings.agent.moduleWriter, mw, warnings);
       }
     }

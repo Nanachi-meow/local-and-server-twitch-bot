@@ -57,7 +57,10 @@ export const AGENT_MAX_CALLS_PER_REPLY = 3; // кап ИСПОЛНЕНИЙ ин�
 export const AGENT_MAX_DANGEROUS = 2;       // опасных вызовов (бан/таймаут/анбан/варн) на весь пайплайн
 export const AGENT_CONFIRM_TTL_MS = 60_000; // окно подтверждения бана («агент да»); рестарт = забыли = безопасно
 export const AGENT_JOURNAL_SAVE_DEBOUNCE_MS = 2000; // журнал пишем дебаунсом, не на каждый вызов
-export const AGENT_JOURNAL_MAX = 100;       // журнал действий — кольцо
+// Журнал-потоп (№7 ревью): 100 записей съедались связкой агент+генератор за один
+// эфир — кольцо поднято до 300, чтобы undo-хвост и панель доживали до конца
+// стрима. Чтение панели остаётся лёгким: хвост 50.
+export const AGENT_JOURNAL_MAX = 300;       // журнал действий — кольцо
 export const AGENT_JOURNAL_FILE = path.join(DATA_DIR, 'agent-journal.json');
 export const AGENT_ANSWER_MAX = 480;        // финальный ответ в чат, символов
 
@@ -150,16 +153,36 @@ export function agentErrorText(e) {
 }
 
 /**
- * Слово-подтверждение от круга юзеров для отложенного бана: «да»/«подтверждаю»/
- * «подтвердить», возможно с кавычками и хвостовой пунктуацией. Всё остальное — нет.
+ * Слово-подтверждение от круга юзеров для отложенных действий (бан генератора
+ * модулей, установка модуля): «да»/«подтверждаю»/«подтвердить», возможно с
+ * кавычками, хвостовой пунктуацией И вежливыми хвостами «пж/пожалуйста/спасибо»
+ * (№12: «да пж» и «да, спасибо!» — тоже подтверждение; «дам»/«дашка» — нет).
+ * Всё остальное — нет.
  */
 export function isAgentConfirmWord(text) {
   const t = String(text ?? '')
     .toLowerCase()
     .replace(/["'«»]/g, '')
-    .replace(/[.,!?;:]+$/u, '')
+    .replace(/[.,!?;:]+/gu, ' ')
+    .replace(/\s+/g, ' ')
     .trim();
-  return t === 'да' || t === 'подтверждаю' || t === 'подтвердить';
+  return /^(?:да|подтверждаю|подтвердить)(?: (?:пж|пожалуйста|спасибо|благодарю))*$/.test(t);
+}
+
+/**
+ * Слово-отмена (окно подтверждения генератора модулей, «модуль отмена», №3):
+ * «отмена»/«отмени»/«отказ»/«не надо»/«cancel» + те же вежливые хвосты, что и у
+ * isAgentConfirmWord. Использует только генератор модулей; бан-агенту отмена
+ * чатом не положена (там обратный ход — unban через undo/панель).
+ */
+export function isAgentCancelWord(text) {
+  const t = String(text ?? '')
+    .toLowerCase()
+    .replace(/["'«»]/g, '')
+    .replace(/[.,!?;:]+/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return /^(?:отмена|отмени|отказ|не надо|cancel)(?: (?:пж|пожалуйста|спасибо|благодарю))*$/.test(t);
 }
 
 // ═══════════════ ПРОВАЙДЕР-СЛОЙ: сборка запроса и разбор usage ═══════════════
@@ -216,16 +239,14 @@ export function buildSystemPrompt(ctx = {}) {
   return lines.join('\n');
 }
 
-// ═══════════════ ЖУРНАЛ ДЕЙСТВИЙ (кольцо 100) + undo-данные ═══════════════
-
-/**
- * data/agent-journal.json: { entries: [...≤100], summary: { requests } }.
- * Каждый вызов инструмента (успех/отказ, chat или mcp) оставляет запись
- * с undo-данными для откката категорий/названий/сцен.
- * Диск пишется дебаунсом (2с) из add/noteRequest; save() — немедленный flush
- * (пайплайн в finally, undo-кнопки, exit-хук ниже). Не теряем журнал и не
- * долбим диск на каждый инструмент.
- */
+// ═══════════════ ЖУРНАЛ ДЕЙСТВИЙ (кольцо 300) + undo-данные ═══════════════
+//
+// data/agent-journal.json: { entries: [...≤300], summary: { requests } }.
+// Каждый вызов инструмента (успех/отказ, chat или mcp) оставляет запись
+// с undo-данными для откката категорий/названий/сцен.
+// Диск пишется дебаунсом (2с) из add/noteRequest; save() — немедленный flush
+// (пайплайн в finally, undo-кнопки, exit-хук ниже). Не теряем журнал и не
+// долбим диск на каждый инструмент.
 const JOURNAL_FLUSH = new Set(); // один exit-хук на процесс: сейвы всех живых журналов
 process.on('exit', () => {
   for (const j of JOURNAL_FLUSH) {
@@ -264,6 +285,10 @@ export class AgentJournal {
         ok: entry.ok !== false,
         result: String(entry.result ?? '').slice(0, 120),
         channel: String(entry.channel ?? '').slice(0, 40),
+        // №2 ревью: срезка кода и путь черновика превью генератора — прочитать
+        // перед «да» можно в панели (Агент → Журнал); для остальных записей пусто
+        code: String(entry.code ?? '').slice(0, 400),
+        file: String(entry.file ?? '').slice(0, 300),
         undo: entry.undo ?? null,
       });
       while (j.entries.length > this.max) j.entries.shift();
@@ -314,7 +339,7 @@ export class ChatAgent {
   constructor({
     settings, logs, mcp, journal,
     helix = null, helixBc = null, broadcasterAuth = null, auth = null,
-    live = null, channels = null, obs = null,
+    live = null, channels = null, obs = null, modules = null,
     log = null, fetcher = null,
   } = {}) {
     this.settings = settings;
@@ -328,6 +353,7 @@ export class ChatAgent {
     this.live = live;            // трекер эфира (контекст промпта, гейт клипов)
     this.channels = channels;    // реестр каналов { loginOf(id) }
     this.obs = obs;              // OBS-клиент — откат сцен
+    this.modules = modules;      // ModuleManager — undo генератора чистит флаг включения (№10)
     this.log = log;              // (message, level) — системный лог (logSystem)
     this.fetcher = fetcher;      // тесты подставляют мок; прод — глобальный fetch
     this._lastApiAt = 0;         // локального кулдауна между обращениями к ИИ
@@ -837,9 +863,10 @@ export class ChatAgent {
         return `громкость плеера: ${old}%`;
       }
       case 'module_delete': {
-        // откат установки сгенерированного модуля: файл в modules\ + хранилище.
-        // Имя файла считает бот (ai-<slug>-<ts>.js) — принимаем только такие:
-        // путь из записи журнала не может вынести нас за пределы modules-паттерна.
+        // откат установки сгенерированного модуля: файл в modules\ + хранилище +
+        // флаг «выключен при установке» (№10). Имя файла считает бот
+        // (ai-<slug>-<ts>.js) — принимаем только такие: путь из записи журнала
+        // не может вынести нас за пределы modules-паттерна.
         const file = String(data.file ?? '');
         const base = path.basename(file);
         if (!base.startsWith('ai-') || !base.endsWith('.js')) {
@@ -848,8 +875,17 @@ export class ChatAgent {
         if (!fs.existsSync(file)) throw new Error('файл модуля уже отсутствует');
         fs.rmSync(file, { force: true });
         try { if (data.storeFile) fs.rmSync(String(data.storeFile), { force: true }); } catch { /* хранилище могло не создаться */ }
+        // №10: авто-выключение оставляло enabled[имя]=false в конфиге модулей —
+        // конфиг не должен пережить откат установки (след. install того же имени
+        // не должен наследовать чужой флаг)
+        try {
+          if (data.moduleName && this.modules?._config?.enabled && data.moduleName in this.modules._config.enabled) {
+            delete this.modules._config.enabled[String(data.moduleName)];
+            this.modules.saveSettings?.(String(data.moduleName));
+          }
+        } catch { /* чистка флага не должна ронять откат */ }
         // fs.watch ModuleManager перегрузит список сам — модуль исчезнет из бота
-        return `модуль ${base} удалён (hot-reload уберёт его через полсекунды; хранилище вычищено)`;
+        return `модуль ${base} удалён (hot-reload уберёт его через полсекунды; хранилище и флаг включения вычищены)`;
       }
       default:
         throw new Error(`откат типа «${undo.type ?? '—'}» не поддерживается`);

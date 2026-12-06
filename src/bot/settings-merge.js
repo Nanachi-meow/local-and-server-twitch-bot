@@ -250,8 +250,9 @@ export function mergeAgent(cur, a) {
 }
 
 /** 🧬 Генератор модулей (settings.agent.moduleWriter): свой провайдер НЕ обязателен —
- *  пустые provider/model/apiKey означают фолбэк на основной агент. Пустой провайдер
- *  из панели («как у агента») принимается явно — это валидное состояние, а не мусор.
+ *  пустые provider/model/apiKey/baseUrl означают фолбэк на основной агент. Пустой
+ *  провайдер из панели («как у агента») принимается явно — это валидное состояние,
+ *  а не мусор. baseUrl нужен только «Своему серверу» (custom, №9).
  *  Счётчиков генератора своих нет: usage копится в общих tokensTotal/tokensStream. */
 export function mergeModuleWriter(cur, a, warnings = []) {
   if (a.enabled !== undefined) cur.enabled = Boolean(a.enabled);
@@ -263,6 +264,9 @@ export function mergeModuleWriter(cur, a, warnings = []) {
   }
   if (a.apiKey !== undefined) cur.apiKey = String(a.apiKey ?? '').trim().slice(0, 300);
   if (a.model !== undefined) cur.model = String(a.model ?? '').trim().slice(0, 100);
+  // №9: адрес своего сервера — без него провайдер custom был мёртв (база пресета пуста).
+  // Пусто = база пресета/агента; явный адрес — только осознанно вписанный.
+  if (a.baseUrl !== undefined) cur.baseUrl = String(a.baseUrl ?? '').trim().slice(0, 300);
   if (a.triggerWord !== undefined) {
     const w = String(a.triggerWord ?? '').toLowerCase().slice(0, 200);
     if (w.trim()) cur.triggerWord = w; // пустой список = генератор не сработает — честно сохраняем решение юзера

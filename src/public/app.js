@@ -5408,6 +5408,8 @@ async function loadAgentSettings() {
   hydrate('#mw-provider', mw.provider ?? '');
   hydrate('#mw-api-key', mw.apiKey ?? '');
   hydrate('#mw-model', mw.model ?? '');
+  hydrate('#mw-baseurl', mw.baseUrl ?? ''); // №9: свой сервер генератора
+  applyMwProviderUI($('#mw-provider').value);
   hydrate('#mw-trigger', mw.triggerWord ?? 'модуль');
   hydrateChk('#mw-u-streamer', mw.users?.streamer !== false); // дефолт сервера: только стример
   hydrateChk('#mw-u-mods', mw.users?.mods === true);
@@ -5427,6 +5429,12 @@ function applyAgentProviderUI(provider) {
   $('#agent-baseurl-row').classList.toggle('hidden', provider !== 'custom');
 }
 $('#agent-provider').addEventListener('change', () => applyAgentProviderUI($('#agent-provider').value));
+
+/** Видимость baseUrl генератора: как у агента — только «Свой сервер» (№9). */
+function applyMwProviderUI(provider) {
+  $('#mw-baseurl-row').classList.toggle('hidden', provider !== 'custom');
+}
+$('#mw-provider').addEventListener('change', () => applyMwProviderUI($('#mw-provider').value));
 
 // 💾 сохранение: патч settings.agent — merge-слой сервера сохранит неспомянутые
 $('#agent-save').addEventListener('click', async () => {
@@ -5489,6 +5497,8 @@ $('#mw-save').addEventListener('click', async () => {
         enabled: $('#mw-enabled').checked,
         provider: $('#mw-provider').value,
         model: $('#mw-model').value.trim(),
+        // пресет-провайдер: baseUrl пусто → фолбэк на пресет/агента; «Свой» — явный (№9)
+        baseUrl: $('#mw-provider').value === 'custom' ? $('#mw-baseurl').value.trim() : '',
         triggerWord: $('#mw-trigger').value.trim(),
         users: {
           streamer: $('#mw-u-streamer').checked,
@@ -5583,7 +5593,7 @@ function renderAgentState(a) {
     let bits;
     if (w.enabled !== true) bits = '⏸ генератор выключен — в чате молчит (из коробки так и живёт)';
     else if (!w.configured) bits = '⚠️ включён, но ключа нет (ни своего, ни у агента) — молчание; вставь ключ здесь или у агента';
-    else bits = `✅ включён · триггер «${w.triggerWord || '—'}» · ключ: ${w.own ? 'свой' : 'агента'} · установка после «${w.triggerWord || 'модуль'} да»`;
+    else bits = `✅ включён · триггер «${w.triggerWord || '—'}» · ключ: ${w.own ? 'свой' : 'агента'} · установка после «${w.triggerWord || 'модуль'} да» (выключенным) · код исполняется уже при проверке`;
     if (mwLine.dataset.key !== bits) { mwLine.dataset.key = bits; mwLine.textContent = bits; }
   }
 }
@@ -5610,8 +5620,12 @@ async function loadAgentJournal() {
         const undoable = e.undo?.possible === true && e.undo?.applied !== true;
         const undone = e.undo?.applied === true;
         const args = String(e.args ?? '').length > 60 ? `${String(e.args).slice(0, 60)}…` : String(e.args ?? '');
+        // №2: превью генератора модулей несёт срезку кода — прочитай перед «да»
+        const codeBlock = e.code
+          ? `<pre style="white-space:pre-wrap;margin:4px 0 0;font-size:11px;line-height:1.4;opacity:.85">${esc(e.code)}${e.file ? `\n// черновик: ${esc(e.file)}` : ''}</pre>`
+          : '';
         return `<div class="vj ${e.ok === false ? 'err' : 'ok'}${undone ? ' done-undo' : ''}">
-  <span class="t">${fmtTime(e.at)}</span><span class="via">[${e.via === 'mcp' ? 'MCP' : 'чат'}]</span>${esc(e.user || '—')} → <span class="tool">${esc(e.tool)}</span>(${esc(args)}) — ${esc(e.result || (e.ok === false ? 'ошибка' : 'готово'))}${undoable ? ` <button class="act ghost a-undo" data-seq="${Number(e.seq) || 0}" data-at="${Number(e.at) || 0}" data-tool="${esc(e.tool)}">↩ Откатить</button>` : ''}${undone ? ' <span class="via">(откачено)</span>' : ''}
+  <span class="t">${fmtTime(e.at)}</span><span class="via">[${e.via === 'mcp' ? 'MCP' : 'чат'}]</span>${esc(e.user || '—')} → <span class="tool">${esc(e.tool)}</span>(${esc(args)}) — ${esc(e.result || (e.ok === false ? 'ошибка' : 'готово'))}${undoable ? ` <button class="act ghost a-undo" data-seq="${Number(e.seq) || 0}" data-at="${Number(e.at) || 0}" data-tool="${esc(e.tool)}">↩ Откатить</button>` : ''}${undone ? ' <span class="via">(откачено)</span>' : ''}${codeBlock}
 </div>`;
       }).join('')
       : '<p class="hint">Журнал пуст — записи появятся, когда агент в чате или внешний MCP-клиент вызовут инструмент.</p>';
