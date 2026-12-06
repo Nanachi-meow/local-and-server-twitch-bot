@@ -3628,9 +3628,15 @@ function dtRender(st) {
   if (dtWritable(dtSetDraft, ae, 'dt-set-h')) $('#dt-set-h').value = h;
   if (dtWritable(dtSetDraft, ae, 'dt-set-m')) $('#dt-set-m').value = m;
   if (dtWritable(dtSetDraft, ae, 'dt-set-s')) $('#dt-set-s').value = s;
+  // UX-подсказка: в форме сверху — стартовая настройка, здесь — живой остаток. Когда таймер
+  // не тикает, а остаток на нуле, статус молчит «откуда возьмётся время» — дописываем базу.
+  // Пока тикает (enabled + running) — не трогаем: там строка лишняя.
+  const dtBaseNote = !(dt.enabled === true && dt.running === true) && (dt.secondsLeft ?? 0) === 0 && baseTotal > 0
+    ? ` · при старте стрима: ${Math.floor(baseTotal / 3600)}:${String(Math.floor((baseTotal % 3600) / 60)).padStart(2, '0')}:${String(baseTotal % 60).padStart(2, '0')}`
+    : '';
   $('#dt-status').textContent = dt.enabled
-    ? `${dt.running ? '▶ тикает' : '⏸ пауза'} · ${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')} · собрано ${dt.totalRub ?? 0}₽`
-    : 'выключен';
+    ? `${dt.running ? '▶ тикает' : '⏸ пауза'} · ${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')} · собрано ${dt.totalRub ?? 0}₽${dtBaseNote}`
+    : `выключен${dtBaseNote}`;
 }
 
 // цена продления, ₽ за ЧАС — зеркало серверного pricePerHourOf() из donatimer.js:
