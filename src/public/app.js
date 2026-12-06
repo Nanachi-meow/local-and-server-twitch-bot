@@ -1413,7 +1413,7 @@ $('#aso-add-btn').addEventListener('click', async () => {
   if (!login) return;
   const users = currentAsoUsers();
   if (users.some((u) => u.login === login)) { toast('Уже в списке', true); return; }
-  if (users.length >= 50) { toast('Максимум 50 человек', true); return; }
+  if (users.length >= 500) { toast('Максимум 500 человек', true); return; }
   users.push({ login, text: $('#aso-add-text').value.trim() });
   try {
     await putSettings({ autoShoutouts: { users } });
@@ -2308,7 +2308,7 @@ function dtDefault() {
     { id: 'backdrop-0', type: 'backdrop', x: 0, y: 0, w: DT_W, h: DT_H, opacity: 80, z: 1, color: '#0c0a19', radius: 18, rotate: 0, image: '', borderColor: '', borderWidth: 0 },
     { id: 'label-0', type: 'label', x: 20, y: 14, w: 440, h: 26, opacity: 85, z: 3, color: '#ffffff', text: 'стрим закончится через', fontSize: 16, radius: 0, rotate: 0, borderColor: '', borderWidth: 0 },
     { id: 'clock-0', type: 'clock', x: 20, y: 42, w: 440, h: 76, opacity: 100, z: 4, color: '#ff5a4d', fontSize: 60, radius: 0, rotate: 0, borderColor: '', borderWidth: 0 },
-    { id: 'footer-0', type: 'footer', x: 20, y: 128, w: 440, h: 24, opacity: 80, z: 3, color: '#ffffff', text: 'продлить стрим: 30₽ за минуту', fontSize: 14, radius: 0, rotate: 0, borderColor: '', borderWidth: 0 },
+    { id: 'footer-0', type: 'footer', x: 20, y: 128, w: 440, h: 24, opacity: 80, z: 3, color: '#ffffff', text: 'продлить стрим: 1800₽ за час', fontSize: 14, radius: 0, rotate: 0, borderColor: '', borderWidth: 0 },
   ];
 }
 
@@ -2409,7 +2409,7 @@ const dtEngine = EditorEngine.create({
       label: '📝 нижняя строка',
       render: (o, div, api) => {
         dtObjAura(o, div, api);
-        dtTextMock(o, div, api, o.text || 'продлить стрим: 30₽ за минуту');
+        dtTextMock(o, div, api, o.text || 'продлить стрим: 1800₽ за час');
       },
       props: (o) => dtPropsText(o, true),
       bind: (o, api) => dtBindText(o, api, true),
@@ -3590,9 +3590,9 @@ function dtRender(st) {
   if (document.activeElement?.id !== 'dt-base-h') $('#dt-base-h').value = Math.floor(baseTotal / 3600);
   if (document.activeElement?.id !== 'dt-base-m') $('#dt-base-m').value = Math.floor((baseTotal % 3600) / 60);
   if (document.activeElement?.id !== 'dt-base-s') $('#dt-base-s').value = baseTotal % 60;
-  if (document.activeElement?.id !== 'dt-price') $('#dt-price').value = cfg.pricePerMinute ?? 30;
+  if (document.activeElement?.id !== 'dt-price') $('#dt-price').value = dtPricePerHour(cfg);
   if (document.activeElement?.id !== 'dt-label') $('#dt-label').value = cfg.label ?? 'стрим закончится через';
-  if (document.activeElement?.id !== 'dt-footer') $('#dt-footer').value = cfg.footer ?? 'продлить стрим: 30₽ за минуту';
+  if (document.activeElement?.id !== 'dt-footer') $('#dt-footer').value = cfg.footer ?? 'продлить стрим: {price}₽ за час';
   if (document.activeElement?.id !== 'dt-accent') $('#dt-accent').value = cfg.accent ?? '#ff5a4d';
   // (источники донатов переехали: Настройки → «💰 Донаты», сюда больше не входят)
   const h = Math.floor((dt.secondsLeft ?? 0) / 3600);
@@ -3607,6 +3607,17 @@ function dtRender(st) {
     : 'выключен';
 }
 
+// цена продления, ₽ за ЧАС — зеркало серверного pricePerHourOf() из donatimer.js:
+// переходный геттер (новый ключ → legacy ₽/мин × 60 → дефолт 1800), чтобы поле
+// панели честно показывало цену даже до первой записи hour-ключа
+function dtPricePerHour(cfg = {}) {
+  const hour = Number(cfg.pricePerHour);
+  if (Number.isFinite(hour) && hour > 0) return hour;
+  const minute = Number(cfg.pricePerMinute);
+  if (Number.isFinite(minute) && minute > 0) return minute * 60;
+  return 1800;
+}
+
 // сохранение настроек
 $('#dt-save').addEventListener('click', async () => {
   try {
@@ -3615,7 +3626,7 @@ $('#dt-save').addEventListener('click', async () => {
         enabled: $('#dt-enabled').checked,
         baseMinutes: Math.max(0, Number($('#dt-base-h').value) || 0) * 60 + Math.max(0, Number($('#dt-base-m').value) || 0),
         baseSeconds: Math.max(0, Number($('#dt-base-s').value) || 0),
-        pricePerMinute: Number($('#dt-price').value) || 30,
+        pricePerHour: Number($('#dt-price').value) || 1800, // писалка шлёт ТОЛЬКО hour-цену (legacy не трогаем)
         label: $('#dt-label').value.trim(),
         footer: $('#dt-footer').value.trim(),
         accent: $('#dt-accent').value,

@@ -655,7 +655,7 @@
       <details class="guide-box">
         <summary><b>⏱ Таймер донатона</b></summary>
         <div class="guide-body">
-          <p class="hint">Включается со старом стрима и встаёт на паузу после конца. Донаты добавляют время: сумма делится на цену минуты. Источники донатов (DonateX, DonationAlerts, DonatePay) настраиваются на вкладке «⚙️ Настройки → 💰 Донаты», опрос каждые 15 сек.</p>
+          <p class="hint">Включается со старом стрима и встаёт на паузу после конца. Донаты добавляют время: сумма делится на цену часа. Источники донатов (DonateX, DonationAlerts, DonatePay) настраиваются на вкладке «⚙️ Настройки → 💰 Донаты», опрос каждые 15 сек.</p>
           <div class="addrow">
             <input id="dt-embed-url" class="wide" readonly />
             <button class="act" id="dt-embed-copy">Скопировать</button>
@@ -665,13 +665,13 @@
           <div class="evcard">
             <label><input type="checkbox" id="dt-enabled" /> таймер включён</label>
             <label>стартовое время
-              <input type="number" id="dt-base-h" min="0" max="23" placeholder="ч" style="width:52px" title="часы" />
+              <input type="number" id="dt-base-h" min="0" max="999" placeholder="ч" style="width:52px" title="часы" />
               <input type="number" id="dt-base-m" min="0" max="59" placeholder="мин" style="width:52px" title="минуты" />
               <input type="number" id="dt-base-s" min="0" max="59" placeholder="сек" style="width:52px" title="секунды" />
             </label>
-            <label>₽ за минуту продления <input type="number" id="dt-price" min="1" max="100000" style="width:80px" /></label>
+            <label>₽ за час продления <input type="number" id="dt-price" min="1" max="100000" style="width:80px" placeholder="1800" /></label>
             <label>надпись над часами <input type="text" id="dt-label" class="wide" maxlength="80" placeholder="стрим закончится через" /></label>
-            <label>строка под часами <input type="text" id="dt-footer" class="wide" maxlength="120" placeholder="продлить стрим: 30₽ за минуту" /></label>
+            <label>строка под часами <input type="text" id="dt-footer" class="wide" maxlength="120" placeholder="продлить стрим: {price}₽ за час" /></label>
             <label>цвет цифр <input type="color" id="dt-accent" style="width:46px" /></label>
             <div class="rp-row"><button class="act" id="dt-save">💾 Сохранить</button></div>
           </div>
@@ -691,7 +691,7 @@
           <div class="evcard">
             <div class="dt-manual-row">
               <span class="hint">сейчас</span>
-              <input type="number" id="dt-set-h" min="0" max="99" placeholder="ч" style="width:52px" title="часы" />
+              <input type="number" id="dt-set-h" min="0" max="999" placeholder="ч" style="width:52px" title="часы" />
               <input type="number" id="dt-set-m" min="0" max="59" placeholder="мин" style="width:52px" title="минуты" />
               <input type="number" id="dt-set-s" min="0" max="59" placeholder="сек" style="width:52px" title="секунды" />
               <button class="act ghost" id="dt-set-btn" title="установить оставшееся время ровно таким — поля сами показывают актуальный остаток">⏱ установить</button>

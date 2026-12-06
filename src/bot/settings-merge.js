@@ -109,11 +109,36 @@ export function mergeSongs(cur, a, ctx = {}, warnings = []) {
   }
 }
 
+/** 📣 автошатауты: нормализация списка людей. Потолок 50 снят (было slice(0,50));
+ *  остался анти-дурак кап 500 — Twitch всё равно не обрабатывает простыню в
+ *  500+ логинов, а мусорный патч не должен раздувать файл настроек. */
+export function normalizeAutoShoutoutUsers(users) {
+  const seen = new Set();
+  return (Array.isArray(users) ? users : [])
+    .slice(0, 500)
+    .map((u) => ({
+      login: String(u?.login || '').trim().toLowerCase().replace(/^@/, '').slice(0, 40),
+      text: String(u?.text || '').trim().slice(0, 400),
+    }))
+    .filter((u) => u.login && !seen.has(u.login) && seen.add(u.login));
+}
+
 /** ⏱ таймер донатона: базовые поля + раскладка объектов. */
 export function mergeDonaTimer(cur, a) {
+  // миграция цены продления ₽/мин → ₽/час: при первом сохранении секции, если
+  // hour-цены ещё нет, выводим её из прежней pricePerMinute (₽/мин × 60).
+  // Оба поля читаются геттером pricePerHourOf() из donatimer.js, пока идёт
+  // переход; старый ключ не удаляем — откат на прежнюю версию останется честным.
+  if (cur.pricePerHour === undefined && a.pricePerHour === undefined && cur.pricePerMinute !== undefined) {
+    cur.pricePerHour = Math.max(1, Math.min(100_000, Math.round((Number(cur.pricePerMinute) || 30) * 60)));
+  }
   if (a.enabled !== undefined) cur.enabled = Boolean(a.enabled);
-  if (a.baseMinutes !== undefined) cur.baseMinutes = Math.max(0, Math.min(1440, Math.round(Number(a.baseMinutes) || 0)));
+  // стартовое время: потолок 24 ч снят, часы до 999 (анти-дурак; 60 000 мин = 1000 ч — клампится)
+  if (a.baseMinutes !== undefined) cur.baseMinutes = Math.max(0, Math.min(59_940, Math.round(Number(a.baseMinutes) || 0)));
   if (a.baseSeconds !== undefined) cur.baseSeconds = Math.max(0, Math.min(59, Math.round(Number(a.baseSeconds) || 0)));
+  if (a.pricePerHour !== undefined) cur.pricePerHour = Math.max(1, Math.min(100_000, Math.round(Number(a.pricePerHour) || 1800)));
+  // legacy: цена за минуту больше не пишется панелью (только за час), но приём
+  // старого ключа оставляем — чужие скрипты/откаты не должны ронять сохранение
   if (a.pricePerMinute !== undefined) cur.pricePerMinute = Math.max(1, Math.min(100_000, Math.round(Number(a.pricePerMinute) || 30)));
   if (a.label !== undefined) cur.label = String(a.label).slice(0, 80);
   if (a.footer !== undefined) cur.footer = String(a.footer).slice(0, 120);

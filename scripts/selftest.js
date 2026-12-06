@@ -1648,6 +1648,26 @@ ok('obs: ошибка переключения подсказывает дост
   ok('донатон: донат 100₽ при цене 50₽/мин добавляет ~120 сек',
     sDonated > 6000 && sDonated - 6000 >= 100 && sDonated - 6000 <= 121);
 
+  // ---------- 💰 цена за ЧАС (pricePerHour) + переходный геттер ----------
+  const phPrice = await import('../src/bot/donatimer.js');
+  const pricePerHourOf = phPrice.pricePerHourOf;
+  ok('донатон-цена: нет ни hour, ни minute → дефолт 1800₽/час', pricePerHourOf({}) === 1800);
+  ok('донатон-цена: нули/мусор в обоих ключах → дефолт 1800₽/час',
+    pricePerHourOf({ pricePerHour: 0, pricePerMinute: 0 }) === 1800 && pricePerHourOf({ pricePerHour: 'x', pricePerMinute: NaN }) === 1800);
+  ok('донатон-цена: legacy 30₽/мин читается как 1800₽/час (живые настройки не сдвигаются)',
+    pricePerHourOf({ pricePerMinute: 30 }) === 1800 && pricePerHourOf({ pricePerMinute: 50 }) === 3000);
+  ok('донатон-цена: задан hour → он и работает, legacy не мешает',
+    pricePerHourOf({ pricePerHour: 500, pricePerMinute: 30 }) === 500);
+  const hourDt = new DonaTimer({ logs: dtLogs, settings: { donaTimer: { enabled: true, baseMinutes: 0, pricePerHour: 1800 }, donations: {} } });
+  hourDt.onStreamStart();
+  hourDt.addDonation({ id: 'ph-1', amount: 100, currency: 'RUB' });
+  ok('донатон-цена за час: 100₽ при 1800₽/час = ровно 200 сек', hourDt.secondsLeft() === 200);
+  const legacyDt = new DonaTimer({ logs: dtLogs, settings: { donaTimer: { enabled: true, baseMinutes: 0, pricePerMinute: 50 }, donations: {} } });
+  legacyDt.onStreamStart();
+  legacyDt.addDonation({ id: 'ph-2', amount: 100, currency: 'RUB' });
+  ok('донатон-цена: переходный геттер — legacy 50₽/мин (3000₽/час) даёт те же 120 сек', legacyDt.secondsLeft() === 120);
+  hourDt.stop(); legacyDt.stop();
+
   const sBefore = dt.secondsLeft();
   ok('донатон: addManualSec(-60) убавляет время', dt.addManualSec(-60).ok === true && dt.secondsLeft() < sBefore);
   ok('донатон: addManualSec(0/мусор) → ошибка', dt.addManualSec(0).error && dt.addManualSec('мусор').error);
@@ -2814,7 +2834,7 @@ ok('obs: ошибка переключения подсказывает дост
   // ТЕГА, null, и форма оставалась пустой при живых настройках; «Сохранить» уносил
   // пустоту на сервер. Эти тесты держат контракт: тощий патч НЕ убивает соседние поля,
   // юзерские значения НЕ сбрасываются дефолтами, ЧС и пауза ведут себя предсказуемо.
-  const { mergeSongs, mergeDonaTimer, mergeDonations, mergeDonateAlerts, mergeProxy, mergeVod } = await import('../src/bot/settings-merge.js');
+  const { mergeSongs, mergeDonaTimer, mergeDonations, mergeDonateAlerts, mergeProxy, mergeVod, normalizeAutoShoutoutUsers } = await import('../src/bot/settings-merge.js');
   const { SETTINGS_FILE, saveJson } = await import('../src/store.js');
   const { loadSettings } = await import('../src/bot/commands.js');
 
@@ -2866,6 +2886,39 @@ ok('obs: ошибка переключения подсказывает дост
   mergeDonaTimer(mgDt, { enabled: true });
   ok('слёт секций: донат-таймер — тумблер не трогает лейбл/время/раскладку',
     mgDt.enabled === true && mgDt.baseMinutes === 120 && mgDt.label === 'старый лейбл' && mgDt.accent === '#123456' && mgDt.objects.length === 1);
+
+  // 3б) цена продления ₽/час: миграция из legacy ₽/мин при первом сохранении секции
+  const mgPrice = { enabled: true, baseMinutes: 120, pricePerMinute: 30 };
+  mergeDonaTimer(mgPrice, { enabled: true });
+  ok('донат-таймер: первый сейв секции выводит pricePerHour из legacy-цены (30₽/мин → 1800)',
+    mgPrice.pricePerHour === 1800 && mgPrice.pricePerMinute === 30); // legacy-ключ не удаляем — откат безопасен
+  const mgPriceHour = { enabled: true, pricePerMinute: 30 };
+  mergeDonaTimer(mgPriceHour, { pricePerHour: 500 });
+  ok('донат-таймер: патч pricePerHour пишется как есть, миграция не мешает', mgPriceHour.pricePerHour === 500);
+  mergeDonaTimer(mgPriceHour, { pricePerHour: 'мусор' });
+  ok('донат-таймер: мусорная hour-цена → дефолт 1800', mgPriceHour.pricePerHour === 1800);
+  const mgPriceDone = { enabled: true, pricePerMinute: 30, pricePerHour: 1800 };
+  mergeDonaTimer(mgPriceDone, { label: 'новый' });
+  ok('донат-таймер: уже мигрированная цена не пересчитывается повторно', mgPriceDone.pricePerHour === 1800);
+
+  // 3в) потолок стартового времени: 24 ч снято, анти-дурак потолок 999 часов
+  const mgBase = { baseMinutes: 0 };
+  mergeDonaTimer(mgBase, { baseMinutes: 1500 });
+  ok('донат-таймер: 25 часов стартового времени больше не режется (был потолок 1440 мин)', mgBase.baseMinutes === 1500);
+  mergeDonaTimer(mgBase, { baseMinutes: 999 * 60 });
+  ok('донат-таймер: 999 часов принимаются ровно', mgBase.baseMinutes === 59_940);
+  mergeDonaTimer(mgBase, { baseMinutes: 60_001 });
+  ok('донат-таймер: анти-дурак потолок — 1000-й час клампится до 999 (59 940 мин)', mgBase.baseMinutes === 59_940);
+
+  // 3г) автошатауты: потолок 50 снят — большие списки проходят нормализацию целиком
+  const asoMany = normalizeAutoShoutoutUsers(Array.from({ length: 150 }, (_, i) => ({ login: `user${i}`, text: '' })));
+  ok('автошатауты: 150 человек проходят нормализацию без обрезки (лимит 50 снят)',
+    asoMany.length === 150 && asoMany[0].login === 'user0' && asoMany[149].login === 'user149');
+  const asoDupe = normalizeAutoShoutoutUsers([{ login: '@Alpha', text: ' a ' }, { login: 'alpha' }, { login: '', text: 'x' }]);
+  ok('автошатауты: @/регистр/пустые логины/дубли чистятся как раньше',
+    asoDupe.length === 1 && asoDupe[0].login === 'alpha' && asoDupe[0].text === 'a');
+  const asoCap = normalizeAutoShoutoutUsers(Array.from({ length: 650 }, (_, i) => ({ login: `u${i}` })));
+  ok('автошатауты: анти-дурак кап 500 на месте (простыня в 650 режется)', asoCap.length === 500);
 
   const mgDon = { donatex: { enabled: true, token: 'tok-1', webhookSecret: 'whs-1' }, da: { enabled: false, token: 'tok-2', webhookSecret: '' } };
   mergeDonations(mgDon, { da: { enabled: true } });

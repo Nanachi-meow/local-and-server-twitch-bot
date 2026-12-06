@@ -4,7 +4,7 @@
  * ⏱ Таймер донатона: сколько стриму осталось жить.
  *
  * Логика времени:
- *   • секунд осталось = базаМинут + (всего донатов ₽ / цена минуты) − (прошло сек)
+ *   • секунд осталось = базаМинут + (всего донатов ₽ / цена часа × 3600) − (прошло сек)
  *   • старт/пауза автоматом от LiveTracker: стрим начался → тикает; кончился → пауза
  *   • донаты добавляют время (каждый источник приводит сумму в ₽), ручные ±минуты тоже
  *
@@ -78,6 +78,20 @@ export function parseDonationTime(v) {
 /** Канонические источники: ключ настроек → человекочитаемое имя. */
 const DONATION_SOURCE_TITLES = Object.freeze({ donatex: 'DonateX', da: 'DonationAlerts', donatepay: 'DonatePay' });
 export { DONATION_SOURCE_TITLES };
+
+/**
+ * Цена продления, ₽ за ЧАС. Переходный геттер: сначала pricePerHour (новый ключ),
+ * иначе прежний pricePerMinute × 60, иначе дефолт 1800 (эквивалент старых 30₽/мин).
+ * Пока идёт миграция, работают оба поля — «собрано ₽» и добавленные секунды
+ * у живых юзеров не сдвигаются ни на секунду (30₽/мин ≡ 1800₽/час).
+ */
+export function pricePerHourOf(cfg = {}) {
+  const hour = Number(cfg.pricePerHour);
+  if (Number.isFinite(hour) && hour > 0) return Math.min(100_000, Math.round(hour));
+  const minute = Number(cfg.pricePerMinute);
+  if (Number.isFinite(minute) && minute > 0) return Math.min(100_000, Math.round(minute * 60));
+  return 1800;
+}
 
 /** Маршрут приёма вебхуков (server.js вешает на него POST — константа одна на двоих). */
 export const DONATION_WEBHOOK_PATH = '/api/webhooks/donations';
@@ -156,8 +170,8 @@ export class DonaTimer {
   /** Полное оставшееся время, сек (без вычета прошедшего, если на паузе). */
   secondsLeft() {
     const base = Math.max(0, Number(this.cfg().baseMinutes ?? 0)) * 60 + Math.max(0, Number(this.cfg().baseSeconds ?? 0));
-    const perMin = Math.max(1, Number(this.cfg().pricePerMinute ?? 30));
-    const donatedSec = Math.floor((this._state.totalRub / perMin) * 60);
+    const perHour = pricePerHourOf(this.cfg());
+    const donatedSec = Math.floor((this._state.totalRub * 3600) / perHour);
     const total = base + donatedSec + this._state.manualSec;
     if (!this._state.running || !this._state.startedAt) return Math.max(0, this._state.pausedAtSec);
     return Math.max(0, Math.round(total - (Date.now() - this._state.startedAt) / 1000));
@@ -248,11 +262,11 @@ export class DonaTimer {
     const rub = toRub(amount, currency);
     this._state.totalRub = Math.round((this._state.totalRub + rub) * 100) / 100;
     this.saveNow();
-    const perMin = Math.max(1, Number(this.cfg().pricePerMinute ?? 30));
+    const perHour = pricePerHourOf(this.cfg());
     this.logs?.events?.push?.({
       kind: 'донат',
       channel: null,
-      text: `💰 ${name || 'кто-то'} — ${rub}₽ (+${Math.floor((rub / perMin) * 60)} сек таймеру)${message ? `: ${message.slice(0, 80)}` : ''}`,
+      text: `💰 ${name || 'кто-то'} — ${rub}₽ (+${Math.floor((rub * 3600) / perHour)} сек таймеру)${message ? `: ${message.slice(0, 80)}` : ''}`,
     });
     this.push(true);
     // 💰 перехват для алертов донатов (index.js вешает сюда DonateAlerts.handle);
@@ -462,8 +476,8 @@ export class DonaTimer {
       secondsLeft: this.secondsLeft(),
       totalRub: this._state.totalRub,
       label: cfg.label ?? 'стрим закончится через',
-      footer: cfg.footer ?? `продлить стрим: {price}₽ за минуту`
-        .replaceAll('{price}', String(Math.max(1, Number(cfg.pricePerMinute ?? 30)))),
+      footer: cfg.footer ?? `продлить стрим: {price}₽ за час`
+        .replaceAll('{price}', String(pricePerHourOf(cfg))),
       accent: cfg.accent ?? '#ff5a4d',
       objects: Array.isArray(cfg.objects) ? cfg.objects : [],
     };

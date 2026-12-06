@@ -23,7 +23,7 @@ import { ModuleWriter } from './bot/module-writer.js';
 import { McpServer } from './bot/mcp.js';
 import { randomBytes } from 'node:crypto';
 // мердж-слой секций настроек: тонкий PUT обязан сохранять неспомянутые поля (слёт настроек)
-import { mergeSongs, mergeDonaTimer, mergeDonations, mergeDonateAlerts, mergeProxy, mergeVod, mergeAgent, mergeModuleWriter } from './bot/settings-merge.js';
+import { mergeSongs, mergeDonaTimer, mergeDonations, mergeDonateAlerts, mergeProxy, mergeVod, mergeAgent, mergeModuleWriter, normalizeAutoShoutoutUsers } from './bot/settings-merge.js';
 import { CoreRunner, parseSubscription, parseProxyLink } from './bot/proxy-cores.js';
 import { setCoreAddress, httpRequest, probeSocksPortWithRetries } from './bot/proxy.js';
 import { loadJson, DONATIMER_FILE, botPointsBalance, CONFIG_FILE } from './store.js';
@@ -786,16 +786,7 @@ const app = {
       if (a.enabled !== undefined) cur.enabled = Boolean(a.enabled);
       if (a.cooldownMinutes !== undefined) cur.cooldownMinutes = Math.max(1, Math.min(1440, Number(a.cooldownMinutes) || 240));
       if (a.defaultTemplate !== undefined) cur.defaultTemplate = String(a.defaultTemplate).slice(0, 400);
-      if (Array.isArray(a.users)) {
-        const seen = new Set();
-        cur.users = a.users
-          .slice(0, 50)
-          .map((u) => ({
-            login: String(u?.login || '').trim().toLowerCase().replace(/^@/, '').slice(0, 40),
-            text: String(u?.text || '').trim().slice(0, 400),
-          }))
-          .filter((u) => u.login && !seen.has(u.login) && seen.add(u.login));
-      }
+      if (Array.isArray(a.users)) cur.users = normalizeAutoShoutoutUsers(a.users); // потолок снят: анти-дурак кап 500
     }
     // таймеры (периодические сообщения)
     if (patch.timers && typeof patch.timers === 'object') {
