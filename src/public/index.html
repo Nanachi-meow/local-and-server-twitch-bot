@@ -665,7 +665,7 @@
           <div class="evcard">
             <label><input type="checkbox" id="dt-enabled" /> таймер включён</label>
             <label>стартовое время
-              <input type="number" id="dt-base-h" min="0" max="999" placeholder="ч" style="width:52px" title="часы" />
+              <input type="number" id="dt-base-h" min="0" max="999999" placeholder="ч" style="width:64px" title="часы (до 999999)" />
               <input type="number" id="dt-base-m" min="0" max="59" placeholder="мин" style="width:52px" title="минуты" />
               <input type="number" id="dt-base-s" min="0" max="59" placeholder="сек" style="width:52px" title="секунды" />
             </label>
@@ -691,7 +691,7 @@
           <div class="evcard">
             <div class="dt-manual-row">
               <span class="hint">сейчас</span>
-              <input type="number" id="dt-set-h" min="0" max="999" placeholder="ч" style="width:52px" title="часы" />
+              <input type="number" id="dt-set-h" min="0" max="999999" placeholder="ч" style="width:64px" title="часы (до 999999)" />
               <input type="number" id="dt-set-m" min="0" max="59" placeholder="мин" style="width:52px" title="минуты" />
               <input type="number" id="dt-set-s" min="0" max="59" placeholder="сек" style="width:52px" title="секунды" />
               <button class="act ghost" id="dt-set-btn" title="установить оставшееся время ровно таким — поля сами показывают актуальный остаток">⏱ установить</button>

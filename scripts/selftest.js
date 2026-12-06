@@ -2901,14 +2901,35 @@ ok('obs: ошибка переключения подсказывает дост
   mergeDonaTimer(mgPriceDone, { label: 'новый' });
   ok('донат-таймер: уже мигрированная цена не пересчитывается повторно', mgPriceDone.pricePerHour === 1800);
 
-  // 3в) потолок стартового времени: 24 ч снято, анти-дурак потолок 999 часов
+  // 3в) потолок стартового времени: 24 ч снято давно, анти-дурак клампит 1 000 000-й час (999 999 ч = 114 лет)
   const mgBase = { baseMinutes: 0 };
   mergeDonaTimer(mgBase, { baseMinutes: 1500 });
   ok('донат-таймер: 25 часов стартового времени больше не режется (был потолок 1440 мин)', mgBase.baseMinutes === 1500);
-  mergeDonaTimer(mgBase, { baseMinutes: 999 * 60 });
-  ok('донат-таймер: 999 часов принимаются ровно', mgBase.baseMinutes === 59_940);
-  mergeDonaTimer(mgBase, { baseMinutes: 60_001 });
-  ok('донат-таймер: анти-дурак потолок — 1000-й час клампится до 999 (59 940 мин)', mgBase.baseMinutes === 59_940);
+  mergeDonaTimer(mgBase, { baseMinutes: 10_000 * 60 });
+  ok('донат-таймер: 10 000 часов («мне и 10к часов мало») принимаются ровно', mgBase.baseMinutes === 600_000);
+  mergeDonaTimer(mgBase, { baseMinutes: 999_999 * 60 });
+  ok('донат-таймер: 999999 часов принимаются ровно (59 999 940 мин)', mgBase.baseMinutes === 59_999_940);
+  mergeDonaTimer(mgBase, { baseMinutes: 1_000_000 * 60 });
+  ok('донат-таймер: анти-дурак — миллионный час клампится до 999999', mgBase.baseMinutes === 59_999_940);
+  mergeDonaTimer(mgBase, { baseMinutes: -500 });
+  ok('донат-таймер: отрицательное стартовое время → мусор, клампится в 0', mgBase.baseMinutes === 0);
+  mergeDonaTimer(mgBase, { baseMinutes: 59_999_940, baseSeconds: 59 });
+  ok('донат-таймер: seconds-хвост не трогает минутный потолок', mgBase.baseMinutes === 59_999_940 && mgBase.baseSeconds === 59);
+
+  // 3в-бис) математики хватает на 999999 ч: 3.6e9 сек держатся в Number без
+  // int32-клампа (2^31 ≈ 2.1e9), и оверлейная раскладка HH:MM:SS расширяется,
+  // а не режется: 999999:11:22 — часы без padStart, минуты/секунды с ним
+  const { DonaTimer: BigDonaTimer } = await import('../src/bot/donatimer.js');
+  const bigDt = new BigDonaTimer({ logs: { events: { push: () => {} }, system: { push: () => {} } }, settings: { donaTimer: { enabled: true, baseMinutes: 0 }, donations: {} } });
+  bigDt._load({ pausedAtSec: 999_999 * 3600 + 11 * 60 + 22 }); // установили ровно 999999:11:22
+  const bigSec = bigDt.secondsLeft();
+  const bigH = Math.floor(bigSec / 3600);
+  const bigTxt = `${bigH}:${String(Math.floor((bigSec % 3600) / 60)).padStart(2, '0')}:${String(bigSec % 60).padStart(2, '0')}`;
+  ok('донат-таймер: 999999:11:22 живёт в Number целиком (нет int32-клампа), формат расширяется',
+    bigSec === 3_599_997_082 && bigH === 999_999 && bigTxt === '999999:11:22');
+  bigDt.setRemainingSec(999_999 * 3600 + 30);
+  ok('донат-таймер: setRemainingSec принимает 999999 часов без потолка', bigDt.secondsLeft() === 999_999 * 3600 + 30);
+  bigDt.stop();
 
   // 3г) автошатауты: потолок 50 снят — большие списки проходят нормализацию целиком
   const asoMany = normalizeAutoShoutoutUsers(Array.from({ length: 150 }, (_, i) => ({ login: `user${i}`, text: '' })));
@@ -2919,6 +2940,8 @@ ok('obs: ошибка переключения подсказывает дост
     asoDupe.length === 1 && asoDupe[0].login === 'alpha' && asoDupe[0].text === 'a');
   const asoCap = normalizeAutoShoutoutUsers(Array.from({ length: 650 }, (_, i) => ({ login: `u${i}` })));
   ok('автошатауты: анти-дурак кап 500 на месте (простыня в 650 режется)', asoCap.length === 500);
+  const aso501 = normalizeAutoShoutoutUsers(Array.from({ length: 501 }, (_, i) => ({ login: `v${i}` })));
+  ok('автошатауты: 501-й человек не влезает — анти-дурак держит ровно 500', aso501.length === 500);
 
   const mgDon = { donatex: { enabled: true, token: 'tok-1', webhookSecret: 'whs-1' }, da: { enabled: false, token: 'tok-2', webhookSecret: '' } };
   mergeDonations(mgDon, { da: { enabled: true } });

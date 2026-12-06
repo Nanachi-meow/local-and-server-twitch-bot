@@ -133,8 +133,9 @@ export function mergeDonaTimer(cur, a) {
     cur.pricePerHour = Math.max(1, Math.min(100_000, Math.round((Number(cur.pricePerMinute) || 30) * 60)));
   }
   if (a.enabled !== undefined) cur.enabled = Boolean(a.enabled);
-  // стартовое время: потолок 24 ч снят, часы до 999 (анти-дурак; 60 000 мин = 1000 ч — клампится)
-  if (a.baseMinutes !== undefined) cur.baseMinutes = Math.max(0, Math.min(59_940, Math.round(Number(a.baseMinutes) || 0)));
+  // стартовое время: потолок 24 ч снят, анти-дурак клампит только 1 000 000-й час
+  // (999 999 ч = 59 999 940 мин ≈ 114 лет; хозяйке и 10к часов мало — держим запас)
+  if (a.baseMinutes !== undefined) cur.baseMinutes = Math.max(0, Math.min(59_999_940, Math.round(Number(a.baseMinutes) || 0)));
   if (a.baseSeconds !== undefined) cur.baseSeconds = Math.max(0, Math.min(59, Math.round(Number(a.baseSeconds) || 0)));
   if (a.pricePerHour !== undefined) cur.pricePerHour = Math.max(1, Math.min(100_000, Math.round(Number(a.pricePerHour) || 1800)));
   // legacy: цена за минуту больше не пишется панелью (только за час), но приём
