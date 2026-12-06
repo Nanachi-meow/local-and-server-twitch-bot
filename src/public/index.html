@@ -915,6 +915,54 @@
       </div>
 
       <div class="card">
+        <h2>🧬 Генератор модулей</h2>
+        <p class="hint">Хозяйка пишет в чате «<b>модуль</b>, сделай команду !погладить кота с рандомным ответом» → ИИ пишет код модуля → бот проверяет его (размер, синтаксис, загрузка в изолированном процессе) → после твоего «<b>модуль да</b>» файл ставится в modules\ и hot-reload подхватывает. ⚠️ <b>Генератор исполняет код ИИ на этой машине</b> — включай осознанно; каждая установка спрашивает подтверждение в чате. Откат — кнопка «↩» в журнале ниже.</p>
+        <p class="hint" id="mw-status-line"></p>
+        <div class="evcard">
+          <label><input type="checkbox" id="mw-enabled" /> включён <span class="hint">— из коробки выключен: молчит, даже если ключи вставлены</span></label>
+          <label>провайдер
+            <select id="mw-provider">
+              <option value="">как у агента (фолбэк на его настройки)</option>
+              <option value="openai">OpenAI</option>
+              <option value="deepseek">DeepSeek</option>
+              <option value="qwen">Qwen (DashScope)</option>
+              <option value="grok">Grok (xAI)</option>
+              <option value="gemini">Gemini (OpenAI-режим)</option>
+              <option value="custom">Свой сервер</option>
+            </select>
+          </label>
+          <label>API-ключ <span class="hint">— пусто = ключ агента (фолбэк); для «Своего сервера» впиши отдельный</span></label>
+          <input type="password" id="mw-api-key" class="wide" maxlength="300" placeholder="пусто = ключ агента" autocomplete="off" />
+          <label>модель <span class="hint">— пусто = модель агента или дефолт пресета</span></label>
+          <input type="text" id="mw-model" maxlength="100" placeholder="gpt-4o-mini" />
+          <label>триггер-слова <span class="hint">— своё слово (не «агент»); ставится в начало сообщения в чате</span></label>
+          <input type="text" id="mw-trigger" class="wide" maxlength="200" placeholder="модуль" />
+          <label>круг юзеров — кому позволено запускать генератор и подтверждать установку</label>
+          <div class="rp-row">
+            <label class="hint"><input type="checkbox" id="mw-u-streamer" /> 👑 стример</label>
+            <label class="hint"><input type="checkbox" id="mw-u-mods" /> 🛡 моды</label>
+            <label class="hint"><input type="checkbox" id="mw-u-vips" /> 💎 випы</label>
+            <label class="hint"><input type="checkbox" id="mw-u-all" /> 🎭 все</label>
+          </div>
+          <label>доп. ники через запятую <span class="hint">— персональный круг поверх галок</span></label>
+          <input type="text" id="mw-u-list" class="wide" maxlength="300" placeholder="friend_login, ещё_ник" />
+          <div class="rp-row">
+            <label class="hint">maxTokens (потолок ответа) <input type="number" id="mw-maxtokens" min="256" max="8192" style="width:100px" /></label>
+            <label class="hint">лимит кода, КБ <input type="number" id="mw-maxkb" min="8" max="256" style="width:90px" /></label>
+          </div>
+          <div class="row">
+            <button class="act" id="mw-save">💾 Сохранить генератор</button>
+            <button class="act ghost" id="mw-test" title="реальный вызов провайдера">🧪 Тест генерации</button>
+          </div>
+          <div class="evcard" style="margin-top:10px">
+            <label>текст тестового запроса <span class="hint">— полный пайплайн от лица стримера, но файл НЕ ставится: только генерация и проверки. ⚠️ тратит токены провайдера</span></label>
+            <input type="text" id="mw-test-text" class="wide" maxlength="480" placeholder="сделай команду !погладить кота с рандомным ответом" />
+            <p class="hint" id="mw-test-result" style="white-space:pre-wrap"></p>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
         <h2>🔌 MCP-подключение</h2>
         <p class="hint">Для внешних ИИ-клиентов с поддержкой MCP: подключись к адресу ниже с этим Bearer-токеном — станут доступны инструменты бота (стрим, OBS, музыка и др.).</p>
         <div class="evcard">

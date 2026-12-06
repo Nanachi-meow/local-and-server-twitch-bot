@@ -248,3 +248,40 @@ export function mergeAgent(cur, a) {
   }
   if (a.maxTokens !== undefined) cur.maxTokens = Math.max(64, Math.min(8192, Math.round(Number(a.maxTokens) || 1024)));
 }
+
+/** 🧬 Генератор модулей (settings.agent.moduleWriter): свой провайдер НЕ обязателен —
+ *  пустые provider/model/apiKey означают фолбэк на основной агент. Пустой провайдер
+ *  из панели («как у агента») принимается явно — это валидное состояние, а не мусор.
+ *  Счётчиков генератора своих нет: usage копится в общих tokensTotal/tokensStream. */
+export function mergeModuleWriter(cur, a, warnings = []) {
+  if (a.enabled !== undefined) cur.enabled = Boolean(a.enabled);
+  if (a.provider !== undefined) {
+    const p = String(a.provider ?? '').trim();
+    if (p === '') cur.provider = ''; // осознанный «как у агента»
+    else if (['openai', 'deepseek', 'qwen', 'grok', 'gemini', 'custom'].includes(p)) cur.provider = p;
+    else warnings.push(`Провайдер генератора модулей «${p}» не принят — оставлен прежний (${cur.provider || 'как у агента'})`);
+  }
+  if (a.apiKey !== undefined) cur.apiKey = String(a.apiKey ?? '').trim().slice(0, 300);
+  if (a.model !== undefined) cur.model = String(a.model ?? '').trim().slice(0, 100);
+  if (a.triggerWord !== undefined) {
+    const w = String(a.triggerWord ?? '').toLowerCase().slice(0, 200);
+    if (w.trim()) cur.triggerWord = w; // пустой список = генератор не сработает — честно сохраняем решение юзера
+    else warnings.push('Триггер-слово генератора пустое — оставлено прежнее');
+  }
+  if (a.users !== undefined && a.users !== null && typeof a.users === 'object') {
+    const u = a.users;
+    cur.users ??= { streamer: true, mods: false, vips: false, all: false, list: [] };
+    if (u.streamer !== undefined) cur.users.streamer = Boolean(u.streamer);
+    if (u.mods !== undefined) cur.users.mods = Boolean(u.mods);
+    if (u.vips !== undefined) cur.users.vips = Boolean(u.vips);
+    if (u.all !== undefined) cur.users.all = Boolean(u.all);
+    if (Array.isArray(u.list)) {
+      cur.users.list = [...new Set(u.list
+        .map((x) => String(x ?? '').trim().toLowerCase().replace(/^@/, '').slice(0, 40))
+        .filter(Boolean))]
+        .slice(0, 50);
+    }
+  }
+  if (a.maxTokens !== undefined) cur.maxTokens = Math.max(256, Math.min(8192, Math.round(Number(a.maxTokens) || 4096)));
+  if (a.maxModuleKb !== undefined) cur.maxModuleKb = Math.max(8, Math.min(256, Math.round(Number(a.maxModuleKb) || 32)));
+}

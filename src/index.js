@@ -19,10 +19,11 @@ import { VodAutoSave } from './bot/vod.js';
 // 🤖 ИИ-агент чата + MCP-реестр инструментов: ассистент с доступом к функциям бота.
 // Из коробки выключен (settings.agent.enabled=false) — бот не зовёт ни ИИ, ни /mcp.
 import { ChatAgent, AgentJournal, buildAgentTools } from './bot/agent.js';
+import { ModuleWriter } from './bot/module-writer.js';
 import { McpServer } from './bot/mcp.js';
 import { randomBytes } from 'node:crypto';
 // мердж-слой секций настроек: тонкий PUT обязан сохранять неспомянутые поля (слёт настроек)
-import { mergeSongs, mergeDonaTimer, mergeDonations, mergeDonateAlerts, mergeProxy, mergeVod, mergeAgent } from './bot/settings-merge.js';
+import { mergeSongs, mergeDonaTimer, mergeDonations, mergeDonateAlerts, mergeProxy, mergeVod, mergeAgent, mergeModuleWriter } from './bot/settings-merge.js';
 import { CoreRunner, parseSubscription, parseProxyLink } from './bot/proxy-cores.js';
 import { setCoreAddress, httpRequest, probeSocksPortWithRetries } from './bot/proxy.js';
 import { loadJson, DONATIMER_FILE, botPointsBalance, CONFIG_FILE } from './store.js';
@@ -254,6 +255,15 @@ const agent = new ChatAgent({
   log: (m, l) => logSystem(m, l),
 });
 
+// 🧬 Генератор модулей (этап 3): тот же журнал (кнопка «↩» панели откатит
+// установку), свои гейты/кулдаун/семафор — чат-агент не страдает. Свойства
+// модулей: пишет modules\ai-<slug>-<ts>.js, ModuleManager подхватит fs.watch'ем.
+const moduleWriter = new ModuleWriter({
+  settings, logs, journal: agentJournal,
+  helix, auth, channels,
+  log: (m, l) => logSystem(m, l),
+});
+
 // Единственный конвейер событий EventSub — общий для обоих сокетов
 // (модули → таймеры → награды → процессор), различается лишь источник.
 const onSubEvent = async (type, event) => {
@@ -266,6 +276,9 @@ const onSubEvent = async (type, event) => {
     // 🤖 ИИ-агент: гейты (триггер/круг/кулдаун/ключ) внутри handleChat; НЕ ждём LLM
     // в конвейере чата — void+catch, сбой агента не роняет обработку сообщений.
     void agent.handleChat(event).catch(() => {});
+    // 🧬 генератор модулей: свой триггер «модуль» и свои гейты — вне конвейера,
+    // void+catch по тому же паттерну (сбой генератора не роняет чат)
+    void moduleWriter.handleChat(event).catch(() => {});
   }
   if (type === 'channel.channel_points_custom_reward_redemption.add') {
     const r = redemptions.handle(event); // награды канала: лента + оверлей
@@ -615,6 +628,7 @@ const app = {
   socket,
   mcp,   // 🤖 MCP-реестр инструментов (POST /mcp)
   agent, // 🤖 ИИ-агент чата
+  moduleWriter, // 🧬 генератор модулей (экшен modulewritertest)
   get broadcasterSocket() { return broadcasterSocket; }, // сокет наград (создаётся при входе стримера)
   logs,
   settings,
@@ -668,7 +682,7 @@ const app = {
       donaTimer: donaTimer.state(),
       // 🤖 ИИ-агент чата: лёгкий срез для панели. mcpToken сюда НЕ входит —
       // секрет только через GET /api/settings (локальная паноль, этап 2 покажет).
-      agent: agent.state(),
+      agent: { ...agent.state(), moduleWriter: moduleWriter.state() }, // 🧬 срез генератора: {enabled:false} из коробки
       // 💾 VOD-модуль: тумблер, подключение YouTube, журнал (хвост 10), следующая проверка, бинарники
       vod: vod.state(),
       counters: state.counters,
@@ -1054,6 +1068,13 @@ const app = {
     // mcpToken из патча НЕ читаются — их пишет только сам бот (см. mergeAgent).
     if (patch.agent !== undefined && patch.agent !== null && typeof patch.agent === 'object') {
       mergeAgent(settings.agent ??= {}, patch.agent);
+      // 🧬 генератор модулей — подсекция агента с собственным merge-слоем:
+      // патч карточки генератора не имеет права тронуть соседние поля агента
+      const mw = patch.agent.moduleWriter;
+      if (mw !== undefined && mw !== null && typeof mw === 'object') {
+        settings.agent.moduleWriter ??= { enabled: false, provider: '', model: '', apiKey: '', triggerWord: 'модуль', users: { streamer: true, mods: false, vips: false, all: false, list: [] }, maxTokens: 4096, maxModuleKb: 32 };
+        mergeModuleWriter(settings.agent.moduleWriter, mw, warnings);
+      }
     }
     saveJson(SETTINGS_FILE, settings);
     if (warnings.length) logSystem(`Часть настроек не принята: ${warnings.join('; ')}`, 'warn');
@@ -1405,6 +1426,10 @@ const app = {
       }
       case 'agenttest': { // 🧪 полный пайплайн от лица стримера, ответ — в панель (тратит токены!)
         const answer = await agent.runTest(String(body?.text ?? ''));
+        return { answer };
+      }
+      case 'modulewritertest': { // 🧪 пробная генерация модуля от лица стримера: проверки БЕЗ установки в modules\ (тратит токены!)
+        const answer = await moduleWriter.runTest(String(body?.text ?? ''));
         return { answer };
       }
       default:

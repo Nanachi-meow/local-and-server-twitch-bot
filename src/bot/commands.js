@@ -8,6 +8,7 @@ import { THEME_DEFAULTS } from './chatwidget.js';
 import { fetchChannelPointsBalance } from '../twitch/gql.js';
 import { channelRewards, formatRewardsList, redeemBotPoints } from './botredeem.js';
 import { AGENT_DEFAULTS } from './agent.js';
+import { MODULE_WRITER_DEFAULTS } from './module-writer.js';
 
 export const LEVELS = { everyone: 0, sub: 1, vip: 2, mod: 3, broadcaster: 4 };
 
@@ -1370,6 +1371,20 @@ export function loadSettings() {
         list: Array.isArray(stored.agent?.users?.list)
           ? stored.agent.users.list.map((u) => String(u ?? '').toLowerCase())
           : [],
+      };
+      // 🧬 генератор модулей (этап 3): свой слой выключенности поверх агента —
+      // даже при включённом агенте из коробки молчит; ключи пустые → фолбэк на агента
+      const w = stored.agent?.moduleWriter ?? {};
+      a.moduleWriter = {
+        ...MODULE_WRITER_DEFAULTS,
+        ...w,
+        users: {
+          ...MODULE_WRITER_DEFAULTS.users,
+          ...(w.users ?? {}),
+          list: Array.isArray(w.users?.list)
+            ? w.users.list.map((u) => String(u ?? '').toLowerCase())
+            : [],
+        },
       };
       return a;
     })(),

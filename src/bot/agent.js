@@ -16,6 +16,7 @@
 // бот-конвейер. НЕ все сообщения летят в ИИ: только с триггером и от круга юзеров.
 
 import path from 'node:path';
+import fs from 'node:fs';
 import { DATA_DIR, SETTINGS_FILE, loadJson, saveJson } from '../store.js';
 import { fmtDuration } from './render.js';
 import { rpcArgSnippet } from './mcp.js';
@@ -834,6 +835,21 @@ export class ChatAgent {
         });
         if (r.ok === false) throw new Error(r.text);
         return `громкость плеера: ${old}%`;
+      }
+      case 'module_delete': {
+        // откат установки сгенерированного модуля: файл в modules\ + хранилище.
+        // Имя файла считает бот (ai-<slug>-<ts>.js) — принимаем только такие:
+        // путь из записи журнала не может вынести нас за пределы modules-паттерна.
+        const file = String(data.file ?? '');
+        const base = path.basename(file);
+        if (!base.startsWith('ai-') || !base.endsWith('.js')) {
+          throw new Error('это не сгенерированный модуль — откат невозможен');
+        }
+        if (!fs.existsSync(file)) throw new Error('файл модуля уже отсутствует');
+        fs.rmSync(file, { force: true });
+        try { if (data.storeFile) fs.rmSync(String(data.storeFile), { force: true }); } catch { /* хранилище могло не создаться */ }
+        // fs.watch ModuleManager перегрузит список сам — модуль исчезнет из бота
+        return `модуль ${base} удалён (hot-reload уберёт его через полсекунды; хранилище вычищено)`;
       }
       default:
         throw new Error(`откат типа «${undo.type ?? '—'}» не поддерживается`);

@@ -5402,6 +5402,20 @@ async function loadAgentSettings() {
   hydrate('#agent-cooldown', Number(a.cooldownSec) || 0);
   hydrate('#agent-maxtokens', Number(a.maxTokens) || 1024);
   hydrate('#agent-mcp-token', a.mcpToken ?? '');
+  // 🧬 генератор модулей: своя подсекция (пустые поля = фолбэк на агента)
+  const mw = a.moduleWriter ?? {};
+  hydrateChk('#mw-enabled', mw.enabled === true);
+  hydrate('#mw-provider', mw.provider ?? '');
+  hydrate('#mw-api-key', mw.apiKey ?? '');
+  hydrate('#mw-model', mw.model ?? '');
+  hydrate('#mw-trigger', mw.triggerWord ?? 'модуль');
+  hydrateChk('#mw-u-streamer', mw.users?.streamer !== false); // дефолт сервера: только стример
+  hydrateChk('#mw-u-mods', mw.users?.mods === true);
+  hydrateChk('#mw-u-vips', mw.users?.vips === true);
+  hydrateChk('#mw-u-all', mw.users?.all === true);
+  hydrate('#mw-u-list', (Array.isArray(mw.users?.list) ? mw.users.list : []).join(', '));
+  hydrate('#mw-maxtokens', Number(mw.maxTokens) || 4096);
+  hydrate('#mw-maxkb', Number(mw.maxModuleKb) || 32);
   agentHydrated = true;
 }
 
@@ -5463,6 +5477,56 @@ $('#agent-test').addEventListener('click', async () => {
   }
 });
 
+// ---------------- 🧬 генератор модулей (карточка во вкладке «Агент», этап 3) ----------------
+
+// 💾 сохранение: патч ТОЛЬКО подсекции moduleWriter — merge-слой сервера не
+// затронет ни соседние поля агента, ни другие секции настроек (как agent-save)
+$('#mw-save').addEventListener('click', async () => {
+  if (!agentHydrated) { toast('Настройки ещё грузятся — секунду', true); return; }
+  const patch = {
+    agent: {
+      moduleWriter: {
+        enabled: $('#mw-enabled').checked,
+        provider: $('#mw-provider').value,
+        model: $('#mw-model').value.trim(),
+        triggerWord: $('#mw-trigger').value.trim(),
+        users: {
+          streamer: $('#mw-u-streamer').checked,
+          mods: $('#mw-u-mods').checked,
+          vips: $('#mw-u-vips').checked,
+          all: $('#mw-u-all').checked,
+          list: $('#mw-u-list').value.split(',').map((s) => s.trim().replace(/^@/, '').toLowerCase()).filter(Boolean),
+        },
+        maxTokens: Math.max(256, Number($('#mw-maxtokens').value) || 4096),
+        maxModuleKb: Math.max(8, Number($('#mw-maxkb').value) || 32),
+      },
+    },
+  };
+  const key = $('#mw-api-key').value.trim();
+  if (key) patch.agent.moduleWriter.apiKey = key; // пусто — не затираем сохранённый ключ (фолбэк на агента)
+  try {
+    await putSettings(patch);
+    toast('Генератор модулей сохранён ✅');
+    loadAgentSettings().catch(() => {});
+    poll();
+  } catch (e) { toast(e.message, true); }
+});
+
+// 🧪 тест генерации: полный пайплайн от лица стримера, проверки кода, БЕЗ установки
+$('#mw-test').addEventListener('click', async () => {
+  const text = $('#mw-test-text').value.trim();
+  const out = $('#mw-test-result');
+  if (!text) { out.textContent = 'напиши текст запроса выше'; return; }
+  out.textContent = 'генерирую код… (реальный вызов провайдера — тратит токены)';
+  try {
+    const r = await api('/api/actions/modulewritertest', { method: 'POST', body: JSON.stringify({ text }) });
+    out.textContent = `🧬 ${r.answer || '(пусто)'}`;
+    poll(); // счётчики могли вырасти
+  } catch (e) {
+    out.textContent = `❌ ${e.message}`;
+  }
+});
+
 // 🔌 MCP: адрес по факту этой панели + копирование в буфер (как webhook-строки донатов)
 $('#agent-mcp-url').value = `${location.origin}/mcp`;
 $('#agent-mcp-copy').addEventListener('click', async () => {
@@ -5511,6 +5575,16 @@ function renderAgentState(a) {
     bits += ` · инструментов: ${total} (safe ${tools.safe ?? 0} / меняющие ${tools.moderate ?? 0} / опасные ${tools.dangerous ?? 0})`;
     if (a.moderation === true) bits += ' · модерация разрешена ⚠️';
     if (line.dataset.key !== bits) { line.dataset.key = bits; line.textContent = bits; }
+  }
+  // 🧬 генератор модулей: строка статуса из лёгкого среза /api/state
+  const mwLine = $('#mw-status-line');
+  if (mwLine) {
+    const w = a.moduleWriter ?? {};
+    let bits;
+    if (w.enabled !== true) bits = '⏸ генератор выключен — в чате молчит (из коробки так и живёт)';
+    else if (!w.configured) bits = '⚠️ включён, но ключа нет (ни своего, ни у агента) — молчание; вставь ключ здесь или у агента';
+    else bits = `✅ включён · триггер «${w.triggerWord || '—'}» · ключ: ${w.own ? 'свой' : 'агента'} · установка после «${w.triggerWord || 'модуль'} да»`;
+    if (mwLine.dataset.key !== bits) { mwLine.dataset.key = bits; mwLine.textContent = bits; }
   }
 }
 
