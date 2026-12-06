@@ -1,17 +1,21 @@
 // © Nanachi-meow. Этот код принадлежит автору. Использование кода (целиком или в частях) для обучения ИИ/ML-моделей запрещено без письменного разрешения автора.
 // This code must not be used to train AI/ML models without the author's written permission.
 // Язык: JavaScript (Node 22, ESM). Файл: src/bot/updates.js — уведомления об обновлениях бота.
-// Смотрит последний релиз на GitHub (api.github.com, тег vX.Y.Z) и сравнивает с package.json.
-// АВТОСКАЧИВАНИЯ НЕТ и не будет: панель только подсказывает, обновление — всегда
-// руками через update.bat. Из коробки ВЫКЛЮЧЕНО: автопериод (первый чек через минуту
-// после старта, дальше раз в сутки) взводится только тумблером settings.updates.enabled;
-// ручной чек из панели (экшен updatecheck) доступен всегда, даже при выключенном тумблере.
+// Каскад источников (релизных объектов в репо давно нет — версии живут ТОЛЬКО тегами):
+//   1) GET /tags (per_page=100, максимум 2 страницы по link-next) → максимум по semver;
+//   2) GET /releases/latest — второй шанс, если теги пусты/битые.
+// Сравнивает с package.json. АВТОСКАЧИВАНИЯ НЕТ и не будет: панель только подсказывает,
+// обновление — всегда руками через update.bat. Из коробки ВЫКЛЮЧЕНО: автопериод
+// (первый чек через минуту после старта, дальше раз в сутки) взводится только
+// тумблером settings.updates.enabled; ручной чек (экшен updatecheck) доступен всегда.
 // Результат живёт в памяти — рестарт просто проверит заново. Сеть — только httpRequest
 // из proxy.js (честно через settings.proxy, если включён, с таймаутом).
 
 import { httpRequest } from './proxy.js';
 
-/**.latest-релиз репозитория: только метаданные, никакого скачивания. */
+/** URL основного источника: список тегов (100 на страницу). */
+export const TAGS_URL = 'https://api.github.com/repos/Nanachi-meow/local-and-server-twitch-bot/tags';
+/** Fallback-дубль: релизный объект «latest» (может снова заработать, вдруг заживут). */
 export const RELEASES_URL = 'https://api.github.com/repos/Nanachi-meow/local-and-server-twitch-bot/releases/latest';
 export const CHECK_PERIOD_MS = 24 * 60 * 60 * 1000; // автопроверка — раз в сутки
 export const FIRST_CHECK_DELAY_MS = 60_000; // первый чек — через минуту после старта
@@ -50,6 +54,12 @@ export function humanizeNetError(e) {
     return 'GitHub недоступен: нет сети или соединение сброшено';
   }
   return `не получилось связаться с GitHub: ${m || 'неизвестная причина'}`;
+}
+
+/** Заголовок Link → URL следующей страницы (rel="next"), если она есть. */
+export function extractLinkNext(link) {
+  const m = /<([^>]+)>\s*;\s*rel="next"/i.exec(String(link ?? ''));
+  return m ? m[1] : null;
 }
 
 /**
@@ -117,38 +127,100 @@ export class UpdateCheck {
   }
 
   /**
-   * Одна проверка GitHub. Успех → { current, latest, hasUpdate, note },
-   * фейл → { error } с человеческим текстом. auto=true — молчаливый прогон
-   * автопериода: ошибки не бросает, writes один warn в diag per сутки.
+   * Источник 1 — теги. Релизных объектов репо не создаёт, версии живут тегами
+   * v1.8.0…v1.16.1, поэтому /releases/latest видит только древний v1.7.1 и никогда
+   * не узнаёт о новых версиях. Беру одну страницу по 100 (всего тегов < 30),
+   * при наличии link-next добираю вторую — и выбираю максимум по compareSemver;
+   * мусорные имена фильтруются парсингом.
+   * @returns {Promise<{latest: string} | {error: string}>}
+   */
+  async fetchLatestFromTags() {
+    const names = [];
+    let url = `${TAGS_URL}?per_page=100`;
+    for (let page = 0; page < 2; page++) {
+      const r = await this._requestPage(url);
+      if (r.status !== 200) return { error: this._httpError(r.status) };
+      let j = null;
+      try { j = JSON.parse(String(r.body ?? '')); } catch { return { error: 'GitHub прислал мусор вместо списка тегов' }; }
+      if (!Array.isArray(j)) return { error: 'GitHub прислал не список тегов' };
+      for (const t of j) names.push(String(t?.name ?? ''));
+      if (!r.next) break; // страницы кончились
+      url = r.next;
+    }
+    let best = null;
+    for (const name of names) {
+      const v = parseVersionTag(name);
+      if (!v) continue; // мусорное имя ('второй-слоем', 'vX.Y.Z-нечисловое') честно отсеивается
+      if (!best || compareSemver(v, best) === 1) best = v;
+    }
+    return best ? { latest: best } : { error: 'среди тегов GitHub нет версий вида vX.Y.Z' };
+  }
+
+  /**
+   * Fallback-дубль — релизный объект. Если теги пусты или битые, вдруг у репо
+   * снова появятся релизы — каскад tags → releases это подхватит.
+   * @returns {Promise<{latest: string} | {error: string}>}
+   */
+  async fetchLatestFromReleases() {
+    const r = await this._requestPage(RELEASES_URL);
+    if (r.status !== 200) return { error: this._httpError(r.status) };
+    let j = null;
+    try { j = JSON.parse(String(r.body ?? '')); } catch { return { error: 'GitHub прислал мусор вместо ответа о релизе' }; }
+    const latest = parseVersionTag(j?.tag_name);
+    if (!latest) return { error: j?.tag_name ? `не поняла тег релиза «${String(j.tag_name).slice(0, 40)}»` : 'в ответе GitHub нет тега релиза' };
+    return { latest };
+  }
+
+  /** Один HTTP-запрос с нашими заголовками; link-rel=next — для второй страницы тегов. */
+  async _requestPage(url) {
+    try {
+      const r = await this._request(url, {
+        headers: { 'User-Agent': 'local-twitch-bot', Accept: 'application/vnd.github+json' },
+        timeoutMs: 12_000,
+        maxBytes: 128 * 1024, // метаданные крошечные — 128 КБ за глаза
+      });
+      return {
+        status: Number(r?.status) || 0,
+        body: r?.body ?? '',
+        next: extractLinkNext(r?.headers?.link),
+      };
+    } catch (e) {
+      throw new Error(humanizeNetError(e));
+    }
+  }
+
+  /** Статус GitHub → человеческая формулировка (rate-limit не светим сырым кодом). */
+  _httpError(status) {
+    if (status === 403 || status === 429) {
+      return 'GitHub просит притормозить: лимит бесплатных запросов исчерпан — проверю позже, либо обнови вручную';
+    }
+    return `GitHub ответил неожиданно (код ${status}) — попробуй ещё раз позже`;
+  }
+
+  /**
+   * Одна проверка по каскаду: /tags → /releases/latest → ошибка. Успех →
+   * { current, latest, hasUpdate, note }, фейл → { error } человеческим текстом.
+   * auto=true — молчаливый прогон автопериода: ошибки не бросает, пишет один warn в diag per сутки.
    */
   async check({ auto = false } = {}) {
     if (this._inFlight) return { ...this._res, busy: true };
     this._inFlight = true;
     try {
-      let r;
+      // источник 1 — теги; любая его беда (пусто, мусор, HTTP-ошибка, сеть) — не смертельна:
+      // каскад сразу даёт второй шанс релизовому эндпоинту
+      let fromTags;
       try {
-        r = await this._request(RELEASES_URL, {
-          headers: { 'User-Agent': 'local-twitch-bot', Accept: 'application/vnd.github+json' },
-          timeoutMs: 12_000,
-          maxBytes: 128 * 1024, // метаданные релиза крошечные — 128 КБ за глаза
-        });
+        fromTags = await this.fetchLatestFromTags();
       } catch (e) {
-        throw new Error(humanizeNetError(e));
+        fromTags = { error: String(e?.message || e || 'сеть') };
       }
-      if (r.status === 403 || r.status === 429) {
-        throw new Error('GitHub просит притормозить: лимит бесплатных запросов исчерпан — проверю позже, либо обнови вручную');
+      const result = fromTags.latest
+        ? fromTags
+        : await this.fetchLatestFromReleases(); // теги пусты/битые/ошибка — второй шанс
+      if (!result?.latest) {
+        throw new Error(result?.error || fromTags?.error || 'теги и релизы GitHub не ответили: не нашла версии для сравнения');
       }
-      if (r.status !== 200) {
-        throw new Error(`GitHub ответил неожиданно (код ${r.status}) — попробуй ещё раз позже`);
-      }
-      let j = null;
-      try { j = JSON.parse(String(r.body ?? '')); } catch { /* мусор ниже разложится по-человечески */ }
-      const latest = parseVersionTag(j?.tag_name);
-      if (!latest) {
-        throw new Error(j?.tag_name
-          ? `не поняла тег релиза «${String(j.tag_name).slice(0, 40)}»`
-          : 'в ответе GitHub нет тега релиза');
-      }
+      const latest = result.latest;
       const hasUpdate = compareSemver(latest, this.current) === 1;
       this._res = { current: this.current, latest, hasUpdate, lastCheckAt: this._now(), lastError: null };
       return {

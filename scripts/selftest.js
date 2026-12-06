@@ -4689,24 +4689,49 @@ ${fence}`;
   ok('updates: мусор-теги не разбираются', parseVersionTag('latest') === null
     && parseVersionTag('') === null && compareSemver('не-версия', '1.16.1') === null);
 
-  // мок-сеть (реального GitHub в самотесте нет): релиз / мусор / 403 rate-limit / обрыв
+  // мок-сеть (реального GitHub в самотесте нет): каскад /tags → /releases/latest
+  const tagsBody = (names) => JSON.stringify(names.map((name) => ({ name })));
+  const mkReq = (tags, releases) => async (url) => {
+    if (String(url).includes('/tags')) {
+      if (tags instanceof Error) throw tags;
+      return tags;
+    }
+    if (releases instanceof Error) throw releases;
+    return releases;
+  };
   const mkUpd = (request, extra = {}) => new UpdateCheck({ current: '1.16.1', request, ...extra });
-  const fresh = await step('updates: мок-чек релиза', mkUpd(async () => ({ status: 200, body: JSON.stringify({ tag_name: 'v9.9.9' }) })).check());
-  ok('updates: чек — новый тег даёт hasUpdate и подсказку про ручной update.bat',
+
+  const fresh = await step('updates: мок-чек по тегам', mkUpd(mkReq({ status: 200, body: tagsBody(['v1.16.1', 'v9.9.9', 'второй-слоем', 'vX.Y.Z-нечисловое']) }, null)).check());
+  ok('updates: чек по тегам — максимум честно определён (мусор отсеян), hasUpdate + подсказка про ручной update.bat',
     fresh.current === '1.16.1' && fresh.latest === '9.9.9' && fresh.hasUpdate === true && /update\.bat/.test(fresh.note));
-  ok('updates: чек — своя версия значит обновления нет (без v-префикса и с суффиксом)',
-    (await step('updates: мок-чек «мы и есть latest»', mkUpd(async () => ({ status: 200, body: JSON.stringify({ tag_name: '1.16.1-rc1' }) })).check())).hasUpdate === false);
-  const garbage = await mkUpd(async () => ({ status: 200, body: 'совсем не json' })).check();
-  ok('updates: чек — мусорный ответ → {error}, бот не падает', Boolean(garbage.error));
-  const limit = await mkUpd(async () => ({ status: 403, body: '{"message":"API rate limit exceeded"}' })).check();
-  ok('updates: чек — 403 rate-limit → человеческая формулировка, без сырого кода',
+  ok('updates: теги с v1.17.0 при current 1.16.1 → hasUpdate=true',
+    (await step('updates: мок v1.17.0', mkUpd(mkReq({ status: 200, body: tagsBody(['v1.17.0']) }, null)).check())).hasUpdate === true);
+  ok('updates: чек по тегам — своя версия значит обновления нет (без v-префикса и с суффиксом)',
+    (await step('updates: мок-чек «мы и есть latest»', mkUpd(mkReq({ status: 200, body: tagsBody(['1.16.1-rc1']) }, null)).check())).hasUpdate === false);
+
+  // каскад: беда тегов → второй шанс релизовому эндпоинту
+  const fallbackRel = await step('updates: мок fallback на релиз', mkUpd(mkReq({ status: 500, body: 'ой' }, { status: 200, body: JSON.stringify({ tag_name: 'v1.16.1' }) })).check());
+  ok('updates: теги упали (HTTP 500) → релизовый fallback срабатывает',
+    fallbackRel.latest === '1.16.1' && fallbackRel.hasUpdate === false);
+  const emptyAll = await step('updates: мок пустые теги + битый релиз', mkUpd(mkReq({ status: 200, body: '[]' }, { status: 200, body: 'не json релиза' })).check());
+  ok('updates: пустые теги + мусорный релиз → {error}, бот не падает', Boolean(emptyAll.error));
+  const limit = await mkUpd(mkReq({ status: 403, body: '{}' }, { status: 403, body: '{}' })).check();
+  ok('updates: 403 rate-limit на обоих источниках → человеческая формулировка, без сырого кода',
     Boolean(limit.error) && /лимит/i.test(limit.error) && !/403/.test(limit.error));
-  const net = await mkUpd(async () => { throw new Error('getaddrinfo ENOTFOUND api.github.com'); }).check();
-  ok('updates: чек — сеть упала → человеческая формулировка, без сырого errno',
+  const netErr = new Error('getaddrinfo ENOTFOUND api.github.com');
+  const net = await mkUpd(mkReq(netErr, netErr)).check();
+  ok('updates: сеть упала → человеческая формулировка, без сырого errno',
     Boolean(net.error) && /недоступен/i.test(net.error) && !/ENOTFOUND/.test(net.error));
 
+  // пагинация: link-rel=next — вторая страница тегов учитывается
+  const paged = await step('updates: мок пагинации тегов', mkUpd(async (url) => {
+    if (String(url).includes('page=2')) return { status: 200, body: tagsBody(['v1.16.1']) };
+    return { status: 200, body: tagsBody(['v1.16.0']), headers: { link: '<https://api.github.com/repos/Nanachi-meow/local-and-server-twitch-bot/tags?page=2>; rel="next"' } };
+  }).check());
+  ok('updates: link-next — вторая страница тегов учитывается (v1.16.1 приехала со страницы 2)', paged.latest === '1.16.1');
+
   // state-срез: панель рисует бейдж/тост/статус из него
-  const withState = mkUpd(async () => ({ status: 200, body: JSON.stringify({ tag_name: 'v2.0.0' }) }), { isEnabled: () => false });
+  const withState = mkUpd(mkReq({ status: 200, body: tagsBody(['v2.0.0']) }, null), { isEnabled: () => false });
   await step('updates: прогон перед срезом', withState.check());
   const slice = withState.state();
   ok('updates: state-срез сформирован полностью (enabled=false из коробки)',
