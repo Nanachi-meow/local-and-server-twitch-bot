@@ -23,7 +23,7 @@ import { ModuleWriter } from './bot/module-writer.js';
 import { McpServer } from './bot/mcp.js';
 import { randomBytes } from 'node:crypto';
 // мердж-слой секций настроек: тонкий PUT обязан сохранять неспомянутые поля (слёт настроек)
-import { mergeSongs, mergeDonaTimer, mergeDonations, mergeDonateAlerts, mergeProxy, mergeVod, mergeAgent, mergeModuleWriter, normalizeAutoShoutoutUsers, donaTimerBackupSlice, donaTimerRestorePicks } from './bot/settings-merge.js';
+import { mergeSongs, mergeDonaTimer, mergeDonations, mergeDonateAlerts, mergeProxy, mergeVod, mergeAgent, mergeModuleWriter, mergeWordOfDay, normalizeAutoShoutoutUsers, donaTimerBackupSlice, donaTimerRestorePicks } from './bot/settings-merge.js';
 import { CoreRunner, parseSubscription, parseProxyLink } from './bot/proxy-cores.js';
 import { setCoreAddress, httpRequest, probeSocksPortWithRetries } from './bot/proxy.js';
 import { loadJson, DONATIMER_FILE, botPointsBalance, CONFIG_FILE } from './store.js';
@@ -869,42 +869,11 @@ const app = {
           });
       }
     }
-    // «Слово дня»: слово выбирается само (частоты в чате), раскладка — объектами
+    // «Слово дня»: слово выбирается само (частоты в чате), раскладка — объектами.
+    // Валидация — в merge-слое, здесь только сайд-эффект (пуш в оверлей)
     if (patch.wordOfDay !== undefined && patch.wordOfDay !== null && typeof patch.wordOfDay === 'object') {
-      const a = patch.wordOfDay;
-      const cur = settings.wordOfDay ??= {};
-      if (a.enabled !== undefined) cur.enabled = Boolean(a.enabled);
-      if (a.corner !== undefined) cur.corner = ['top-left', 'top-right', 'bottom-left', 'bottom-right'].includes(a.corner) ? a.corner : 'top-right';
-      if (Array.isArray(a.objects)) {
-        const num = (v, min, max, dflt) => {
-          const n = Number(v);
-          return Number.isFinite(n) ? Math.max(min, Math.min(max, Math.round(n))) : dflt;
-        };
-        cur.objects = a.objects
-          .filter((o) => o && ['caption', 'word', 'count', 'backdrop', 'image'].includes(o.type))
-          .slice(0, 20)
-          .map((o) => ({
-            id: String(o.id || '').slice(0, 40),
-            type: o.type,
-            x: num(o.x, -500, 2500, 0),
-            y: num(o.y, -500, 2500, 0),
-            w: num(o.w, 20, 2500, 300),
-            h: num(o.h, 20, 2500, 120),
-            opacity: num(o.opacity, 0, 100, 100),
-            z: num(o.z, 0, 30, 1),
-            image: String(o.image || '').replace(/[\\/]/g, '').slice(0, 120),
-            color: String(o.color || '').slice(0, 20),
-            text: String(o.text || '').slice(0, 60),
-            borderColor: String(o.borderColor || '').slice(0, 20),
-            borderWidth: num(o.borderWidth, 0, 12, 0),
-            radius: num(o.radius, 0, 120, 0),
-            rotate: num(o.rotate, -15, 15, 0),
-            fontSize: num(o.fontSize, 10, 60, 22),
-            fontFamily: String(o.fontFamily || '').slice(0, 80),
-            visible: o.visible !== false,
-          }));
-      }
-      try { overlay.push({ kind: 'wordofday', ...processor.wodState(), objects: cur.objects ?? [] }); } catch {}
+      mergeWordOfDay(settings.wordOfDay ??= {}, patch.wordOfDay);
+      try { overlay.push({ kind: 'wordofday', ...processor.wodState(), objects: settings.wordOfDay.objects ?? [] }); } catch {}
     }
     // ⏱ таймер донатона: настройки + токены источников (мульти)
     if (patch.donaTimer !== undefined && patch.donaTimer !== null && typeof patch.donaTimer === 'object') {

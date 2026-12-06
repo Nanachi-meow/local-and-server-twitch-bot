@@ -231,6 +231,47 @@ export function mergeDonateAlerts(cur, a) {
   if (Array.isArray(a.presets)) cur.presets = sanitizePresetsList(a.presets);
 }
 
+/** 📖 «Слово дня»: тумблер/угол/раскладка + игнор-листы. Была жива инлайном в
+ *  index.js (исторически, до появления слоя) — приведена к контракту соседей:
+ *  чистое присвоение здесь, сайд-эффект (push в оверлей) остаётся в index.js.
+ *  Игнор-листы хранятся строками «как введено» (потолок 500 симв., как у
+ *  чат-виджета); в чистые списки их разбирает events.js (wodIgnoreSet). */
+export function mergeWordOfDay(cur, a) {
+  if (a.enabled !== undefined) cur.enabled = Boolean(a.enabled);
+  if (a.corner !== undefined) cur.corner = ['top-left', 'top-right', 'bottom-left', 'bottom-right'].includes(a.corner) ? a.corner : 'top-right';
+  if (a.ignoredUsers !== undefined) cur.ignoredUsers = String(a.ignoredUsers).slice(0, 500);
+  if (a.ignoredWords !== undefined) cur.ignoredWords = String(a.ignoredWords).slice(0, 500);
+  if (Array.isArray(a.objects)) {
+    const num = (v, min, max, dflt) => {
+      const n = Number(v);
+      return Number.isFinite(n) ? Math.max(min, Math.min(max, Math.round(n))) : dflt;
+    };
+    cur.objects = a.objects
+      .filter((o) => o && ['caption', 'word', 'count', 'backdrop', 'image'].includes(o.type))
+      .slice(0, 20)
+      .map((o) => ({
+        id: String(o.id || '').slice(0, 40),
+        type: o.type,
+        x: num(o.x, -500, 2500, 0),
+        y: num(o.y, -500, 2500, 0),
+        w: num(o.w, 20, 2500, 300),
+        h: num(o.h, 20, 2500, 120),
+        opacity: num(o.opacity, 0, 100, 100),
+        z: num(o.z, 0, 30, 1),
+        image: String(o.image || '').replace(/[\\/]/g, '').slice(0, 120),
+        color: String(o.color || '').slice(0, 20),
+        text: String(o.text || '').slice(0, 60),
+        borderColor: String(o.borderColor || '').slice(0, 20),
+        borderWidth: num(o.borderWidth, 0, 12, 0),
+        radius: num(o.radius, 0, 120, 0),
+        rotate: num(o.rotate, -15, 15, 0),
+        fontSize: num(o.fontSize, 10, 60, 22),
+        fontFamily: String(o.fontFamily || '').slice(0, 80),
+        visible: o.visible !== false,
+      }));
+  }
+}
+
 /** 🔌 прокси: http/socks5/ядра/MTProto. */
 export function mergeProxy(cur, a) {
   if (a.enabled !== undefined) cur.enabled = Boolean(a.enabled);

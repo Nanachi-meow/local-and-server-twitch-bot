@@ -16,6 +16,19 @@ const TEST_VARS = {
 };
 
 /**
+ * Игнор-лист «Слова дня» в Set: trim → lowercase → split по запятой/точке-
+ * с-запятой → непустые. stripAt (для ников): «@ник» = «ник».
+ * Слова сравниваются ровно с токенами чата (\p{L}\p{N}{2,} из lowercased текста).
+ */
+export function wodIgnoreSet(raw, stripAt = false) {
+  return new Set(String(raw ?? '')
+    .split(/[,;]/)
+    .map((s) => s.trim().toLowerCase())
+    .map((s) => (stripAt ? s.replace(/^@+/, '') : s))
+    .filter(Boolean));
+};
+
+/**
  * Обработка входящих EventSub-событий: чат, уведомления (сабы/рейды), фоллоу.
  * Мультиканальная: каждое событие несёт broadcaster_user_id — реакция уходит в тот же канал.
  */
@@ -160,13 +173,19 @@ export class EventProcessor {
   /**
    * Считаем слова каждого сообщения. «Слово дня» = самое частое за сегодня:
    * как только другое слово обгоняет текущее — виджет переключается на него.
-   * Команды (сообщения с «!») и слова самого бота не считаются.
+   * Команды (сообщения с «!»), сообщения бота и игнор-листы (ники/слова) не считаются.
+   * Игнор действует только на новые сообщения: уже накопленные частоты не вычищаем.
    */
   _trackWordOfDay(text, login) {
     const cfg = this.settings?.wordOfDay;
     if (!cfg?.enabled) return;
     if (!text || String(text).startsWith('!')) return;
     if (login && login === this.auth?.tokens?.login) return;
+    // фильтр ДО накопления stats: юзер из ignoredUsers — сообщение целиком мимо
+    const ignoredUsers = wodIgnoreSet(cfg.ignoredUsers, true);
+    const loginNorm = String(login ?? '').trim().toLowerCase().replace(/^@+/, '');
+    if (loginNorm && ignoredUsers.size && ignoredUsers.has(loginNorm)) return;
+    const ignoredWords = wodIgnoreSet(cfg.ignoredWords);
 
     const today = new Date().toISOString().slice(0, 10);
     if (this._wod.date !== today) {
@@ -177,6 +196,7 @@ export class EventProcessor {
     const words = String(text).toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) ?? [];
     let changed = false;
     for (const w of words) {
+      if (ignoredWords.size && ignoredWords.has(w)) continue;
       this._wod.stats[w] = (this._wod.stats[w] || 0) + 1;
       changed = true;
       // обгон по частоте → смена «слова дня»

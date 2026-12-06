@@ -1918,6 +1918,8 @@ function wodNorm(raw) {
     enabled: Boolean(c.enabled),
     corner: ['top-left', 'top-right', 'bottom-left', 'bottom-right'].includes(c.corner) ? c.corner : 'top-right',
     objects,
+    ignoredUsers: String(c.ignoredUsers ?? ''),
+    ignoredWords: String(c.ignoredWords ?? ''),
   };
 }
 
@@ -2242,7 +2244,7 @@ $('#wod-enabled').addEventListener('change', async () => {
 
 $('#wod-save').addEventListener('click', async () => {
   try {
-    await putSettings({ wordOfDay: { enabled: $('#wod-enabled').checked, corner: $('#wod-corner').value, objects: wodEd.objects } });
+    await putSettings({ wordOfDay: { enabled: $('#wod-enabled').checked, corner: $('#wod-corner').value, objects: wodEd.objects, ignoredUsers: $('#wod-ignored-users').value.trim(), ignoredWords: $('#wod-ignored-words').value.trim() } });
     editorDirtyOff('wod'); // черновик стал сохранением (№16)
     toast('«Слово дня» сохранено ✅');
     loadWordOfDayCurrent();
@@ -2268,6 +2270,8 @@ async function loadWordOfDay() {
   wodEd.corner = n.corner;
   $('#wod-enabled').checked = wodEd.enabled;
   $('#wod-corner').value = wodEd.corner;
+  $('#wod-ignored-users').value = n.ignoredUsers;
+  $('#wod-ignored-words').value = n.ignoredWords;
   await loadWordOfDayCurrent();
   // wodK() = 1 и размеры зоны фиксированы: скрытая секция не искажает превью —
   // рендерим сразу (как делал самописный редактор)

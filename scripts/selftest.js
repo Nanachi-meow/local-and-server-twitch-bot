@@ -718,6 +718,61 @@ const reset = processorWod.resetWordOfDay();
 ok('слово дня: сброс обнуляет', reset.word === '' && reset.count === 0);
 overlaySo.clients.clear();
 
+// ---------- «Слово дня»: игнор-листы (ники и слова не участвуют в гонке) ----------
+const { wodIgnoreSet } = await import('../src/bot/events.js');
+{
+  const s = wodIgnoreSet('@Ник, Другой; третий', true);
+  ok('слово дня: санитизация ников «@Ник, Другой; третий» → 3 чистых логина lowercased',
+    s.size === 3 && s.has('ник') && s.has('другой') && s.has('третий'));
+  ok('слово дня: санитизация слов — trim + lowercase, пустые отброшены',
+    wodIgnoreSet('  кек ,  ; ЛОЛ;; ', false).size === 2 && wodIgnoreSet('  кек ,  ; ЛОЛ;; ', false).has('лол'));
+  ok('слово дня: пустой список игноров → без фильтра', wodIgnoreSet('', true).size === 0 && wodIgnoreSet(undefined, false).size === 0);
+}
+
+const processorWod2 = new EventProcessor({
+  helix: fakeHelixSo, auth: fakeAuth, logs, settings: wodSettings, state: { counters: {} },
+  channels: registry,
+  wodFile: path.join(process.env.BOT_DATA_DIR, 'wordofday-ign-test.json'),
+});
+processorWod2._wod = { date: new Date().toISOString().slice(0, 10), stats: {}, word: '', count: 0 };
+
+// сообщение от ignored-юзера не считается вообще: ни одно слово не попадает в stats,
+// слово дня не может смениться (даже если бы обгоняло)
+wodSettings.wordOfDay.ignoredUsers = '@Спамер, Другой';
+await processorWod2.onChatMessage({ broadcaster_user_id: '200', chatter_user_id: 'q1', chatter_user_login: 'спамер', chatter_user_name: 'S', message: { text: 'зебра зебра зебра' } });
+await processorWod2.onChatMessage({ broadcaster_user_id: '200', chatter_user_id: 'q2', chatter_user_login: 'ДРУГОЙ', chatter_user_name: 'D', message: { text: 'зебра' } });
+ok('слово дня: сообщение ignored-юзера не попадает в stats', Object.keys(processorWod2._wod.stats).length === 0);
+ok('слово дня: ignored-юзер не может сменить слово', processorWod2.wodState().word === '' && processorWod2.wodState().count === 0);
+wodSettings.wordOfDay.ignoredUsers = '';
+
+// слово-токен из ignoredWords не считается, соседние в том же сообщении — считаются
+wodSettings.wordOfDay.ignoredWords = 'кот';
+await processorWod2.onChatMessage({ broadcaster_user_id: '200', chatter_user_id: 'w1', chatter_user_login: 'girl', chatter_user_name: 'Girl', message: { text: 'кот пёс кот' } });
+ok('слово дня: ignored-слово не считается, соседнее — считается',
+  processorWod2._wod.stats['кот'] === undefined && processorWod2._wod.stats['пёс'] === 1 && processorWod2.wodState().word === 'пёс');
+wodSettings.wordOfDay.ignoredWords = '';
+await processorWod2.onChatMessage({ broadcaster_user_id: '200', chatter_user_id: 'w1b', chatter_user_login: 'girl', chatter_user_name: 'Girl', message: { text: 'мышь' } });
+ok('слово дня: дефолты/пустые строки игноров → без фильтра, слова считаются',
+  processorWod2._wod.stats['мышь'] === 1);
+
+// 存量: уже накопленное ДО включения игнора остаётся в stats (задним числом не вычищаем)
+await processorWod2.onChatMessage({ broadcaster_user_id: '200', chatter_user_id: 'w2', chatter_user_login: 'boy', chatter_user_name: 'Boy', message: { text: 'кот кот' } });
+ok('слово дня: накопленное до включения игнора живёт в stats', processorWod2._wod.stats['кот'] === 2 && processorWod2.wodState().word === 'кот' && processorWod2.wodState().count === 2);
+wodSettings.wordOfDay.ignoredUsers = 'boy'; // теперь его сообщения — мимо
+await processorWod2.onChatMessage({ broadcaster_user_id: '200', chatter_user_id: 'w3', chatter_user_login: 'boy', chatter_user_name: 'Boy', message: { text: 'кот' } });
+ok('слово дня: после включения игнора новые сообщения юзера не растят stats', processorWod2._wod.stats['кот'] === 2);
+wodSettings.wordOfDay.ignoredUsers = '';
+
+// обгон (смена слова дня) работает с фильтрами на месте
+wodSettings.wordOfDay.ignoredWords = 'кот, зебра';
+await processorWod2.onChatMessage({ broadcaster_user_id: '200', chatter_user_id: 'w4', chatter_user_login: 'girl', chatter_user_name: 'Girl', message: { text: 'пёс' } });
+ok('слово дня: равенство не сменяет слово (кот 2 = пёс 2)', processorWod2.wodState().word === 'кот');
+await processorWod2.onChatMessage({ broadcaster_user_id: '200', chatter_user_id: 'w5', chatter_user_login: 'girl', chatter_user_name: 'Girl', message: { text: 'пёс' } });
+ok('слово дня: обгон с фильтрами — слово меняется', processorWod2.wodState().word === 'пёс' && processorWod2.wodState().count === 3);
+ok('слово дня: фильтр не вычистил чужой счётчик', processorWod2._wod.stats['кот'] === 2);
+wodSettings.wordOfDay.ignoredWords = '';
+
+
 // ---------- автозакреп ----------
 const sentPin = [];
 const pinCalls = [];
@@ -2865,7 +2920,7 @@ ok('obs: ошибка переключения подсказывает дост
   // ТЕГА, null, и форма оставалась пустой при живых настройках; «Сохранить» уносил
   // пустоту на сервер. Эти тесты держат контракт: тощий патч НЕ убивает соседние поля,
   // юзерские значения НЕ сбрасываются дефолтами, ЧС и пауза ведут себя предсказуемо.
-  const { mergeSongs, mergeDonaTimer, mergeDonations, mergeDonateAlerts, mergeProxy, mergeVod, normalizeAutoShoutoutUsers, donaTimerBackupSlice, donaTimerRestorePicks, donaTimerSectionValid } = await import('../src/bot/settings-merge.js');
+  const { mergeSongs, mergeDonaTimer, mergeDonations, mergeDonateAlerts, mergeProxy, mergeVod, mergeWordOfDay, normalizeAutoShoutoutUsers, donaTimerBackupSlice, donaTimerRestorePicks, donaTimerSectionValid } = await import('../src/bot/settings-merge.js');
   const { SETTINGS_FILE, saveJson } = await import('../src/store.js');
   const { loadSettings } = await import('../src/bot/commands.js');
 
@@ -2888,6 +2943,21 @@ ok('obs: ошибка переключения подсказывает дост
   mergeSongs(mgCur, { enabled: false }); // второй тонкий патч подряд
   ok('слёт музыки: повторный тонкий патч {enabled} не портит секцию',
     mgCur.enabled === false && mgCur.volume === 50 && mgCur.allowUsers[0] === 'krolik_nya');
+
+  // «Слово дня»: тощий патч игноров не трогает соседние поля (контракт слоя)
+  const mgWodCur = { enabled: true, corner: 'top-left', objects: [{ id: 'word-0', type: 'word', x: 20, y: 46, w: 300, h: 52 }], ignoredUsers: 'старыйНик', ignoredWords: 'старое' };
+  mergeWordOfDay(mgWodCur, { ignoredUsers: '@Ник, Другой; третий' });
+  ok('слёт слова дня: патч ignoredUsers не трогает соседей',
+    mgWodCur.ignoredUsers === '@Ник, Другой; третий' && mgWodCur.ignoredWords === 'старое' && mgWodCur.enabled === true && mgWodCur.corner === 'top-left');
+  mergeWordOfDay(mgWodCur, { enabled: false, corner: 'мусор' });
+  ok('слёт слова дня: мусорный угол → дефолт top-right, тумблер применяется',
+    mgWodCur.corner === 'top-right' && mgWodCur.enabled === false && mgWodCur.ignoredUsers === '@Ник, Другой; третий');
+  mergeWordOfDay(mgWodCur, { ignoredWords: '' });
+  ok('слёт слова дня: осознанная очистка строки игнора сохраняется (не подменяется дефолтом)',
+    mgWodCur.ignoredWords === '' && mgWodCur.ignoredUsers === '@Ник, Другой; третий');
+  mergeWordOfDay(mgWodCur, { objects: [{ type: 'word', id: 'w1', x: 5, y: 5.9, w: 99999, h: -3, opacity: 500, z: 99 }], ignoredUsers: 42 });
+  ok('слёт слова дня: объекты клампятся, числа вместо строки не роняют мерж',
+    mgWodCur.objects.length === 1 && mgWodCur.objects[0].x === 5 && mgWodCur.objects[0].y === 6 && mgWodCur.objects[0].w === 2500 && mgWodCur.objects[0].h === 20 && mgWodCur.objects[0].opacity === 100 && mgWodCur.objects[0].z === 30 && mgWodCur.ignoredUsers === '42');
 
   // 2) имя команды: конфликт уходит в warnings, занятое не применяется
   const mgWarnCur = { commandName: 'ср' };

@@ -816,6 +816,11 @@
             <button class="act ghost" id="wod-widget-reset" title="вернуть дефолтную раскладку">↺ Дефолт</button>
           </div>
           <input type="file" id="wod-image-file" class="hidden" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml" />
+          <div class="evcard" style="margin-top:10px">
+            <label>игнорируемые ники (через запятую) <input type="text" id="wod-ignored-users" class="wide" placeholder="nightbot, streamelements" /></label>
+            <label>игнорируемые слова (через запятую) <input type="text" id="wod-ignored-words" class="wide" placeholder="кек, лол" /></label>
+            <p class="hint">не учитывать сообщения этих юзеров / эти слова в гонке за слово дня; счётчики до включения игнора не вычищаются</p>
+          </div>
           <div id="wod-stage"></div>
           <div class="evcard" style="margin-top:10px">
             <div class="chips" id="wod-objects"></div>
