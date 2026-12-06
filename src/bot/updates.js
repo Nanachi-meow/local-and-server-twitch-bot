@@ -5,9 +5,11 @@
 //   1) GET /tags (per_page=100, максимум 2 страницы по link-next) → максимум по semver;
 //   2) GET /releases/latest — второй шанс, если теги пусты/битые.
 // Сравнивает с package.json. АВТОСКАЧИВАНИЯ НЕТ и не будет: панель только подсказывает,
-// обновление — всегда руками через update.bat. Из коробки ВЫКЛЮЧЕНО: автопериод
-// (первый чек через минуту после старта, дальше раз в сутки) взводится только
-// тумблером settings.updates.enabled; ручной чек (экшен updatecheck) доступен всегда.
+// обновление — всегда руками через update.bat. Стартовый чек взводится при каждом
+// запуске бота БЕЗУСЛОВНО (тихий, unref, через 25с после бута — EventSub приоритетнее);
+// тумблер settings.updates.enabled добавляет лишь суточный автопериод (первый —
+// через 24ч после стартового, стартовый уже всё покрыл). Ручной чек (экшен
+// updatecheck) доступен всегда, даже при выключенном тумблере.
 // Результат живёт в памяти — рестарт просто проверит заново. Сеть — только httpRequest
 // из proxy.js (честно через settings.proxy, если включён, с таймаутом).
 
@@ -17,8 +19,8 @@ import { httpRequest } from './proxy.js';
 export const TAGS_URL = 'https://api.github.com/repos/Nanachi-meow/local-and-server-twitch-bot/tags';
 /** Fallback-дубль: релизный объект «latest» (может снова заработать, вдруг заживут). */
 export const RELEASES_URL = 'https://api.github.com/repos/Nanachi-meow/local-and-server-twitch-bot/releases/latest';
-export const CHECK_PERIOD_MS = 24 * 60 * 60 * 1000; // автопроверка — раз в сутки
-export const FIRST_CHECK_DELAY_MS = 60_000; // первый чек — через минуту после старта
+export const CHECK_PERIOD_MS = 24 * 60 * 60 * 1000; // суточный автопериод (по тумблеру)
+export const STARTUP_CHECK_DELAY_MS = 25_000; // стартовый чек — ALWAYS при запуске, через 25с (не мешать буту)
 /** Подсказка рядом с любым «есть обновление»: как именно обновляться. */
 export const UPDATE_HINT = 'обновись через update.bat вручную (автоскачивания в боте нет)';
 
@@ -93,19 +95,34 @@ export class UpdateCheck {
     this._cancel = cancel;
     this._diagWarn = diagWarn;
     this._now = now;
-    this._timer = null;      // unref-таймер автопериода (только при enabled=true)
+    this._timer = null;      // unref-таймер суточного автопериода (только при enabled=true)
+    this._startupTimer = null; // unref-таймер стартового чека (всегда при запуске бота)
     this._inFlight = false;  // повторный чек не дёргает GitHub параллельно
     this._warnDay = null;    // сутки последнего диагностического warn (один на день)
     this._res = { current: this.current, latest: null, hasUpdate: false, lastCheckAt: null, lastError: null };
   }
 
-  /** Взвести автопериод по текущему тумблеру (вызывается при старте и пересейве настроек). */
+  /** Взвести суточный автопериод по текущему тумблеру: enabled=true — первый чек
+   *  через 24ч (стартовый при запуске уже отработал); false — погасить суточный. */
   apply() {
     if (this._isEnabled()) {
-      this._arm(FIRST_CHECK_DELAY_MS);
+      this._arm(CHECK_PERIOD_MS);
       return;
     }
-    this.stop();
+    this.stopDaily();
+  }
+
+  /** Стартовый чек: взводится при каждом запуске бота ВСЕГДА, без гейта тумблера.
+   *  Задержка ~25с — буту (EventSub/подписки) важнее; unref не держит выход;
+   *  прогон тихий ({auto:true}): фейл молчит одним warn в diag per сутки. */
+  armStartupCheck(delayMs = STARTUP_CHECK_DELAY_MS) {
+    if (this._startupTimer) return;
+    const handle = this._schedule(() => {
+      this._startupTimer = null;
+      void this.check({ auto: true }).catch(() => {});
+    }, delayMs);
+    if (handle && typeof handle.unref === 'function') handle.unref();
+    this._startupTimer = handle ?? true;
   }
 
   _arm(delayMs) {
@@ -119,11 +136,19 @@ export class UpdateCheck {
     this._timer = handle ?? true;
   }
 
-  /** Погасить автопериод (выключенный тумблер, рестарт бота). */
-  stop() {
+  /** Погасить суточный автопериод (тумблер выключили) — стартовый чек не трогаем. */
+  stopDaily() {
     if (!this._timer) return;
     try { this._cancel(this._timer); } catch { /* мусорный хендл не роняет бот */ }
     this._timer = null;
+  }
+
+  /** Погасить всё: суточный автопериод и стартовый чек (остановка бота). */
+  stop() {
+    this.stopDaily();
+    if (!this._startupTimer) return;
+    try { this._cancel(this._startupTimer); } catch { /* мусорный хендл не роняет бот */ }
+    this._startupTimer = null;
   }
 
   /**

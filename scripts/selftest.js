@@ -4678,7 +4678,7 @@ ${fence}`;
 
 // ---- 26. 📣 уведомления об обновлениях (src/bot/updates.js): semver, моки GitHub, автопериод ----
 {
-  const { parseVersionTag, compareSemver, UpdateCheck, FIRST_CHECK_DELAY_MS } = await import('../src/bot/updates.js');
+  const { parseVersionTag, compareSemver, UpdateCheck, STARTUP_CHECK_DELAY_MS, CHECK_PERIOD_MS } = await import('../src/bot/updates.js');
   const { mergeUpdates } = await import('../src/bot/settings-merge.js');
 
   ok('updates: тег с v-префиксом → чистая версия', parseVersionTag('v1.16.1') === '1.16.1');
@@ -4738,23 +4738,29 @@ ${fence}`;
     slice.enabled === false && slice.current === '1.16.1' && slice.latest === '2.0.0'
     && slice.hasUpdate === true && typeof slice.lastCheckAt === 'number' && slice.lastError === null);
 
-  // автопериод: шпион на таймере — при выключенном тумблере не заводится вообще
-  const timers = [];
-  const spySchedule = (fn, ms) => { timers.push(ms); return { unref() {} }; };
-  const canceled = [];
-  const mkSchedulable = (enabled) => new UpdateCheck({
+  // таймеры-шпионы: стартовый чек — ВСЕГДА (без гейта тумблера), суточный автопериод — по тумблеру
+  const mkSchedulable = (enabled, timers, canceled) => new UpdateCheck({
     current: '1.16.1',
     isEnabled: () => enabled,
-    request: async () => ({ status: 200, body: JSON.stringify({ tag_name: 'v1.16.1' }) }),
-    schedule: spySchedule,
+    request: async () => ({ status: 200, body: '[]' }),
+    schedule: (fn, ms) => { timers.push(ms); return { unref() {} }; },
     cancel: (h) => canceled.push(h),
   });
-  mkSchedulable(false).apply();
-  const onUpd = mkSchedulable(true);
+  const offTimers = [];
+  const offCanceled = [];
+  const offUpd = mkSchedulable(false, offTimers, offCanceled);
+  offUpd.armStartupCheck();
+  offUpd.apply(); // суточного при enabled=false быть не должно
+  ok('updates: стартовый чек взводится при enabled=false (~25с), суточный автопериод НЕ заводится',
+    offTimers.length === 1 && offTimers[0] === STARTUP_CHECK_DELAY_MS);
+  const onTimers = [];
+  const onCanceled = [];
+  const onUpd = mkSchedulable(true, onTimers, onCanceled);
+  onUpd.armStartupCheck();
   onUpd.apply();
   onUpd.stop();
-  ok('updates: автопериод НЕ заводится при enabled=false; при enabled=true первый чек через минуту, stop гасит',
-    timers.length === 1 && timers[0] === FIRST_CHECK_DELAY_MS && canceled.length === 1);
+  ok('updates: при enabled=true суточный период взводится со сдвигом 24ч после стартового; stop гасит оба таймера',
+    onTimers.length === 2 && onTimers[1] === CHECK_PERIOD_MS && onCanceled.length === 2);
 
   // автофейл молчит в диагностике: один warn per сутки, state это помнит
   let warns = 0;

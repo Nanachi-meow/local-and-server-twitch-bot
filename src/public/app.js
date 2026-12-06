@@ -1342,7 +1342,9 @@ async function loadUpdSettings() {
 function renderUpdStatus(up) {
   const el = $('#upd-status');
   if (!el || !up) return;
-  const bits = [up.enabled ? 'автопроверка раз в сутки включена' : 'автопроверка выключена'];
+  const bits = [up.enabled
+    ? 'стартовый чек при запуске + суточная проверка включена'
+    : 'при запуске бот проверяет всегда; суточная доп. проверка выключена'];
   if (up.lastCheckAt) bits.push(`последняя проверка: ${new Date(up.lastCheckAt).toLocaleString('ru-RU')}`);
   if (up.hasUpdate) bits.push(`вышла v${up.latest}`);
   else if (up.current) bits.push(`у тебя v${up.current}`);
@@ -1354,8 +1356,8 @@ $('#upd-save').addEventListener('click', async () => {
   try {
     await putSettings({ updates: { enabled: $('#upd-enabled').checked } });
     toast($('#upd-enabled').checked
-      ? 'Автопроверка обновлений включена — первый чек через минуту ✅'
-      : 'Автопроверка обновлений выключена ✅ (кнопка «Проверить сейчас» работает всегда)');
+      ? 'Суточная доп. проверка включена — первый суточный чек через 24ч ✅ (при запуске бот проверяет всегда)'
+      : 'Суточная доп. проверка выключена ✅ — стартовый чек при запуске работает всегда');
   } catch (e) { toast(e.message, true); }
 });
 

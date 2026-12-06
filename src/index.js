@@ -223,20 +223,23 @@ if (settings.vod?.enabled) {
 const quotes = new QuotesManager({ logs }); // цитаты канала: data/quotes.json, без таймеров
 commands.setQuotes(quotes);
 
-// 📣 проверка обновлений: последний релиз GitHub против package.json. Ничего не
+// 📣 проверка обновлений: теги GitHub против package.json. Ничего не
 // качает — только подсказка «вышла новая версия» (обновление всегда через update.bat
-// вручную). Из коробки ВЫКЛЮЧЕНО: автопериод взводится тумблером в Настройках;
-// ручной чек (экшен updatecheck) не зависит от тумблера. Сеть — httpRequest с
-// честным settings.proxy; фейл не роняет бот (один warn в diag per сутки).
+// вручную). СТАРТОВЫЙ ЧЕК — при каждом запуске бота ВСЕГДА (без гейта тумблера):
+// тихий, через 25с после бута, unref; фейл молчит одним warn в diag per сутки.
+// Тумблер добавляет лишь суточный автопериод (первый — через 24ч после стартового).
+// Ручной чек (экшен updatecheck) не зависит от тумблера. Сеть — httpRequest с
+// честным settings.proxy; фейл не роняет бот.
 const updates = new UpdateCheck({
   current: VERSION,
   isEnabled: () => settings.updates?.enabled === true,
   request: (url, opts) => httpRequest(url, { ...opts, proxy: settings.proxy }),
   diagWarn: (message) => diagLog('warn', `📣 Проверка обновлений не удалась: ${message}`),
 });
+updates.armStartupCheck();
 if (settings.updates?.enabled) {
-  updates.apply(); // первый чек через минуту (после старта), дальше раз в сутки
-  logSystem('📣 Автопроверка обновлений включена — смотрю релизы GitHub раз в сутки', 'info');
+  updates.apply(); // суточный автопериод: первый чек через 24ч после стартового
+  logSystem('📣 Обновления: стартовый чек при запуске + суточный автопериод включён', 'info');
 }
 
 // 🤖 ИИ-агент чата + MCP-реестр инструментов: единый источник правды для внутреннего
