@@ -412,6 +412,25 @@ export function createHttpServer({ app }) {
       return;
     }
 
+    // ---------- 🤖 MCP: реестр инструментов бота (JSON-RPC 2.0, Streamable HTTP) ----------
+    // Авторизация: Bearer = settings.agent.mcpToken (генерится ботом при старте).
+    // Ответы — всегда JSON-RPC (и ошибки); уведомления (без id) — 202 без тела.
+    // Хост-гейт DNS-rebinding (выше) действует и здесь: только локальные Host.
+    if (route === '/mcp') {
+      if (req.method !== 'POST') { send(res, 405, 'method not allowed'); return; }
+      try {
+        const token = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim();
+        const body = await readJsonBody(req, 500_000);
+        const r = await app.mcp.handleRpc(body, { token });
+        if (r.status === 202) { send(res, 202, '', { 'Content-Type': 'application/json' }); return; }
+        sendJson(res, r.status, r.body);
+      } catch (e) {
+        // битое тело/JSON — честная JSON-RPC ошибка вместо пустого 500
+        sendJson(res, 400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: `parse error: ${e?.message ?? e}` } });
+      }
+      return;
+    }
+
     if (route === '/api/logs' && req.method === 'GET') {
       const chatAfter = Number(u.searchParams.get('chat') || 0) || 0;
       const eventsAfter = Number(u.searchParams.get('events') || 0) || 0;

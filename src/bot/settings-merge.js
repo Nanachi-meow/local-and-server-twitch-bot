@@ -204,3 +204,40 @@ export function mergeVod(cur, a) {
   if (a.clientId !== undefined) cur.clientId = String(a.clientId).trim().slice(0, 300);
   if (a.clientSecret !== undefined && String(a.clientSecret ?? '') !== '') cur.clientSecret = String(a.clientSecret).trim().slice(0, 300);
 }
+
+/** 🤖 ИИ-агент чата: провайдер/ключ/триггеры/круг/кулдаун.
+ *  НЕ принимаются из панели: счётчики (tokensTotal/tokensStream/requestsTotal —
+ *  рантайм) и mcpToken (генерит бот сам; отдаётся только через GET /api/settings).
+ *  Триггер-слова — строка с запятыми, хранится как есть. */
+export function mergeAgent(cur, a) {
+  if (a.enabled !== undefined) cur.enabled = Boolean(a.enabled);
+  if (a.provider !== undefined) {
+    if (['openai', 'deepseek', 'qwen', 'grok', 'gemini', 'custom'].includes(a.provider)) {
+      cur.provider = a.provider;
+    }
+  }
+  if (a.apiKey !== undefined) cur.apiKey = String(a.apiKey ?? '').trim().slice(0, 300);
+  if (a.model !== undefined) cur.model = String(a.model ?? '').trim().slice(0, 100);
+  if (a.baseUrl !== undefined) cur.baseUrl = String(a.baseUrl ?? '').trim().slice(0, 300);
+  if (a.triggerWord !== undefined) {
+    const w = String(a.triggerWord ?? '').toLowerCase().slice(0, 200);
+    if (w.trim()) cur.triggerWord = w; // пустой список слов = фича не сработает — честно сохраняем решение юзера
+  }
+  if (a.moderation !== undefined) cur.moderation = Boolean(a.moderation);
+  if (a.users !== undefined && a.users !== null && typeof a.users === 'object') {
+    const u = a.users;
+    cur.users ??= { streamer: true, mods: false, vips: false, all: false, list: [] };
+    if (u.streamer !== undefined) cur.users.streamer = Boolean(u.streamer);
+    if (u.mods !== undefined) cur.users.mods = Boolean(u.mods);
+    if (u.vips !== undefined) cur.users.vips = Boolean(u.vips);
+    if (u.all !== undefined) cur.users.all = Boolean(u.all);
+    if (Array.isArray(u.list)) {
+      cur.users.list = [...new Set(u.list
+        .map((x) => String(x ?? '').trim().toLowerCase().replace(/^@/, '').slice(0, 40))
+        .filter(Boolean))]
+        .slice(0, 50);
+    }
+  }
+  if (a.cooldownSec !== undefined) cur.cooldownSec = Math.max(0, Math.min(3600, Math.round(Number(a.cooldownSec) || 0)));
+  if (a.maxTokens !== undefined) cur.maxTokens = Math.max(64, Math.min(8192, Math.round(Number(a.maxTokens) || 1024)));
+}

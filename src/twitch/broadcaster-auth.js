@@ -8,12 +8,18 @@ import { BROADCASTER_TOKENS_FILE, loadJson, saveJson } from '../store.js';
  *  channel:read:redemptions — видеть списания наград канала (EventSub channel points).
  *  user:read:chat — читать чат (базовый скоуп чтения от имени зрителя).
  *  moderator:read:moderators — список модераторов канала для !модеры.
+ *  channel:manage:channel — 🤖 агент: смена категории/названия (PATCH /channels).
+ *  clip:edit — 🤖 агент: создание клипов (POST /clips).
+ *  channel:manage:broadcast — 🤖 агент: стрим-маркеры (POST /streams/markers).
  */
 export const BROADCASTER_SCOPES = [
   'channel:read:redemptions',
   'channel:manage:redemptions', // отмена списания — возврат баллов зрителю при отказе заказа
   'user:read:chat',
   'moderator:read:moderators',
+  'channel:manage:channel',
+  'clip:edit',
+  'channel:manage:broadcast',
 ];
 
 const ID_URL = 'https://id.twitch.tv';

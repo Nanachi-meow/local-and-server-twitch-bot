@@ -7,6 +7,7 @@ import { overlay } from './alerts.js';
 import { THEME_DEFAULTS } from './chatwidget.js';
 import { fetchChannelPointsBalance } from '../twitch/gql.js';
 import { channelRewards, formatRewardsList, redeemBotPoints } from './botredeem.js';
+import { AGENT_DEFAULTS } from './agent.js';
 
 export const LEVELS = { everyone: 0, sub: 1, vip: 2, mod: 3, broadcaster: 4 };
 
@@ -1356,6 +1357,21 @@ export function loadSettings() {
       };
       p.core = { binaryPath: '', subUrl: '', subLink: '', subName: '', ...(stored.proxy?.core ?? {}) };
       return p;
+    })(),
+    // 🤖 ИИ-агент чата (этап 1: серверное ядро; UI — следующий этап). Из коробки
+    // ВЫКЛЮЧЕН и без ключа: фича мертва, пока не включат тумблер и не вставят ключ.
+    // Счётчики (tokens*/requests*) — рантайм-данные, панелью не пишутся; mcpToken
+    // генерит бот при старте (внешние MCP-клиенты), панель его не перезапишет.
+    agent: (() => {
+      const a = { ...AGENT_DEFAULTS, ...(stored.agent ?? {}) };
+      a.users = {
+        ...AGENT_DEFAULTS.users,
+        ...(stored.agent?.users ?? {}),
+        list: Array.isArray(stored.agent?.users?.list)
+          ? stored.agent.users.list.map((u) => String(u ?? '').toLowerCase())
+          : [],
+      };
+      return a;
     })(),
   };
 }

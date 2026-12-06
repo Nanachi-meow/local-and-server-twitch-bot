@@ -16,8 +16,13 @@ import { DonaTimer } from './bot/donatimer.js';
 import { DonateAlerts } from './bot/donatealerts.js';
 import { ChatWidget, normalizeTheme } from './bot/chatwidget.js';
 import { VodAutoSave } from './bot/vod.js';
+// 🤖 ИИ-агент чата + MCP-реестр инструментов: ассистент с доступом к функциям бота.
+// Из коробки выключен (settings.agent.enabled=false) — бот не зовёт ни ИИ, ни /mcp.
+import { ChatAgent, AgentJournal, buildAgentTools } from './bot/agent.js';
+import { McpServer } from './bot/mcp.js';
+import { randomBytes } from 'node:crypto';
 // мердж-слой секций настроек: тонкий PUT обязан сохранять неспомянутые поля (слёт настроек)
-import { mergeSongs, mergeDonaTimer, mergeDonations, mergeDonateAlerts, mergeProxy, mergeVod } from './bot/settings-merge.js';
+import { mergeSongs, mergeDonaTimer, mergeDonations, mergeDonateAlerts, mergeProxy, mergeVod, mergeAgent } from './bot/settings-merge.js';
 import { CoreRunner, parseSubscription, parseProxyLink } from './bot/proxy-cores.js';
 import { setCoreAddress, httpRequest, probeSocksPortWithRetries } from './bot/proxy.js';
 import { loadJson, DONATIMER_FILE, botPointsBalance, CONFIG_FILE } from './store.js';
@@ -55,6 +60,14 @@ const state = {
 const config = loadConfig();
 const settings = loadSettings();
 const port = effectivePort(config);
+
+// 🤖 MCP-токен внешних клиентов (POST /mcp, Bearer): создаём один раз при первом
+// старте. Хранится в data/settings.json (gitignored); панель этапа 2 покажет его
+// через GET /api/settings — в /api/state секрет не отдаём.
+if (!settings.agent?.mcpToken) {
+  settings.agent.mcpToken = randomBytes(24).toString('hex');
+  saveJson(SETTINGS_FILE, settings);
+}
 
 const auth = new AuthManager({ clientId: config.clientId, clientSecret: config.clientSecret });
 const helix = new Helix({ auth });
@@ -138,8 +151,10 @@ const donateAlerts = new DonateAlerts({
 });
 donaTimer.onDonation = (d) => { try { donateAlerts.handle(d); } catch { /* всё уже поймано внутри */ } };
 live.setWatcher((kind, entry) => {
-  if (kind === 'online') donaTimer.onStreamStart();
-  else if (kind === 'offline') donaTimer.onStreamEnd();
+  if (kind === 'online') {
+    donaTimer.onStreamStart();
+    agent.onStreamOnline(); // 🤖 счётчик токенов «за эфир» обнуляется на старте стрима
+  } else if (kind === 'offline') donaTimer.onStreamEnd();
 });
 // 💰 источники донатов опрашиваются с самого старта, если включён хотя бы один:
 // алерты донатов НЕ зависят от тумблера таймера (см. handleWebhook в donatimer.js).
@@ -205,6 +220,40 @@ if (settings.vod?.enabled) {
 const quotes = new QuotesManager({ logs }); // цитаты канала: data/quotes.json, без таймеров
 commands.setQuotes(quotes);
 
+// 🤖 ИИ-агент чата + MCP-реестр инструментов: единый источник правды для внутреннего
+// ИИ (прямой вызов handler'ов, via 'chat') и внешних MCP-клиентов (POST /mcp, via 'mcp').
+// Все сетевые вызовы — только внутри инструментов/пайплайна; гейты (триггер-слова,
+// круг юзеров, кулдаун, ключ) отсекают их до всякого трафика. Фича выключена по умолчанию.
+const agentJournal = new AgentJournal();
+const mcp = new McpServer({
+  settings,
+  journal: agentJournal,
+  version: VERSION,
+  getContext: () => {
+    const ch = channels.list()[0];
+    return ch ? { broadcasterId: ch.id, channel: ch.login } : {};
+  },
+});
+mcp.registerAll(buildAgentTools({
+  helix,                     // бот: поиск категорий/юзеров, анонсы, шатауты, баны (бот-мод)
+  helixBc,                   // стример: смена категории/названия, клипы, маркеры, награды
+  broadcasterAuth: broadcaster, // гейт «Входа как стример» + проверка скоупов
+  auth,                      // токен бота (moderator_id, скоупы модерации)
+  live,                      // статус эфира: промпт, гейты клипов/маркеров
+  songs, obs, channels,
+  commands,                  // command_add (кастомные команды движка)
+  processor,                 // alert_test (тестовые события оверлея)
+  donaTimer, quotes, logs, settings, state,
+  persist: () => saveJson(SETTINGS_FILE, settings), // прямой мутатор настроек (громкость плеера)
+}));
+const agent = new ChatAgent({
+  settings, logs,
+  mcp, journal: agentJournal,
+  helix, helixBc, broadcasterAuth: broadcaster,
+  auth, live, channels, obs,
+  log: (m, l) => logSystem(m, l),
+});
+
 // Единственный конвейер событий EventSub — общий для обоих сокетов
 // (модули → таймеры → награды → процессор), различается лишь источник.
 const onSubEvent = async (type, event) => {
@@ -214,6 +263,9 @@ const onSubEvent = async (type, event) => {
   if (type === 'channel.chat.message') {
     timers.noteChat(event); // счётчик для таймеров
     try { chatWidget.handleChat(event, event?.broadcaster_user_id); } catch {} // 💬 чат-виджет (/chat)
+    // 🤖 ИИ-агент: гейты (триггер/круг/кулдаун/ключ) внутри handleChat; НЕ ждём LLM
+    // в конвейере чата — void+catch, сбой агента не роняет обработку сообщений.
+    void agent.handleChat(event).catch(() => {});
   }
   if (type === 'channel.channel_points_custom_reward_redemption.add') {
     const r = redemptions.handle(event); // награды канала: лента + оверлей
@@ -561,6 +613,8 @@ const app = {
   vod,
   chatWidget,
   socket,
+  mcp,   // 🤖 MCP-реестр инструментов (POST /mcp)
+  agent, // 🤖 ИИ-агент чата
   get broadcasterSocket() { return broadcasterSocket; }, // сокет наград (создаётся при входе стримера)
   logs,
   settings,
@@ -612,6 +666,9 @@ const app = {
       // автоопределение эфира: { [канал]: { live, startedAt, durationMs, title, game } }
       live: live.snapshot(),
       donaTimer: donaTimer.state(),
+      // 🤖 ИИ-агент чата: лёгкий срез для панели. mcpToken сюда НЕ входит —
+      // секрет только через GET /api/settings (локальная паноль, этап 2 покажет).
+      agent: agent.state(),
       // 💾 VOD-модуль: тумблер, подключение YouTube, журнал (хвост 10), следующая проверка, бинарники
       vod: vod.state(),
       counters: state.counters,
@@ -979,6 +1036,11 @@ const app = {
     if (patch.vod && typeof patch.vod === 'object') {
       mergeVod(settings.vod ??= {}, patch.vod);
       vod.apply(); // таймеры по тумблеру; включение триггерит первую проверку сразу
+    }
+    // 🤖 ИИ-агент чата (этап 1: серверное ядро; UI — следующий этап). Счётчики и
+    // mcpToken из патча НЕ читаются — их пишет только сам бот (см. mergeAgent).
+    if (patch.agent !== undefined && patch.agent !== null && typeof patch.agent === 'object') {
+      mergeAgent(settings.agent ??= {}, patch.agent);
     }
     saveJson(SETTINGS_FILE, settings);
     if (warnings.length) logSystem(`Часть настроек не принята: ${warnings.join('; ')}`, 'warn');

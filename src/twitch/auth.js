@@ -22,6 +22,10 @@ export const SCOPES = [
   'moderator:read:moderators',
   'channel:read:vips',
   'channel:manage:vips',
+  // 🤖 инструменты агента: модерация чата токеном бота-модератора (после добавления
+  // этих прав нужен ПОВТОРНЫЙ вход бота — старый токен прав не содержит)
+  'moderator:manage:banned_users', // бан/таймаут/анбан (POST|DELETE /moderation/bans)
+  'moderator:manage:warnings',     // предупреждения (POST /moderation/warnings)
 ];
 
 const ID_URL = 'https://id.twitch.tv';
