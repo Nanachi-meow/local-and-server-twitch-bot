@@ -28,7 +28,9 @@ import { randomBytes } from 'node:crypto';
 import { mergeSongs, mergeDonaTimer, mergeDonations, mergeDonateAlerts, mergeProxy, mergeVod, mergeAgent, mergeModuleWriter, mergeWordOfDay, mergeUpdates, normalizeAutoShoutoutUsers, donaTimerBackupSlice, donaTimerRestorePicks } from './bot/settings-merge.js';
 import { CoreRunner, parseSubscription, parseProxyLink } from './bot/proxy-cores.js';
 import { setCoreAddress, httpRequest, probeSocksPortWithRetries } from './bot/proxy.js';
-import { loadJson, DONATIMER_FILE, botPointsBalance, CONFIG_FILE } from './store.js';
+import { loadJson, DONATIMER_FILE, botPointsBalance, CONFIG_FILE, MODULES_DIR } from './store.js';
+// 📂 открытие папки модулей в Проводнике (кнопка на вкладке Модули)
+import { openDirInExplorer } from './bot/open-dir.js';
 import { RedemptionRouter } from './bot/redemptions.js';
 import { overlay } from './bot/alerts.js';
 import { fetchChannelPointsBalance } from './twitch/gql.js';
@@ -1387,6 +1389,10 @@ const app = {
       case 'modulesreload': {
         await modules.reload();
         return { modules: modules.list().length };
+      }
+      case 'openmodulesdir': { // 📂 открыть папку модулей в Проводнике (кнопка «📂 Открыть папку модулей»)
+        // юзер кидает/удаляет .js-файлы руками — fs.watch менеджера подхватит сам
+        return openDirInExplorer({ dir: MODULES_DIR });
       }
       case 'timertest': {
         requireRuntime();

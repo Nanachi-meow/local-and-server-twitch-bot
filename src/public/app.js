@@ -5548,6 +5548,15 @@ $('#modules-reload').addEventListener('click', async () => {
   } catch (e) { toast(e.message, true); }
 });
 
+// 📂 открыть папку модулей в Проводнике: файлы кидает/удаляет юзер руками,
+// fs.watch менеджера модулей подхватывает изменения сам (кнопка не «делает» ничего в боте)
+$('#mod-open-dir').addEventListener('click', async () => {
+  try {
+    await api('/api/actions/openmodulesdir', { method: 'POST', body: '{}' });
+    toast('Папка открыта 📂');
+  } catch (e) { toast(e.message, true); }
+});
+
 $('#modules-list').addEventListener('change', async (e) => {
   const item = e.target.closest('.rp-item[data-name]');
   if (!item || !e.target.classList.contains('m-enabled')) return;

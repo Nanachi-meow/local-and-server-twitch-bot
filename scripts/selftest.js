@@ -4828,6 +4828,39 @@ ${fence}`;
   ok('updates: дефолт loadSettings — проверка обновлений выключена', loadSettings().updates.enabled === false);
 }
 
+// ---- 📂 открытие папки модулей (кнопка «📂 Открыть папку модулей», вкладка Модули) ----
+{
+  const { openDirInExplorer } = await import('../src/bot/open-dir.js');
+  // мок child_process.spawn: записываем вызовы, Проводник реально НЕ зовём
+  const spawnCalls = [];
+  const mkOpenSpawn = (calls) => (cmd, args, opts) => { calls.push({ cmd, args, opts }); };
+  const modDir = path.join(process.env.BOT_DATA_DIR, 'open-dir-modules');
+  fs.rmSync(modDir, { recursive: true, force: true }); // гарантированно несуществующая
+  const r1 = openDirInExplorer({ dir: modDir, spawner: mkOpenSpawn(spawnCalls) });
+  ok('📂 openmodulesdir: экшен зовёт explorer.exe с путём папки (detached, stdio:ignore, БЕЗ windowsHide), mkdir при отсутствии, ответ {path}',
+    spawnCalls.length === 1
+      && spawnCalls[0].cmd === 'explorer.exe'
+      && spawnCalls[0].args.length === 1 && spawnCalls[0].args[0] === modDir
+      && spawnCalls[0].opts.detached === true
+      && spawnCalls[0].opts.stdio === 'ignore'
+      && spawnCalls[0].opts.windowsHide === undefined
+      && fs.existsSync(modDir) // папка создана (recursive, tolerant)
+      && r1.path === modDir && r1.error === undefined);
+  const r2 = openDirInExplorer({ dir: modDir, spawner: () => { throw new Error('spawn ENOENT'); } });
+  ok('📂 openmodulesdir: падение спавна → честный {error} без path (mkdir-часть не роняет экшен)',
+    typeof r2.error === 'string' && r2.error.includes('spawn ENOENT') && r2.path === undefined);
+  // wiring: экшен в index.js с MODULES_DIR из store.js, кнопка+hint в html, POST в app.js
+  const idxSrc = fs.readFileSync(new URL('../src/index.js', import.meta.url), 'utf8');
+  const htmlSrc = fs.readFileSync(new URL('../src/public/index.html', import.meta.url), 'utf8');
+  const panelSrc = fs.readFileSync(new URL('../src/public/app.js', import.meta.url), 'utf8');
+  ok('📂 openmodulesdir: wiring — case в index.js передаёт MODULES_DIR, кнопка id=mod-open-dir + hint с путём в html, POST /api/actions/openmodulesdir в app.js',
+    /case 'openmodulesdir':/.test(idxSrc)
+      && /openDirInExplorer\(\{ dir: MODULES_DIR \}\)/.test(idxSrc)
+      && htmlSrc.includes('id="mod-open-dir"') && htmlSrc.includes('id="mod-dir-hint"')
+      && htmlSrc.includes('Z:\\Проекты\\twitch-bot\\modules')
+      && panelSrc.includes("api('/api/actions/openmodulesdir'"));
+}
+
 // ---- selfcheck watchdog-а (№8): лёгкий — читаем свой исходник, 20 минут не ждём ----
 {
   const src = fs.readFileSync(new URL(import.meta.url), 'utf8');

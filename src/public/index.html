@@ -863,8 +863,10 @@
         <p class="hint">Модуль — это обычный <code>.js</code>-файл в папке <code>modules/</code> проекта: команды, хуки на события и настройки. Изменения файлов подхватываются на лету; упавший модуль не роняет бота. Каждому модулю доступны свои настройки (правятся здесь) и API: <code>api.say/announce/pin/shoutout</code>, <code>api.settings</code>, <code>api.saveSettings()</code>, <code>api.channel</code>, <code>api.log()</code>. Примеры событий: <code>chat.message</code>, <code>follow</code>, <code>raid</code>, <code>sub</code>, <code>resub</code>, <code>subgift</code>, <code>stream.online</code>, <code>stream.offline</code>, <code>redemption</code> (награда канала), <code>tick</code> (раз в 20 сек). Как писать — в README, раздел «Модули».</p>
         <div class="rp-row" style="margin-bottom:10px">
           <button class="act ghost" id="modules-reload">⟳ Перечитать модули</button>
+          <button class="act ghost" id="mod-open-dir">📂 Открыть папку модулей</button>
           <span class="hint" id="modules-count"></span>
         </div>
+        <p class="hint" id="mod-dir-hint">папка: <code>Z:\Проекты\twitch-bot\modules</code> — закинь .js-файл, бот подхватит сам (fs.watch); удаление тоже подхватится</p>
         <div id="modules-list"></div>
       </div>
     </section>
