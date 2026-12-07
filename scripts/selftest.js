@@ -3395,6 +3395,154 @@ ok('obs: ошибка переключения подсказывает дост
       && !ovWidgetsSrc.includes('dataset.wantVol'));
   }
 
+  // ═══════ 🗂 РАСКЛАДКА ОБЩЕГО ОВЕРЛЕЯ: merge + дефолты-миграция + масштаб + гейты ═══════
+  // Схема: settings.overlayLayout = { canvas, objects[8] } рождается первым «💾
+  // Сохранить раскладку» редактора панели; до этого страница /overlay — легаси.
+  // Редактор — только геометрия/zIndex: включение виджетов живёт в родных
+  // тумблерах карточки «🎛 Виджеты на оверлее» (второй правды не заводим).
+  {
+    const { mergeOverlayLayout, overlayLayoutDefaults, OVERLAY_LAYOUT_WIDGETS } = await import('../src/bot/settings-merge.js');
+
+    // ---- дефолт-генератор: чистая функция из CSS-констант overlay.html ----
+    const def = overlayLayoutDefaults(null);
+    ok('раскладка: дефолт — канва 1920×1080, ровно 8 объектов каноническим порядком',
+      def.canvas.w === 1920 && def.canvas.h === 1080 && OVERLAY_LAYOUT_WIDGETS.length === 8
+      && JSON.stringify(def.objects.map((o) => o.id)) === JSON.stringify(OVERLAY_LAYOUT_WIDGETS));
+    const ovById = (list, id) => list.find((o) => o.id === id);
+    ok('раскладка: дефолт-позиции — фактические CSS-факты (events top:16 right:16 → 1484,16; dt по центру сверху → 720,60; sr-now right:24 top:84 → 1536,84)',
+      ovById(def.objects, 'alerts').x === 0 && ovById(def.objects, 'alerts').w === 1920 && ovById(def.objects, 'alerts').h === 1080
+      && ovById(def.objects, 'eventFeed').x === 1484 && ovById(def.objects, 'eventFeed').y === 16 && ovById(def.objects, 'eventFeed').w === 420
+      && ovById(def.objects, 'donatimer').x === 720 && ovById(def.objects, 'donatimer').y === 60
+      && ovById(def.objects, 'donatimer').w === 480 && ovById(def.objects, 'donatimer').h === 170
+      && ovById(def.objects, 'wod').x === 1456 && ovById(def.objects, 'wod').y === 24 && ovById(def.objects, 'wod').w === 440
+      && ovById(def.objects, 'nowPlaying').x === 1536 && ovById(def.objects, 'nowPlaying').y === 84);
+    ok('раскладка: дефолтные z — факты CSS (wheel 45, donatimer 40, donateAlerts 46), все не скрыты; коробка рулетки — от её wheel.overlay (960,284,⌀400 → 760,84)',
+      ovById(def.objects, 'wheel').z === 45 && ovById(def.objects, 'donatimer').z === 40
+      && ovById(def.objects, 'donateAlerts').z === 46 && def.objects.every((o) => o.hidden === false)
+      && ovById(overlayLayoutDefaults({ x: 960, y: 284, size: 400 }).objects, 'wheel').x === 760
+      && ovById(overlayLayoutDefaults({ x: 960, y: 284, size: 400 }).objects, 'wheel').y === 84);
+
+    // панельный ovDefaultLayout — двойник серверного генератора: одна правда дефолтов
+    const panelOvSrc = fs.readFileSync(new URL('../src/public/app.js', import.meta.url), 'utf8');
+    const reOvDefPanel = /function ovDefaultLayout\(wheelOverlay\) \{[\s\S]*?\n\}/;
+    const ovDefPanel = reOvDefPanel.test(panelOvSrc)
+      ? new Function(`return (${panelOvSrc.match(reOvDefPanel)[0]})`)()
+      : null;
+    ok('раскладка: панельный генератор дефолтов извлекается и совпадает с серверным (и с её настройками рулетки)',
+      ovDefPanel !== null
+      && JSON.stringify(ovDefPanel(null)) === JSON.stringify(overlayLayoutDefaults(null))
+      && JSON.stringify(ovDefPanel({ x: 960, y: 284, size: 400 })) === JSON.stringify(overlayLayoutDefaults({ x: 960, y: 284, size: 400 })));
+
+    // ---- merge: canvas-клампы 640×360…3840×2160 ----
+    const mgCanvas = {};
+    mergeOverlayLayout(mgCanvas, { canvas: { w: 'мусор', h: 'мусор' } });
+    ok('раскладка merge: мусорная канва → дефолт 1920×1080, объекты уже при первом патче есть (миграция дефолтами)',
+      mgCanvas.canvas.w === 1920 && mgCanvas.canvas.h === 1080 && mgCanvas.objects.length === 8);
+    mergeOverlayLayout(mgCanvas, { canvas: { w: 100, h: 5000 } });
+    mergeOverlayLayout(mgCanvas, { canvas: { w: 2560, h: 1440 } });
+    ok('раскладка merge: анти-дурак клампит 100×5000 в 640×2160; легальные 2560×1440 проходят ровно, соседние объекты не тронуты',
+      mgCanvas.canvas.w === 2560 && mgCanvas.canvas.h === 1440
+      && ovById(mgCanvas.objects, 'wheel').x === ovById(overlayLayoutDefaults(null).objects, 'wheel').x);
+
+    // ---- merge: тонкий патч + миграция «нет секции → дефолты» ----
+    // canvas-only патч: объекты не уносятся в дефолты — при расширении канвы
+    // их значения переживают байт-в-байт; при сжатии лишь поджимаются клампами
+    const mgThin = { canvas: { w: 1920, h: 1080 }, objects: overlayLayoutDefaults({ x: 960, y: 284, size: 400 }).objects };
+    mergeOverlayLayout(mgThin, { canvas: { w: 2560, h: 1440 } });
+    const thinKept = JSON.stringify(mgThin.objects) === JSON.stringify(overlayLayoutDefaults({ x: 960, y: 284, size: 400 }).objects);
+    mergeOverlayLayout(mgThin, { canvas: { w: 1280, h: 720 } });
+    ok('раскладка merge: тощий canvas-патч не трогает объекты (её рулетка жива байт-в-байт); сжатие канвы лишь поджимает клампы, не унося в дефолты',
+      thinKept
+      && ovById(mgThin.objects, 'wheel').x === 760 && ovById(mgThin.objects, 'wheel').y === 84
+      && ovById(mgThin.objects, 'wod').x === 1430 && ovById(mgThin.objects, 'alerts').w === 1580
+      && ovById(mgThin.objects, 'alerts').h === 1020 && mgThin.objects.length === 8);
+    const mgFresh = {};
+    mergeOverlayLayout(mgFresh, { canvas: { w: 1280, h: 720 } }, { wheel: { x: 960, y: 284, size: 400 } });
+    ok('раскладка merge: пустой секции патч канвы даёт 8 дефолт-объектов, рулетка — из живого ctx.wheel',
+      mgFresh.objects.length === 8 && ovById(mgFresh.objects, 'wheel').x === 760 && ovById(mgFresh.objects, 'wheel').y === 84);
+
+    // ---- merge: координатные клампы (канва ±150), фильтр чужих id, boolean-скрытие ----
+    const mgJunk = { canvas: { w: 1920, h: 1080 }, objects: [{ id: 'nowPlaying', x: 100, y: 200, w: 300, h: 40, z: 3, hidden: false }] };
+    mergeOverlayLayout(mgJunk, { objects: [
+      { id: 'nowPlaying', x: -99999, y: 99999, w: 'мусор', h: -5, z: 999, hidden: 1 },
+      { id: 'чужой-ключ', x: 5, y: 5, w: 5, h: 5, z: 5 },
+    ], canvas: { w: 1920, h: 1080 } });
+    const npJ = ovById(mgJunk.objects, 'nowPlaying');
+    ok('раскладка merge: координаты клампятся в канву ±150 (x→−150, y→1230), размер в [20..+300], z в 0..99, скрытие boolean',
+      npJ.x === -150 && npJ.y === 1230 && npJ.w === 360 && npJ.h === 20 && npJ.z === 99 && npJ.hidden === true
+      && mgJunk.objects.length === 8 && !mgJunk.objects.some((o) => o.id === 'чужой-ключ'));
+
+    // ---- merge: полный PUT + рождение секции, переживает рестарт ----
+    const mgFull = {};
+    mergeOverlayLayout(mgFull, { canvas: { w: 1920, h: 1080 }, objects: OVERLAY_LAYOUT_WIDGETS.map((id, i) => ({ id, x: 10, y: 20, w: 30, h: 40, z: 7, hidden: i === 0 })) });
+    ok('раскладка merge: полный PUT — все 8 пишутся, ключи объекта ровно {id,x,y,w,h,z,hidden}, одна скрытая',
+      mgFull.objects.length === 8 && mgFull.objects.every((o) => o.x === 10 && o.y === 20 && o.w === 30 && o.h === 40 && o.z === 7)
+      && mgFull.objects.filter((o) => o.hidden).length === 1
+      && mgFull.objects.every((o) => JSON.stringify(Object.keys(o)) === JSON.stringify(['id', 'x', 'y', 'w', 'h', 'z', 'hidden'])));
+    ok('раскладка: loadSettings НЕ создаёт секцию сама (легаси у всех, сейвы чужих секций не активируют); после первого сейва переживает рестарт, чужие секции целы',
+      loadSettings().overlayLayout === undefined
+      && (() => {
+        const ovWorld = loadSettings();
+        mergeOverlayLayout(ovWorld.overlayLayout ??= {}, { canvas: { w: 1920, h: 1080 } }, { wheel: ovWorld.wheel?.overlay });
+        saveJson(SETTINGS_FILE, ovWorld); // первый «💾 Сохранить раскладку»
+        return loadSettings().overlayLayout?.objects?.length === 8 && typeof loadSettings().so?.template === 'string';
+      })());
+
+    // ---- overlay.html: формулы масштабирования + SSE-подхват + гейтинг позиций ----
+    const ovSrc = fs.readFileSync(new URL('../src/public/overlay.html', import.meta.url), 'utf8');
+    const reFc = /function ovFitScale\(canvasW, innerW\) \{[\s\S]*?\n  \}/;
+    const reIk = /function ovInnerK\(layoutOn, canvasW, innerW\) \{[\s\S]*?\n  \}/;
+    const ovFitScale = reFc.test(ovSrc) ? new Function(`return (${ovSrc.match(reFc)[0]})`)() : null;
+    const ovInnerK = reIk.test(ovSrc) ? new Function(`return (${ovSrc.match(reIk)[0]})`)() : null;
+    ok('раскладка: формулы масштаба живут на overlay.html — fit=innerW/canvasW (1920@1280 → 2/3, x=200 → 133.33px), внутренний k легаси по окну/с раскладкой по канве (базис 1920)',
+      ovFitScale !== null && ovInnerK !== null
+      && Math.abs(ovFitScale(1920, 1280) - 2 / 3) < 1e-9
+      && Math.abs(200 * ovFitScale(1920, 1280) - 133.3333) < 1e-3
+      && ovFitScale(1280, 2560) === 2 && ovFitScale(1920, 1920) === 1
+      && ovInnerK(false, 1920, 1280) === 1280 / 1920
+      && ovInnerK(true, 1280, undefined) === 1280 / 1920
+      && ovInnerK(true, 1920, 777) === 1);
+    ok('раскладка: страница слушает ovlayout-пуш (SSE), применяет секцию в loadCfg, скрывает inline-display, гейтит самопозиционирование dt/рулетки/слова дня',
+      ovSrc.includes("ev.kind === 'ovlayout'") && ovSrc.includes('applyOverlayLayout(st?.overlayLayout)')
+      && ovSrc.includes("el.style.display = o.hidden === true ? 'none' : ''")
+      && (ovSrc.match(/if \(!ovLayoutOn\(\)\) \{/g) ?? []).length >= 3
+      && ovSrc.includes("return Boolean(ovLayout) && location.pathname === '/overlay'"));
+
+    // ---- гейты «виден?»: родные тумблеры × скрытие раскладки (матрица по донат-таймеру) ----
+    const reDtVis = /function dtWidgetVisible\(cfg, soloTimer\) \{[\s\S]*?\n  \}/;
+    const dtVis = new Function(`return (${ovSrc.match(reDtVis)[0]})`)();
+    ok('раскладка: матрица «виден на /overlay» = родной гейт && !hidden — все 8 веток (dt: enabled × hideOnOverlay × скрытие)',
+      [
+        [{ enabled: true }, { hidden: false }, true],
+        [{ enabled: true }, { hidden: true }, false],
+        [{ enabled: true, hideOnOverlay: true }, { hidden: false }, false],
+        [{ enabled: true, hideOnOverlay: true }, { hidden: true }, false],
+        [{ enabled: false }, { hidden: false }, false],
+        [{ enabled: false }, { hidden: true }, false],
+        [{}, { hidden: false }, false],
+        [{ enabled: true }, undefined, true],
+      ].every(([cfg, lay, want]) => (dtVis(cfg, false) && !(lay?.hidden === true)) === want));
+
+    // ---- редактор панели: сцена, движок, сворачиваемое меню, канва-селект ----
+    const idxOvSrc = fs.readFileSync(new URL('../src/public/index.html', import.meta.url), 'utf8');
+    const engineOvSrc = fs.readFileSync(new URL('../src/public/editor-engine.js', import.meta.url), 'utf8');
+    ok('раскладка-редактор: сцена EditorEngine (stage/чипсы/пропсы), копипаст заглушен, zMax 99, движок допатчен (зона-функция, zMax дефолт 30 прежний), дефолт-кнопка пересевает черновик',
+      panelOvSrc.includes("stage: $('#ov-stage')") && panelOvSrc.includes("chips: $('#ov-objects')")
+      && panelOvSrc.includes("props: $('#ov-props')") && panelOvSrc.includes('copyable: false')
+      && panelOvSrc.includes('zMax: 99') && panelOvSrc.includes('ovEd.objects.push(...n.objects)')
+      && panelOvSrc.includes('ov-layout-save') && panelOvSrc.includes('ov-layout-reset')
+      && engineOvSrc.includes("typeof zoneRaw === 'function'") && engineOvSrc.includes('cfg.zMax ?? 30'));
+    ok('раскладка-панель: один details «🗂 Общий оверлей» (открыт) — карточка виджетов + редактор, порядок вкладки цел, канва-селект и кнопка-подсказка про F5 в OBS',
+      /<details class="guide-box" id="ov-common-box" open>/.test(idxOvSrc)
+      && idxOvSrc.includes('🗂 Общий оверлей')
+      && idxOvSrc.indexOf('id="ov-common-box"') > idxOvSrc.indexOf('Оверлей алертов для OBS')
+      && idxOvSrc.indexOf('id="ov-common-box"') < idxOvSrc.indexOf('🎰 Рулетка за баллы канала')
+      && idxOvSrc.indexOf('🎛 Виджеты на оверлее') > idxOvSrc.indexOf('guide-body')
+      && idxOvSrc.includes('id="ov-canvas-select"') && idxOvSrc.includes('1920×1080') && idxOvSrc.includes('1280×720')
+      && idxOvSrc.includes('2560×1440') && idxOvSrc.includes('id="ov-canvas-custom-w"')
+      && idxOvSrc.includes('id="ov-reload-hint"'));
+  }
+
   // 3г) автошатауты: потолок 50 снят — большие списки проходят нормализацию целиком
   const asoMany = normalizeAutoShoutoutUsers(Array.from({ length: 150 }, (_, i) => ({ login: `user${i}`, text: '' })));
   ok('автошатауты: 150 человек проходят нормализацию без обрезки (лимит 50 снят)',

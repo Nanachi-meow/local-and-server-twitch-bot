@@ -46,7 +46,14 @@ window.EditorEngine = (() => {
     const stage = cfg.stage;
     if (!stage) throw new Error('EditorEngine: нет stage');
     const types = cfg.types || {};
-    const zone = cfg.zone || null; // { ox, oy, w, h, label? } — виджет-зона в сцене
+    // зона виджета: объект как раньше ИЛИ функция () => {ox,oy,w,h,label?} —
+    // для сцен с меняющейся канвой (редактор общего оверлея: select разрешения);
+    //null/false от функции = сцена без зоны (клампы/оси 1920×1080 как раньше)
+    const zoneRaw = cfg.zone || null;
+    const zone = () => (typeof zoneRaw === 'function' ? (zoneRaw() || null) : zoneRaw);
+    // потолок слоя из конфига: по умолчанию 30 (все прежние сцены), раскладка
+    // общего оверлея даёт zMax: 99 — дефолтные z-факты CSS там до 46 (da-widget)
+    const zMax = cfg.zMax ?? 30;
     const el = (sel) => document.querySelector(sel);
     const chipsEl = cfg.chips;
     const propsEl = cfg.props;
@@ -101,17 +108,18 @@ window.EditorEngine = (() => {
 
     function render() {
       const kk = k();
+      const zn = zone();
       stage.innerHTML = '';
       // зона виджета (сцены dt/wod): рисуем ориентир до объектов — координаты
       // объектов локальны зоне, прибавляем ox/oy
-      if (zone) {
+      if (zn) {
         const z = document.createElement('div');
         z.className = 'plp-widget-zone';
-        z.style.left = `${zone.ox * kk}px`;
-        z.style.top = `${zone.oy * kk}px`;
-        z.style.width = `${zone.w * kk}px`;
-        z.style.height = `${zone.h * kk}px`;
-        if (zone.label) z.dataset.label = zone.label;
+        z.style.left = `${zn.ox * kk}px`;
+        z.style.top = `${zn.oy * kk}px`;
+        z.style.width = `${zn.w * kk}px`;
+        z.style.height = `${zn.h * kk}px`;
+        if (zn.label) z.dataset.label = zn.label;
         stage.appendChild(z);
       }
       const sorted = objects.map((o, i) => ({ o, i })).sort((a, b) => (a.o.z ?? 0) - (b.o.z ?? 0));
@@ -120,8 +128,8 @@ window.EditorEngine = (() => {
         const div = document.createElement('div');
         div.className = `plp-obj plp-${o.type}${selSet.has(i) ? ' sel' : ''}`;
         div.dataset.i = i;
-        div.style.left = `${(zone ? zone.ox + o.x : o.x) * kk}px`;
-        div.style.top = `${(zone ? zone.oy + o.y : o.y) * kk}px`;
+        div.style.left = `${(zn ? zn.ox + o.x : o.x) * kk}px`;
+        div.style.top = `${(zn ? zn.oy + o.y : o.y) * kk}px`;
         div.style.width = `${Math.max(4, o.w) * kk}px`;
         div.style.height = `${Math.max(4, o.h) * kk}px`;
         div.style.opacity = String(Math.max(0, Math.min(1, (o.opacity ?? 100) / 100)));
@@ -150,10 +158,11 @@ window.EditorEngine = (() => {
 
     // ---------- магнит ----------
     function targetsFor(excludeSet) {
+      const zn = zone();
       const others = objects.filter((_, j) => !excludeSet.has(j));
       // ось «сцены»: центр зоны для виджет-зон (как у dt/wod), ось 1920×1080 — для сцен остальных редакторов
-      const flatX = [{ pos: zone ? zone.w / 2 : 960, kind: 'scene' }];
-      const flatY = [{ pos: zone ? zone.h / 2 : 540, kind: 'scene' }];
+      const flatX = [{ pos: zn ? zn.w / 2 : 960, kind: 'scene' }];
+      const flatY = [{ pos: zn ? zn.h / 2 : 540, kind: 'scene' }];
       for (const t of others) {
         flatX.push({ pos: t.x, kind: 'obj' }, { pos: t.x + t.w / 2, kind: 'obj' }, { pos: t.x + t.w, kind: 'obj' });
         flatY.push({ pos: t.y, kind: 'obj' }, { pos: t.y + t.h / 2, kind: 'obj' }, { pos: t.y + t.h, kind: 'obj' });
@@ -173,16 +182,17 @@ window.EditorEngine = (() => {
     function guides() {
       stage.querySelectorAll('.plp-guide').forEach((g) => g.remove());
       const kk = k();
+      const zn = zone();
       if (guideV) {
         const g = document.createElement('div');
         g.className = `plp-guide plp-guide-v ${guideV.kind === 'scene' ? 'plp-g-scene' : 'plp-g-obj'}`;
-        g.style.left = `${((zone ? zone.ox : 0) + guideV.pos) * kk}px`;
+        g.style.left = `${((zn ? zn.ox : 0) + guideV.pos) * kk}px`;
         stage.appendChild(g);
       }
       if (guideH) {
         const g = document.createElement('div');
         g.className = `plp-guide plp-guide-h ${guideH.kind === 'scene' ? 'plp-g-scene' : 'plp-g-obj'}`;
-        g.style.top = `${((zone ? zone.oy : 0) + guideH.pos) * kk}px`;
+        g.style.top = `${((zn ? zn.oy : 0) + guideH.pos) * kk}px`;
         stage.appendChild(g);
       }
     }
@@ -300,8 +310,9 @@ window.EditorEngine = (() => {
         const shiftY = (gy ? gy.shift : 0);
         // клампы драга: у виджет-зоны — не дальше зоны минус/плюс её отступ (как было у dt/wod),
         // у обычных сцен — прежние границы -500..2500
-        const mx0 = zone ? -zone.ox : -500, mx1 = zone ? zone.w + zone.ox : 2500;
-        const my0 = zone ? -zone.oy : -500, my1 = zone ? zone.h + zone.oy : 2500;
+        const zn = zone();
+        const mx0 = zn ? -zn.ox : -500, mx1 = zn ? zn.w + zn.ox : 2500;
+        const my0 = zn ? -zn.oy : -500, my1 = zn ? zn.h + zn.oy : 2500;
         for (const [i, s] of starts) {
           const o = objects[i];
           o.x = Math.round(Math.max(mx0, Math.min(mx1, s.x + dx + shiftX)));
@@ -313,9 +324,10 @@ window.EditorEngine = (() => {
         const t = typeOf(o);
         if (t?.resize) t.resize(o, s, dx, dy);
         else {
+          const zn = zone();
           // клампы ресайза по умолчанию: виджет-зона — чуть шире зоны, обычная сцена — 2500
-          const mw = zone ? zone.w + 200 : 2500;
-          const mh = zone ? zone.h + 200 : 2500;
+          const mw = zn ? zn.w + 200 : 2500;
+          const mh = zn ? zn.h + 200 : 2500;
           o.w = Math.round(Math.max(20, Math.min(mw, s.w + dx)));
           o.h = Math.round(Math.max(20, Math.min(mh, s.h + dy)));
         }
@@ -335,7 +347,8 @@ window.EditorEngine = (() => {
         } else if (band && (band.w > 3 || band.h > 3)) {
           if (!bandShift) selSet.clear();
           const kk = k();
-          const OX = zone ? zone.ox : 0, OY = zone ? zone.oy : 0;
+          const zn = zone();
+          const OX = zn ? zn.ox : 0, OY = zn ? zn.oy : 0;
           for (const [i, o] of objects.entries()) {
             const r = { x: (OX + o.x) * kk, y: (OY + o.y) * kk, w: o.w * kk, h: o.h * kk };
             if (r.x < band.x + band.w && r.x + r.w > band.x && r.y < band.y + band.h && r.y + r.h > band.y) selSet.add(i);
@@ -432,7 +445,7 @@ window.EditorEngine = (() => {
           render();
         });
         propsEl.querySelector('.ee-zup')?.addEventListener('click', () => {
-          for (const i of selSet) objects[i].z = Math.min(30, (objects[i].z ?? 1) + 1);
+          for (const i of selSet) objects[i].z = Math.min(zMax, (objects[i].z ?? 1) + 1);
           changed(); render(); renderProps();
         });
         propsEl.querySelector('.ee-zdown')?.addEventListener('click', () => {
@@ -460,7 +473,7 @@ window.EditorEngine = (() => {
           ${(t?.copyable ?? true) ? '<button class="act ghost ee-del" title="удалить">🗑 Удалить</button>' : '<span class="hint">один на виджет — не удаляется</span>'}
         </div>`;
       try { t?.bind?.(o, api); } catch { /* виджетский bind не должен ронять движок */ }
-      propsEl.querySelector('.ee-zup')?.addEventListener('click', () => { o.z = Math.min(30, (o.z ?? 1) + 1); changed(); render(); renderProps(); });
+      propsEl.querySelector('.ee-zup')?.addEventListener('click', () => { o.z = Math.min(zMax, (o.z ?? 1) + 1); changed(); render(); renderProps(); });
       propsEl.querySelector('.ee-zdown')?.addEventListener('click', () => { o.z = Math.max(0, (o.z ?? 1) - 1); changed(); render(); renderProps(); });
       propsEl.querySelector('.ee-del')?.addEventListener('click', () => {
         push();

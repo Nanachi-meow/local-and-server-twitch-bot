@@ -67,7 +67,7 @@ async function api(url, options = {}) {
 }
 
 // ---------------- черновики редакторов: F5 без молчаливой потери (№16) ----------------
-// 'dt' | 'wod' | 'plp' | 'aso' | 'wh' | 'da' — у каждого свой «тумблер грязи»:
+// 'dt' | 'wod' | 'plp' | 'aso' | 'wh' | 'da' | 'ov' — у каждого свой «тумблер грязи»:
 // ставится на любой жест изменения (push-снимок истории/редактирование),
 // снимается кнопкой «Сохранить …» СООТВЕТСТВУЮЩЕГО редактора.
 const editorDirty = new Set();
@@ -100,7 +100,7 @@ $$('.tab').forEach((btn) => {
       if (sgSvcDown) setTimeout(bootSongsTab, 0);
     }
     if (btn.dataset.tab === 'autoso') requestAnimationFrame(() => { asoEngine.rerender(); });
-    if (btn.dataset.tab === 'overlay') requestAnimationFrame(() => { wodEngine.rerender(); whEdLoad(whOverlay); });
+    if (btn.dataset.tab === 'overlay') requestAnimationFrame(() => { wodEngine.rerender(); whEdLoad(whOverlay); ovHydrate(window.__settings); });
     // 🤖 агент: настройки и журнал тянем по открытию вкладки (НЕ в poll —journal тяжёлый)
     if (btn.dataset.tab === 'agent') {
       loadAgentSettings().catch(() => {});
@@ -1856,6 +1856,230 @@ for (const [id, h] of Object.entries(OW_HANDLERS)) {
     }
   });
 }
+
+// ---------------- 🗂 Точечный редактор раскладки общего оверлея ----------------
+// Сцена = канва /overlay (по умолчанию 1920×1080), восемь прямоугольников-виджетов
+// на движке editor-engine.js (как у dt/wh/wod). Редактор управляет ТОЛЬКО
+// геометрией/слоями: включение виджетов — родные галки карточки «🎛 Виджеты
+// на оверлее» (вторая правда не заводится), размеры коробок ⏱/🎰/📖 — в их
+// собственных редакторах. Раскладка активируется первым «💾 Сохранить
+// раскладку»: секция settings.overlayLayout рождается только тогда, до этого
+// живая страница /overlay — на прежней вёрстке (легаси-режим).
+
+const OV_WIDGETS = [
+  { id: 'alerts', emoji: '🔔', label: 'алерты событий' },
+  { id: 'eventFeed', emoji: '📜', label: 'список событий' },
+  { id: 'wheel', emoji: '🎰', label: 'рулетка' },
+  { id: 'wod', emoji: '📖', label: 'слово дня' },
+  { id: 'donatimer', emoji: '⏱', label: 'таймер донатона' },
+  { id: 'so', emoji: '📣', label: 'шатаут-виджет' },
+  { id: 'donateAlerts', emoji: '💰', label: 'алерты донатов' },
+  { id: 'nowPlaying', emoji: '🎵', label: '«сейчас играет»' },
+];
+// эти три сами подгоняют свои размеры под канву — в раскладке у них только позиция
+const OV_SELF_SIZED = new Set(['donatimer', 'wheel', 'wod']);
+
+// ДЕФОЛТЫ = текущие CSS-позиции страницы /overlay (двойник серверного
+// overlayLayoutDefaults из src/bot/settings-merge.js — selftest сверяет их
+// фикстурами, расхождение = тест падает). Коробка рулетки считается от её живых
+// wheel.overlay-настроек (центр − size/2): фактическая позиция колеса — от них.
+function ovDefaultLayout(wheelOverlay) {
+  const wo = wheelOverlay ?? {};
+  const cx = wo.x == null ? 960 : (Number(wo.x) || 960);
+  const cy = wo.y == null ? 540 : (Number(wo.y) || 540);
+  const size = Math.max(100, Number(wo.size) || 400);
+  return {
+    canvas: { w: 1920, h: 1080 },
+    objects: [
+      { id: 'alerts', x: 0, y: 0, w: 1920, h: 1080, z: 10, hidden: false },          // #stage — fixed inset:0
+      { id: 'eventFeed', x: 1920 - 16 - 420, y: 16, w: 420, h: 160, z: 20, hidden: false }, // #events — top:16 right:16
+      { id: 'wheel', x: cx - Math.round(size / 2), y: cy - Math.round(size / 2), w: size, h: size, z: 45, hidden: false }, // CSS z:45
+      { id: 'wod', x: 1920 - 24 - 440, y: 24, w: 440, h: 180, z: 30, hidden: false }, // угол top-right, 440×180
+      { id: 'donatimer', x: Math.round((1920 - 480) / 2), y: 60, w: 480, h: 170, z: 40, hidden: false }, // центр сверху; CSS z:40
+      { id: 'so', x: 0, y: 0, w: 1920, h: 1080, z: 5, hidden: false },               // #so-widget — fixed inset:0
+      { id: 'donateAlerts', x: 0, y: 0, w: 1920, h: 1080, z: 46, hidden: false },    // #da-widget — fixed inset:0; CSS z:46
+      { id: 'nowPlaying', x: 1920 - 24 - 360, y: 84, w: 360, h: 40, z: 15, hidden: false }, // #sr-now — right:24 top:84
+    ],
+  };
+}
+
+let ovEd = { canvas: { w: 1920, h: 1080 }, objects: [] }; // objects — живой массив: движок держит ссылку
+ovEd.objects.push(...ovNorm(null).objects); // стартовый черновик — до первых живых настроек (type-теги внутри)
+
+function ovK() { const s = $('#ov-stage'); return s ? s.clientWidth / ovEd.canvas.w : 0.5; }
+
+const ovEditorOpen = () => Boolean(
+  $('#tab-overlay')?.classList.contains('active')
+  && document.getElementById('ov-stage')?.closest('details')?.open);
+
+// нормализация секции к черновику редактора: 8 известных ключей каноническим
+// порядком, мусор — в клампы, отсутствующий объект — из дефолтов (миграция)
+function ovNorm(raw) {
+  const c = raw ?? {};
+  const w = Math.max(640, Math.min(3840, Math.round(Number(c.canvas?.w) || 1920)));
+  const h = Math.max(360, Math.min(2160, Math.round(Number(c.canvas?.h) || 1080)));
+  const defaults = ovDefaultLayout(window.__settings?.wheel?.overlay).objects;
+  const byId = new Map((Array.isArray(c.objects) ? c.objects : []).filter(Boolean).map((o) => [String(o.id), o]));
+  const objects = OV_WIDGETS.map(({ id }) => {
+    const src = byId.get(id) ?? defaults.find((o) => o.id === id);
+    return {
+      id,
+      type: 'widget', // тег движку (тип один на всю сцену); в сейв/дефолты не пишется
+      x: Math.round(Number(src.x) || 0), y: Math.round(Number(src.y) || 0),
+      w: Math.max(20, Math.round(Number(src.w) || 20)), h: Math.max(20, Math.round(Number(src.h) || 20)),
+      z: Math.max(0, Math.min(99, Math.round(Number(src.z) || 0))),
+      hidden: src.hidden === true,
+    };
+  });
+  return { canvas: { w, h }, objects };
+}
+
+function ovCanvasUi() {
+  const sel = $('#ov-canvas-select');
+  if (!sel) return;
+  const preset = `${ovEd.canvas.w}x${ovEd.canvas.h}`;
+  const known = ['1920x1080', '1280x720', '2560x1440'].includes(preset);
+  sel.value = known ? preset : 'custom';
+  $('#ov-canvas-custom')?.classList.toggle('hidden', known);
+  if (!known) {
+    $('#ov-canvas-custom-w').value = ovEd.canvas.w;
+    $('#ov-canvas-custom-h').value = ovEd.canvas.h;
+  }
+  $('#ov-stage')?.style.setProperty('aspect-ratio', `${ovEd.canvas.w} / ${ovEd.canvas.h}`);
+}
+
+// гидратация черновика из настроек: живой (несохранённый) черновик не затираем
+function ovHydrate(st) {
+  if (editorDirty.has('ov')) return;
+  const n = ovNorm(st?.overlayLayout);
+  ovEd.canvas = n.canvas;
+  ovEd.objects.length = 0;
+  ovEd.objects.push(...n.objects);
+  ovCanvasUi();
+  requestAnimationFrame(() => { ovEngine.rerender(); if (ovEd.objects.length) ovEngine.select(0); });
+}
+
+async function ovLayoutLoad() {
+  try { ovHydrate(await api('/api/settings')); } catch { /* панель грузится — дефолты уже стоят */ }
+}
+ovLayoutLoad().catch(() => {});
+
+$('#ov-canvas-select').addEventListener('change', () => {
+  const v = $('#ov-canvas-select').value;
+  if (v === 'custom') { $('#ov-canvas-custom').classList.remove('hidden'); return; }
+  const [w, h] = v.split('x').map(Number);
+  ovEd.canvas = { w, h };
+  ovCanvasUi();
+  ovEngine.rerender();
+});
+const ovCustomApply = () => {
+  const w = Math.max(640, Math.min(3840, Math.round(Number($('#ov-canvas-custom-w').value) || 1920)));
+  const h = Math.max(360, Math.min(2160, Math.round(Number($('#ov-canvas-custom-h').value) || 1080)));
+  ovEd.canvas = { w, h };
+  ovCanvasUi();
+  ovEngine.rerender();
+};
+$('#ov-canvas-custom-w').addEventListener('change', ovCustomApply);
+$('#ov-canvas-custom-h').addEventListener('change', ovCustomApply);
+
+// движок: рамка/магниты/история/слои/хоткеи (z/y/c/x/v по e.code — русская
+// раскладка не мешает); вставка НЕ нужна: вся сцена — фиксированные восемь
+// виджетов (copyable:false глушит и копирование, и вырезание), paste картинок
+// в эту сцену не подключён вообще
+const ovEngine = EditorEngine.create({
+  stage: $('#ov-stage'),
+  chips: $('#ov-objects'),
+  props: $('#ov-props'),
+  objects: ovEd.objects,
+  k: ovK,
+  zone: () => ({ ox: 0, oy: 0, w: ovEd.canvas.w, h: ovEd.canvas.h, label: `канва ${ovEd.canvas.w}×${ovEd.canvas.h}` }),
+  zMax: 99, // дефолтные z-факты CSS дотягиваются до 46 (da-widget)
+  onChange: () => editorDirtyOn('ov'),
+  hotkeyGate: () => {
+    if (!ovEditorOpen()) return false;
+    // приоритеты прежние: открытые dt/wh/wod ведают свои хоткеи сами
+    return !document.getElementById('dt-stage')?.closest('details')?.open
+      && !document.getElementById('wh-stage')?.closest('details')?.open
+      && !document.getElementById('wod-stage')?.closest('details')?.open;
+  },
+  chipText: (o) => {
+    const w = OV_WIDGETS.find((x) => x.id === o.id);
+    return `${w?.emoji ?? '▫'} ${w?.label ?? o.id}${o.hidden === true ? ' · скрыт' : ''}`;
+  },
+  propsHint: '<p class="hint">Рамка может быть больше коробки виджета — это его сцена (алерты центрируются в ней, у донат-алертов внутри свои объекты). Выключение виджета — галка в карточке «🎛 Виджеты на оверлее».</p>',
+  types: {
+    widget: {
+      label: 'виджет',
+      copyable: false, // восемь виджетов — фиксированный набор
+      render: (o, div) => {
+        const w = OV_WIDGETS.find((x) => x.id === o.id);
+        div.classList.add('ov-widget-mock');
+        div.textContent = `${w?.emoji ?? '▫'} ${w?.label ?? o.id}`;
+      },
+      props: (o) => {
+        const w = OV_WIDGETS.find((x) => x.id === o.id);
+        const selfSized = OV_SELF_SIZED.has(o.id);
+        return `
+          <p class="hint">${w?.emoji ?? ''} <b>${w?.label ?? o.id}</b>${selfSized ? ' — размер коробки живёт в собственном редакторе виджета, здесь — только позиция' : ''}. Выключение — галка в карточке «🎛 Виджеты на оверлее».</p>
+          <label>позиция, px
+            <div class="am-sound-row"><span class="hint">x</span><input type="number" id="ovp-x" value="${Math.round(o.x)}" style="width:90px" /><span class="hint">y</span><input type="number" id="ovp-y" value="${Math.round(o.y)}" style="width:90px" /></div>
+          </label>
+          <label>размер, px
+            <div class="am-sound-row"><span class="hint">ш</span><input type="number" id="ovp-w" min="20" value="${Math.round(o.w)}" style="width:90px" /><span class="hint">в</span><input type="number" id="ovp-h" min="20" value="${Math.round(o.h)}" style="width:90px" /></div>
+          </label>`;
+      },
+      bind: (o, api) => {
+        eeBindNum(api, '#ovp-x', (el) => { o.x = Math.round(Number(el.value) || 0); });
+        eeBindNum(api, '#ovp-y', (el) => { o.y = Math.round(Number(el.value) || 0); });
+        eeBindNum(api, '#ovp-w', (el) => { o.w = Math.max(20, Math.round(Number(el.value) || 20)); });
+        eeBindNum(api, '#ovp-h', (el) => { o.h = Math.max(20, Math.round(Number(el.value) || 20)); });
+      },
+    },
+  },
+});
+
+// props-поля пишут через api.push/pushThrottled движка — своя метка «грязи»
+// (паттерн da/dt/wod): жест черновика требует «💾 Сохранить раскладку»
+{
+  const pushRaw = ovEngine.push.bind(ovEngine);
+  const pushThrRaw = ovEngine.pushThrottled.bind(ovEngine);
+  ovEngine.push = () => { editorDirtyOn('ov'); pushRaw(); };
+  ovEngine.pushThrottled = () => { editorDirtyOn('ov'); pushThrRaw(); };
+}
+
+$('#ov-layout-save').addEventListener('click', async () => {
+  const payload = {
+    canvas: { w: ovEd.canvas.w, h: ovEd.canvas.h },
+    objects: ovEd.objects.map((o) => ({
+      id: o.id, x: Math.round(o.x), y: Math.round(o.y),
+      w: Math.round(o.w), h: Math.round(o.h), z: Math.round(o.z), hidden: o.hidden === true,
+    })),
+  };
+  try {
+    await putSettings({ overlayLayout: payload });
+    editorDirtyOff('ov');
+    toast('Раскладка сохранена ✅ — оверлей подхватит сам (живой странице хватит мгновения; в OBS — F5, если хочется руками)');
+  } catch (e) { toast(e.message, true); }
+});
+
+$('#ov-layout-reset').addEventListener('click', () => {
+  ovEngine.push();
+  // дефолт = текущие CSS-позиции оверлея; нормализация добавляет type-теги для сцены
+  const n = ovNorm({ ...ovDefaultLayout(window.__settings?.wheel?.overlay) });
+  ovEd.canvas = { ...n.canvas };
+  ovEd.objects.length = 0;
+  ovEd.objects.push(...n.objects);
+  ovCanvasUi();
+  ovEngine.rerender();
+  ovEngine.select(0);
+  toast('Дефолт: текущие CSS-позиции оверлея (не забудь сохранить)');
+});
+
+$('#ov-reload-hint').addEventListener('click', () => {
+  toast('Серверу нечего обновлять: оверлей подхватывает сохранённое сам (SSE, мгновенно). F5 в OBS — только если хочется руками.');
+});
+
+ovCanvasUi(); // синхронизируем select канвы со стартовым черновиком
 
 // списочек файлов алертов: чипы с типом и кнопкой удаления
 function renderMediaFiles() {
@@ -4256,6 +4480,7 @@ $('#cw-test-broad').addEventListener('click', () => cwTest('broadcaster'));
         requestAnimationFrame(() => {
           if ($('#wh-stage') && d.contains($('#wh-stage'))) whEdLoad(whOverlay);
           if ($('#wod-stage') && d.contains($('#wod-stage'))) wodEngine.rerender();
+          if ($('#ov-stage') && d.contains($('#ov-stage'))) ovHydrate(window.__settings);
           if ($('#plp-stage') && d.contains($('#plp-stage'))) plpEngine.rerender();
           if ($('#aso-stage') && d.contains($('#aso-stage'))) asoEngine.rerender();
         });

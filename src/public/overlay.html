@@ -180,16 +180,116 @@
   const SOLO_TIMER = location.pathname === '/dtimer';
 
   async function loadCfg() {
+    let st = null;
     try {
       const r = await fetch('/api/settings');
-      const st = await r.json();
+      st = await r.json();
       cfg = st.alerts ?? { enabled: true };
       soCfg = st.shoutoutOverlay ?? soCfg;
     } catch {}
     applyEventListCfg();
     soRenderScene();
+    applyOverlayLayout(st?.overlayLayout);
   }
   setInterval(loadCfg, 60_000);
+
+  // ---------- 🗂 раскладка общего оверлея (settings.overlayLayout) ----------
+  // Секция рождается первым «💾 Сохранить раскладку» в редакторе панели. Пока её
+  // нет — страница живёт прежней вёрсткой (легаси-режим), ноль изменений.
+  let ovLayout = null;
+
+  // раскладка действует только на общем /overlay: /dtimer — отдельный OBS-источник
+  // «только таймер», чужие позиции туда не едут (как у флага hideOnOverlay)
+  function ovLayoutOn() {
+    return Boolean(ovLayout) && location.pathname === '/overlay';
+  }
+
+  // канва → окно: обёртка #ov-canvas транслируется scale(innerW/canvasW)
+  // ( чистые функции ради selftest — формулы масштабирования гоняются фикстурами)
+  function ovFitScale(canvasW, innerW) {
+    return (innerW || 1920) / (canvasW || 1920);
+  }
+
+  // внутренний масштаб виджетов (их собственные объекты — в базисе 1920):
+  // легаси — по окну как раньше; с раскладкой — по канве (обёртка доумножит fit)
+  function ovInnerK(layoutOn, canvasW, innerW) {
+    return layoutOn ? (canvasW || 1920) / 1920 : (innerW || 1920) / 1920;
+  }
+
+  function ovK() {
+    return ovInnerK(ovLayoutOn(), ovLayout?.canvas?.w, window.innerWidth);
+  }
+
+  const OV_WIDGET_DOM = {
+    alerts: 'stage', eventFeed: 'events', wheel: 'wheel-widget', wod: 'wod-widget',
+    donatimer: 'donatimer-widget', so: 'so-widget', donateAlerts: 'da-widget', nowPlaying: 'sr-now',
+  };
+
+  function ovApplyFit() {
+    const box = document.getElementById('ov-canvas');
+    if (!box || !ovLayout) return;
+    box.style.transform = `scale(${ovFitScale(ovLayout.canvas?.w, window.innerWidth)})`;
+  }
+
+  /** Применить секцию раскладки: каждой из 8 коробок — position:absolute в
+   *  координатах канвы (внутри обёртки #ov-canvas c transform:scale), zIndex
+   *  и скрытие. Виден = родные флаги (классы .on/.hidden, [hidden], enabled/
+   *  hideOnOverlay) && !hidden: показ убирает inline-display (родные гейты
+   *  каскад CSS решает сам), скрытие ставит display:none — вторая правда про
+   *  «виден?» не заводится. */
+  function applyOverlayLayout(cfg) {
+    ovLayout = (cfg && typeof cfg === 'object' && Array.isArray(cfg.objects)) ? cfg : null;
+    let box = document.getElementById('ov-canvas');
+    if (!ovLayout || !ovLayoutOn()) {
+      // легаси-режим: контейнеры возвращаются из обёртки в body, стили снимаются
+      if (box) {
+        for (const id of Object.values(OV_WIDGET_DOM)) {
+          const el = document.getElementById(id);
+          if (el && el.parentElement === box) document.body.appendChild(el);
+        }
+        box.remove();
+      }
+      for (const id of Object.values(OV_WIDGET_DOM)) {
+        const el = document.getElementById(id);
+        if (!el) continue;
+        el.style.position = el.style.left = el.style.top = '';
+        el.style.width = el.style.height = el.style.right = el.style.bottom = '';
+        el.style.maxWidth = el.style.zIndex = el.style.display = '';
+      }
+      return;
+    }
+    if (!box) {
+      box = document.createElement('div');
+      box.id = 'ov-canvas';
+      box.style.cssText = 'position:fixed;left:0;top:0;transform-origin:0 0;pointer-events:none;';
+      document.body.appendChild(box);
+    }
+    box.style.width = `${Number(ovLayout.canvas?.w) || 1920}px`;
+    box.style.height = `${Number(ovLayout.canvas?.h) || 1080}px`;
+    ovApplyFit();
+    for (const o of ovLayout.objects) {
+      const el = document.getElementById(OV_WIDGET_DOM[o.id]);
+      if (!el) continue;
+      if (el.parentElement !== box) box.appendChild(el);
+      el.style.position = 'absolute';
+      el.style.left = `${Math.round(Number(o.x) || 0)}px`;
+      el.style.top = `${Math.round(Number(o.y) || 0)}px`;
+      el.style.right = 'auto';
+      el.style.bottom = 'auto';
+      // полные коробки — «слоям» (stage/events/sr-now/so/da): их размеры — размеры
+      // сцены/окна. Размеры dt/wheel/wod живут в их собственных редакторах —
+      // самоподгонку width/height не трогаем, раскладка ведает только позицией
+      if (!['donatimer', 'wheel', 'wod'].includes(o.id)) {
+        el.style.width = `${Math.max(4, Math.round(Number(o.w) || 4))}px`;
+        el.style.height = `${Math.max(4, Math.round(Number(o.h) || 4))}px`;
+        el.style.maxWidth = 'none';
+      }
+      el.style.zIndex = String(Math.max(0, Math.round(Number(o.z) || 0)));
+      el.style.display = o.hidden === true ? 'none' : '';
+    }
+  }
+
+  window.addEventListener('resize', () => { if (ovLayoutOn()) ovApplyFit(); });
 
   // ---------- Event List: список последних событий в углу ----------
   // питается ТЕМИ ЖЕ SSE-событиями, что и алерты (одно соединение /overlay/feed)
@@ -361,7 +461,7 @@
     if (daBusy || !dq.length) return;
     const ev = dq.shift();
     daBusy = true;
-    const k = (window.innerWidth || 1920) / 1920;
+    const k = ovK();
     const fade = Math.max(0.1, Math.min(5, Number(ev.fadeSec) || 0.6));
     const dur = Math.max(3, Math.min(30, Number(ev.durationSec) || 8)) * 1000;
     const vars = { user: ev.user || 'кто-то', amount: ev.amount, message: ev.message || '' };
@@ -494,7 +594,7 @@
 
   function soRenderScene() {
     soCfg = soNormalize(soCfg);
-    const k = (window.innerWidth || 1920) / 1920;
+    const k = ovK();
     const key = JSON.stringify(soCfg.objects.map((o) => [o.id, o.type, o.image, o.z]));
     const orphan = soCfg.objects.some((o) => !soNodes.get(o.id));
     if (soRenderScene.key !== key || orphan) {
@@ -662,13 +762,16 @@
   }
 
   function dtRenderScene() {
-    const k = (window.innerWidth || 1920) / 1920;
+    const k = ovK();
     // карточка 480×170 по центру сверху
     const WW = 480 * k;
     const WH = 170 * k;
-    dtWidget.style.top = `${Math.round(60 * k)}px`;
-    dtWidget.style.left = '50%';
-    dtWidget.style.transform = 'translateX(-50%)';
+    // раскладка общего оверлея ведает позицией: свои top/left/transform молчат
+    if (!ovLayoutOn()) {
+      dtWidget.style.top = `${Math.round(60 * k)}px`;
+      dtWidget.style.left = '50%';
+      dtWidget.style.transform = 'translateX(-50%)';
+    }
     dtWidget.style.width = `${WW}px`;
     dtWidget.style.height = `${WH}px`;
     dtWidget.style.overflow = 'visible';
@@ -782,6 +885,7 @@
       if (ev.kind === 'sr') { window.srPlayer?.onEvent?.(ev); return; }
       if (ev.kind === 'shoutout') { soShow(ev); return; }
       if (ev.kind === 'socfg') { soCfg.enabled = ev.enabled !== false; return; } // панель переключила тумблер виджета шатаута — применяем сразу
+      if (ev.kind === 'ovlayout') { loadCfg(); return; } // панель сохранила раскладку — перечитать настройки и применить сразу
       if (ev.kind === 'donatimer') { dtOnEvent(ev); return; }
       if (ev.kind === 'donate-alert') { daEnqueue(ev); return; }
       if (ev.kind === 'wordofday') {
@@ -821,13 +925,16 @@
   }
 
   function whRenderScene() {
-    const k = (window.innerWidth || 1920) / 1920;
+    const k = ovK();
     // без x/y — колесо по центру сцены (как дефолт редактора)
     const cx = whCfg.x == null ? 960 : (Number(whCfg.x) || 960);
     const cy = whCfg.y == null ? 540 : (Number(whCfg.y) || 540);
     const W = whCfg.size * k;
-    whWidget.style.left = `${cx * k - W / 2}px`;
-    whWidget.style.top = `${cy * k - W / 2}px`;
+    // раскладка общего оверлея ведает позицией виджета: свои left/top молчат
+    if (!ovLayoutOn()) {
+      whWidget.style.left = `${cx * k - W / 2}px`;
+      whWidget.style.top = `${cy * k - W / 2}px`;
+    }
     whCanvas.width = W;
     whCanvas.height = W;
     whWinner.style.fontSize = `${Math.max(16, whCfg.size * 0.065) * k}px`;
@@ -870,9 +977,10 @@
     if (!whDecorEl) {
       whDecorEl = document.createElement('div');
       whDecorEl.style.cssText = 'position:fixed;inset:0;pointer-events:none;';
-      document.body.appendChild(whDecorEl);
+      // декор рулетки — в системе координат сцены: с раскладкой живёт в канве
+      (ovLayoutOn() ? document.getElementById('ov-canvas') : document.body)?.appendChild(whDecorEl);
     }
-    const k = (window.innerWidth || 1920) / 1920;
+    const k = ovK();
     whDecorEl.innerHTML = '';
     for (const im of (Array.isArray(whCfg.images) ? whCfg.images : [])) {
       if (!im || im.type !== 'image' || !im.image) continue;
@@ -1059,7 +1167,7 @@
   }
 
   function wodRenderScene() {
-    const k = (window.innerWidth || 1920) / 1920;
+    const k = ovK();
     // маленький виджет 440×180 в углу сцены (с учётом масштаба источника OBS)
     const WW = 440 * k;
     const WH = 180 * k;
@@ -1071,12 +1179,15 @@
       'bottom-right': { right: M, bottom: M },
     };
     const pos = corners[wodCfg.corner] ?? corners['top-right'];
-    wodWidget.style.left = pos.left !== undefined ? `${pos.left}px` : 'auto';
-    wodWidget.style.right = pos.right !== undefined ? `${pos.right}px` : 'auto';
-    wodWidget.style.top = pos.top !== undefined ? `${pos.top}px` : 'auto';
-    wodWidget.style.bottom = pos.bottom !== undefined ? `${pos.bottom}px` : 'auto';
-    wodWidget.style.width = `${WW}px`;
-    wodWidget.style.height = `${WH}px`;
+    // раскладка общего оверлея ведает позицией: угол-раскладка молчит, размер свой
+    if (!ovLayoutOn()) {
+      wodWidget.style.left = pos.left !== undefined ? `${pos.left}px` : 'auto';
+      wodWidget.style.right = pos.right !== undefined ? `${pos.right}px` : 'auto';
+      wodWidget.style.top = pos.top !== undefined ? `${pos.top}px` : 'auto';
+      wodWidget.style.bottom = pos.bottom !== undefined ? `${pos.bottom}px` : 'auto';
+      wodWidget.style.width = `${WW}px`;
+      wodWidget.style.height = `${WH}px`;
+    }
     wodWidget.style.overflow = 'visible';
     const key = JSON.stringify(wodCfg.objects.map((o) => [o.id, o.type, o.image, o.z]));
     const orphan = wodCfg.objects.some((o) => !wodNodes.get(o.id));

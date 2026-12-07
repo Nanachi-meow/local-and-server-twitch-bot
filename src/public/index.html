@@ -601,20 +601,49 @@
           <div class="row"><button class="act" id="ov-save">Сохранить</button></div>
         </div>
       </div>
-      <div class="card">
-        <h2>🎛 Виджеты на оверлее</h2>
-        <p class="hint">Что живёт на странице <code>/overlay</code> (общий оверлей для OBS). Это те же самые тумблеры, что и в секциях виджетов ниже/на их вкладках — второй правды нет: галка меняется мгновенно и тут, и там. Применение на оверлее живое: SSE-пуш или ближайшее событие. Пара виджетов — про оверлей точечно: тумблер шатаута скрывает только плашку (шатауты в чате работают), тумблер донат-алертов прячет только всплывашки (чат-дубли и таймер живут).</p>
-        <div class="evcard">
-          <label><input type="checkbox" id="ow-alerts" /> <b>🔔 алерты событий</b> — фоллоу/саб/рейд/мем/колесо/награда</label>
-          <label><input type="checkbox" id="ow-events" /> <b>📜 список событий</b> — Event List в углу</label>
-          <label><input type="checkbox" id="ow-wheel" /> <b>🎰 рулетка</b> — колесо при вращении (выключено = награда/команда тоже молчит)</label>
-          <label><input type="checkbox" id="ow-wod" /> <b>📖 слово дня</b> — карточка в углу</label>
-          <label title="виден на /overlay только если и этот тумблер включён, и в секции ниже НЕ стоит «не показывать на общем оверлее»; /dtimer жив всегда"><input type="checkbox" id="ow-dt" /> <b>⏱ таймер донатона</b> — часы сверху</label>
-          <label><input type="checkbox" id="ow-so" /> <b>📣 шатаут-виджет</b> — плашка при шатауте</label>
-          <label><input type="checkbox" id="ow-da" /> <b>💰 алерты донатов</b> — всплывашки по сумме</label>
-          <label title="надпись «сейчас играет» — вид музыки: выключение глушит и заказы, и плеер"><input type="checkbox" id="ow-songs" /> <b>🎵 «сейчас играет»</b> — музыка (надпись + заказы)</label>
+      <details class="guide-box" id="ov-common-box" open>
+        <summary><b>🗂 Общий оверлей</b></summary>
+        <div class="guide-body">
+          <div class="card">
+            <h2>🎛 Виджеты на оверлее</h2>
+            <p class="hint">Что живёт на странице <code>/overlay</code> (общий оверлей для OBS). Это те же самые тумблеры, что и в секциях виджетов ниже/на их вкладках — второй правды нет: галка меняется мгновенно и тут, и там. Применение на оверлее живое: SSE-пуш или ближайшее событие. Пара виджетов — про оверлей точечно: тумблер шатаута скрывает только плашку (шатауты в чате работают), тумблер донат-алертов прячет только всплывашки (чат-дубли и таймер живут).</p>
+            <div class="evcard">
+              <label><input type="checkbox" id="ow-alerts" /> <b>🔔 алерты событий</b> — фоллоу/саб/рейд/мем/колесо/награда</label>
+              <label><input type="checkbox" id="ow-events" /> <b>📜 список событий</b> — Event List в углу</label>
+              <label><input type="checkbox" id="ow-wheel" /> <b>🎰 рулетка</b> — колесо при вращении (выключено = награда/команда тоже молчит)</label>
+              <label><input type="checkbox" id="ow-wod" /> <b>📖 слово дня</b> — карточка в углу</label>
+              <label title="виден на /overlay только если и этот тумблер включён, и в секции ниже НЕ стоит «не показывать на общем оверлее»; /dtimer жив всегда"><input type="checkbox" id="ow-dt" /> <b>⏱ таймер донатона</b> — часы сверху</label>
+              <label><input type="checkbox" id="ow-so" /> <b>📣 шатаут-виджет</b> — плашка при шатауте</label>
+              <label><input type="checkbox" id="ow-da" /> <b>💰 алерты донатов</b> — всплывашки по сумме</label>
+              <label title="надпись «сейчас играет» — вид музыки: выключение глушит и заказы, и плеер"><input type="checkbox" id="ow-songs" /> <b>🎵 «сейчас играет»</b> — музыка (надпись + заказы)</label>
+            </div>
+          </div>
+          <div class="card">
+            <h2>📐 Точечный редактор раскладки</h2>
+            <p class="hint">Сцена общего оверлея /overlay: что, где и в каком слое — для всех восьми виджетов сразу. Тяни прямоугольники, магниты подскажут (синий — ось канвы, оранжевый — край соседа), <b>ctrl+z/y</b> — отмена/возврат, рамка-выделение и shift+клик — как на рабочем столе. Здесь — только геометрия и слои: включение/выключение виджетов — галками в карточке «🎛 Виджеты на оверлее» выше, размеры коробок ⏱/🎰/📖 — в их собственных редакторах ниже. До первого «💾 Сохранить раскладку» оверлей живёт прежней вёрсткой — сохранила, и редактор стал главной правдой позиций (на живом оверлее тут же, через SSE).</p>
+            <div class="rp-row" style="margin-bottom:8px">
+              <label class="hint">канва
+                <select id="ov-canvas-select" title="разрешение OBS-источника: координаты виджетов — в px канвы">
+                  <option value="1920x1080">1920×1080</option>
+                  <option value="1280x720">1280×720</option>
+                  <option value="2560x1440">2560×1440</option>
+                  <option value="custom">своя…</option>
+                </select>
+              </label>
+              <span id="ov-canvas-custom" class="hidden">ш <input type="number" id="ov-canvas-custom-w" min="640" max="3840" style="width:70px" title="ширина, px" />
+                в <input type="number" id="ov-canvas-custom-h" min="360" max="2160" style="width:70px" title="высота, px" /></span>
+              <button class="act" id="ov-layout-save">💾 Сохранить раскладку</button>
+              <button class="act ghost" id="ov-layout-reset" title="вернуть всем виджетам текущие CSS-позиции оверлея">↺ Дефолт</button>
+              <button class="act ghost" id="ov-reload-hint" title="страница оверлея подхватывает сохранённое сама (SSE) — обновлять ничего не нужно">🔍 обновить страницу оверлея</button>
+            </div>
+            <div id="ov-stage"></div>
+            <div class="evcard" style="margin-top:10px">
+              <div class="chips" id="ov-objects"></div>
+              <div id="ov-props"></div>
+            </div>
+          </div>
         </div>
-      </div>
+      </details>
       <details class="guide-box">
         <summary><b>🎰 Рулетка за баллы канала</b></summary>
         <div class="guide-body">

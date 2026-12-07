@@ -336,6 +336,28 @@ input[type='number']::-webkit-outer-spin-button { -webkit-appearance: none; marg
   touch-action: none;
   margin: 0 auto;
 }
+/* 🗂 редактор общего оверлея: сцена = вся канва (1920×1080 по умолчанию;
+   пропорции меняет select разрешения, aspect-ratio ставит app.js) */
+#ov-stage {
+  position: relative; width: 100%; aspect-ratio: 1920 / 1080;
+  border-radius: 12px; overflow: hidden;
+  background:
+    repeating-conic-gradient(rgba(255,255,255,.05) 0% 25%, rgba(0,0,0,.25) 0% 50%) 0 0 / 24px 24px;
+  border: 1px solid var(--line);
+  touch-action: none;
+}
+.ov-widget-mock {
+  background: rgba(139, 92, 246, .14);
+  border: 1px solid rgba(139, 92, 246, .55);
+  border-radius: 8px;
+  box-sizing: border-box;
+  overflow: hidden;
+  display: flex; align-items: center; justify-content: center; gap: 8px;
+  color: var(--text); font-size: 13px; font-weight: 700;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, .7);
+  user-select: none; text-align: center;
+}
+.ov-widget-mock.ov-mock-off { opacity: .35; border-style: dashed; }
 .plp-obj { position: absolute; cursor: grab; box-sizing: border-box; }
 .plp-obj:active { cursor: grabbing; }
 .plp-obj.sel { outline: 2px solid var(--accent); }
