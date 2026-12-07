@@ -55,6 +55,11 @@ export default {
     'chat.message': async (m, api) => {
       if (m?.message?.text === '!пинг') await api.say('понг от example-модуля!');
     },
+    // донат (DonateX/DA/DonatePay/ручной из панели): {id, source, amount (₽),
+    // user, login, message}. Канал события неизвестен — api.say() пишет в основной
+    'donation': async (d, api) => {
+      await api.say(`💰 ${d.user || 'кто-то'} — спасибо за ${d.amount}₽!`);
+    },
   },
 
   // lifecycle: вызывается при выключении/перезагрузке — чистим и сохраняемся

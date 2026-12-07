@@ -123,7 +123,10 @@
  * 'raid'              — рейд
  * 'sub' / 'resub' / 'subgift' — подписки
  * 'stream.online' / 'stream.offline' — стрим начался/кончился
+ * 'channel.update'     — смена категории/титула/языка канала (broadcaster_user_id, title, category_name…)
  * 'redemption'        — покупка награды канала (Channel Points)
+ * 'donation'          — донат (все источники + ручные): {id, source, amount(₽), user, login, message};
+ *                       канал события неизвестен: api.channel = null, api.say() пишет в основной канал
  * 'tick'              — каждые 20 секунд (пока бот запущен)
  *
  * ─────────────────────────────────────────────
