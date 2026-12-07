@@ -962,6 +962,8 @@ fs.writeFileSync(path.join(modsDir, 'mtest.js'), [
   "    'follow': async (ev, api) => { api.log(`follow:${ev.user_name}`); },",
   "    'sub': async (ev, api) => { api.log(`sub:${ev.chatter_user_name}`); },",
   "    'redemption': async (ev, api) => { api.log(`redemption:${ev?.reward?.title}`); },",
+  "    'donation': async (d, api) => { api.log(`donation:${d.user}:${d.amount}:${d.source}`); await api.say(`донат от ${d.user}`); },",
+  "    'channel.update': async (ev, api) => { api.log(`channel.update:${ev?.category_name}`); },",
   "  },",
   "  async start(api) { globalThis.__mtestStarted = (globalThis.__mtestStarted || 0) + 1; api.setInterval(() => { globalThis.__mtestTicks = (globalThis.__mtestTicks || 0) + 1; }, 2); },",
   "  async stop(api) { globalThis.__mtestStopped = (globalThis.__mtestStopped || 0) + 1; api.store.save(); },",
@@ -1012,6 +1014,21 @@ await mm.dispatch('channel.channel_points_custom_reward_redemption.add', {
   broadcaster_user_id: '200', user_login: 'n', user_name: 'N', user_input: 'хай', reward: { id: 'r1', title: 'мем' },
 });
 ok('модуль: хук redemption (награда канала) дёргается', logs.system.items.some((l) => String(l?.message || '').includes('redemption:мем')));
+
+// 🧩 хук donation (не EventSub — его присылает DonaTimer): оба ключа ведут в один
+// хук; канала у доната нет → api.channel = null, api.say() фолбэчит на основной канал
+const modSentBefore = sentMod.length;
+await mm.dispatch('donation', { id: 'src-donatex-900', source: 'donatex', amount: 100, currency: 'RUB', user: 'Гоша', login: 'гоша', message: 'держи' });
+ok('модуль: хук donation дёргается (короткий ключ)',
+  logs.system.items.some((l) => String(l?.message || '').includes('donation:Гоша:100:donatex')));
+ok('модуль: api.say в donation-хуке пишет в основной канал (api.channel = null)',
+  sentMod.length === modSentBefore + 1 && sentMod.at(-1)?.broadcasterId === '100');
+await mm.dispatch('channel.donation', { id: 'src-da-2', source: 'da', amount: 50, user: 'Лена' });
+ok('модуль: полный ключ channel.donation ведёт в тот же хук donation',
+  logs.system.items.some((l) => String(l?.message || '').includes('donation:Лена:50:da')));
+await mm.dispatch('channel.update', { broadcaster_user_id: '200', title: 'новый титул', category_name: 'Just Chatting' });
+ok('модуль: хук channel.update (смена категории/титула) дёргается',
+  logs.system.items.some((l) => String(l?.message || '').includes('channel.update:Just Chatting')));
 
 mm.updateSettings('mtest', { chill: 10 });
 const storedMods = JSON.parse(fs.readFileSync(modsConfigFile, 'utf8'));
@@ -1926,6 +1943,51 @@ ok('obs: ошибка переключения подсказывает дост
     ok('донатон-дедуп: другой источник с тем же id — отдельный донат (ключи по source)',
       dup._state.totalRub === 170);
     dup.stop();
+  }
+
+  // ---------- 🧩 хук модулей 'donation' из DonaTimer (dispatch при addDonation) ----------
+  {
+    const { donationKey } = await import('../src/bot/donatimer.js');
+    const modCalls = [];
+    const dtMod = new DonaTimer({
+      logs: dtLogs,
+      settings: { donaTimer: { enabled: true, baseMinutes: 10, pricePerMinute: 50 }, donations: {} },
+      modules: { dispatch: async (type, ev) => { modCalls.push({ type, ev }); } },
+    });
+    dtMod.onStreamStart();
+    dtMod.addDonation({ id: donationKey('donatex', 900), amount: 10, currency: 'USD', name: 'Гоша', message: 'на пельмени', source: 'donatex' });
+    dtMod.addDonation({ id: donationKey('donatex', 900), amount: 10, currency: 'USD', name: 'Гоша', message: 'на пельмени', source: 'donatex' });
+    ok('донатер→модули: хук donation зовётся на новый донат, дубль — нет',
+      modCalls.length === 1 && modCalls[0].type === 'donation');
+    ok('донатер→модули: payload полный (id/источник/₽/исходная валюта/юзер/сообщение)',
+      modCalls[0].ev.id === 'src-donatex-900' && modCalls[0].ev.source === 'donatex'
+      && modCalls[0].ev.amount === 920 && modCalls[0].ev.currency === 'RUB'
+      && modCalls[0].ev.originalAmount === 10 && modCalls[0].ev.originalCurrency === 'USD'
+      && modCalls[0].ev.user === 'Гоша' && modCalls[0].ev.login === 'гоша'
+      && modCalls[0].ev.message === 'на пельмени' && Number.isFinite(modCalls[0].ev.at));
+    ok('донатер→модули: канал не выдумываем — broadcaster_user_id в payload нет',
+      modCalls[0].ev.broadcaster_user_id === undefined);
+    dtMod.addManualDonation({ amount: 100, name: 'ручной' });
+    ok('донатер→модули: ручной донат тоже дёргает хук (source=manual)',
+      modCalls.length === 2 && modCalls.at(-1).ev.source === 'manual');
+    // сбойный dispatch (синхронный throw и async reject) не роняет зачисление доната
+    const dtBoom = new DonaTimer({
+      logs: dtLogs,
+      settings: { donaTimer: { enabled: true }, donations: {} },
+      modules: { dispatch: () => { throw new Error('бум'); } },
+    });
+    ok('донатер→модули: сбойный dispatch модулей не роняет зачисление доната',
+      dtBoom.addDonation({ id: 'm-boom-1', amount: 100, source: 'manual' }) === true
+      && dtBoom._state.totalRub === 100);
+    const dtReject = new DonaTimer({
+      logs: dtLogs,
+      settings: { donaTimer: { enabled: true }, donations: {} },
+      modules: { dispatch: () => Promise.reject(new Error('async бум')) },
+    });
+    ok('донатер→модули: async-отказ dispatch тоже не роняет донат',
+      dtReject.addDonation({ id: 'm-rej-1', amount: 50, source: 'manual' }) === true
+      && dtReject._state.totalRub === 50);
+    dtMod.stop(); dtBoom.stop(); dtReject.stop();
   }
 
   // ---------- №3: рестарт бота посреди эфира не убивает таймер ----------

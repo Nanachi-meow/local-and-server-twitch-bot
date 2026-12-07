@@ -15,6 +15,10 @@
  *   • manual  — кнопка/команда в панели: +сумма (время добавляется по курсу)
  * В один стрим донат считается один раз (по id от источника), между стримами
  * счётчик донатов обнуляется (время «этого» стрима живёт в состояния стрима).
+ *
+ * Модули-плагины видят каждый НОВЫЙ донат: addDonation (после дедупа) зовёт
+ * modules.dispatch('donation', {...}) — см. src/bot/modules.js (HOOK_ALIASES)
+ * и ДОКУМЕНТАЦИЯ.md → «Модули» (payload и семантика хука).
  */
 import { overlay } from './alerts.js';
 import { createHmac, timingSafeEqual } from 'node:crypto';
@@ -133,10 +137,11 @@ export function humanizeSourceError(sourceTitle, e) {
 }
 
 export class DonaTimer {
-  constructor({ logs, settings, live, fetcher = globalThis.fetch?.bind(globalThis) } = {}) {
+  constructor({ logs, settings, live, modules = null, fetcher = globalThis.fetch?.bind(globalThis) } = {}) {
     this.logs = logs;
     this.settings = settings; // живой объект (settings.donaTimer, settings.donations)
     this.live = live;
+    this.modules = modules;   // ModuleManager — хук модулей 'donation' на каждый новый донат
     this.fetcher = fetcher;
     this._tick = null;        // setInterval 1 сек
     this._poll = null;        // setInterval опроса источников
@@ -265,8 +270,14 @@ export class DonaTimer {
   }
 
   // ---------- донаты ----------
+  /** Источник из ключа дедупа ('src-donatex-123' → 'donatex'); пусто, если ключ не канонический. */
+  _sourceOf(id) {
+    const s = String(id ?? '');
+    return s.startsWith('src-') ? s.slice(4).split('-')[0] : '';
+  }
+
   /** Донат от источника (id — уникальный ключ источника). Возвращает true, если новый. */
-  addDonation({ id, amount, currency = 'RUB', name = '', message = '' }) {
+  addDonation({ id, amount, currency = 'RUB', name = '', message = '', source = '' }) {
     if (!id || this._seen.has(id)) return false;
     this._seen.add(id);
     if (this._seen.size > SEEN_MAX) this._seen.delete(this._seen.values().next().value); // самых старых под нож
@@ -280,6 +291,25 @@ export class DonaTimer {
       text: `💰 ${name || 'кто-то'} — ${rub}₽ (+${Math.floor((rub * 3600) / perHour)} сек таймеру)${message ? `: ${message.slice(0, 80)}` : ''}`,
     });
     this.push(true);
+    // 🧩 модули узнают о донате: хук 'donation'. Дубль сюда не доходит (дедуп выше),
+    // канал донату неизвестен (источники пер-аккаунтные) — broadcaster_user_id в
+    // payload нет: api.channel у модуля = null, api.say() фолбэчит на основной
+    // канал менеджера. return false из хука ничего не блокирует — донат уже
+    // зачислен, хук только уведомление. Сбой модулей не должен ронять таймер.
+    try {
+      this.modules?.dispatch?.('donation', {
+        id,
+        source: source || this._sourceOf(id),
+        amount: rub,                          // приведено к ₽ (в них живёт таймер)
+        currency: 'RUB',
+        originalAmount: Number(amount) || 0,   // как пришло от источника
+        originalCurrency: String(currency || 'RUB'),
+        user: name,
+        login: name ? String(name).toLowerCase() : '',
+        message,
+        at: Date.now(),
+      })?.catch?.(() => {});
+    } catch { /* тихо */ }
     // 💰 перехват для алертов донатов (index.js вешает сюда DonateAlerts.handle);
     // try/catch — алерты не должны ронять таймер, дубль сюда не доходит
     try { this.onDonation?.({ id, amount: rub, currency: 'RUB', name, message }); } catch { /* тихо */ }
@@ -317,7 +347,7 @@ export class DonaTimer {
   addManualDonation({ amount, name = 'вручную' }) {
     const rub = toRub(amount);
     if (!rub) return { error: 'сумма должна быть больше нуля' };
-    return this.addDonation({ id: donationKey('manual', `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`), amount: rub, currency: 'RUB', name });
+    return this.addDonation({ id: donationKey('manual', `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`), amount: rub, currency: 'RUB', name, source: 'manual' });
   }
 
   // ---------- опрос источников ----------
@@ -411,6 +441,7 @@ export class DonaTimer {
         currency: d.currency,
         name: d.name,
         message: d.message,
+        source: 'donatex',
       });
     }
   }
@@ -445,6 +476,7 @@ export class DonaTimer {
         currency: d.currency,
         name: d.name,
         message: d.message,
+        source: 'da',
       });
     }
   }
@@ -474,6 +506,7 @@ export class DonaTimer {
         currency: d.currency,
         name: d.name,
         message: d.message,
+        source: 'donatepay',
       });
     }
   }
@@ -528,6 +561,7 @@ export class DonaTimer {
         currency: rub ? 'RUB' : (d?.currency || 'RUB'),
         name: String(d?.username ?? d?.name ?? d?.user ?? d?.nickname ?? d?.vars?.name ?? ''),
         message: String(d?.message ?? d?.comment ?? d?.msg ?? ''),
+        source,
       });
       if (isNew) added++;
     }

@@ -135,8 +135,10 @@ modules.start(); // тик 'tick' каждые 20с + автоподхват п�
 const songs = new SongsManager({ logs, settings });
 commands.setSongs(songs);
 
-// ⏱ таймер донатона: старт/пауза автоматом по эфиру, донаты добавляют время
-const donaTimer = new DonaTimer({ logs, settings, live });
+// ⏱ таймер донатона: старт/пауза автоматом по эфиру, донаты добавляют время.
+// modules — менеджер модулей-плагинов: каждый новый донат уходит хуком 'donation'
+// (dispatch из addDonation; канал донату неизвестен → api.channel = null).
+const donaTimer = new DonaTimer({ logs, settings, live, modules });
 donaTimer._load(loadJson(DONATIMER_FILE, null) ?? {});
 donaTimer.setStoreSave(() => saveJson(DONATIMER_FILE, donaTimer._store()));
 // 💰 алерты донатов: хук вешается ПОСЛЕ создания, обработка в try/catch внутри
@@ -509,6 +511,9 @@ async function startRuntime() {
       desired.push({ key: `рейды @${c.login}`, type: 'channel.raid', version: '1', condition: { to_broadcaster_user_id: c.id } });
       desired.push({ key: `старт стрима @${c.login}`, type: 'stream.online', version: '1', condition: { broadcaster_user_id: c.id } });
       desired.push({ key: `конец стрима @${c.login}`, type: 'stream.offline', version: '1', condition: { broadcaster_user_id: c.id } });
+      // смена категории/титула/языка канала — хук модулей 'channel.update'
+      // (EventSub v2, авторизация не нужна — публичная информация о канале)
+      desired.push({ key: `обновление канала @${c.login}`, type: 'channel.update', version: '2', condition: { broadcaster_user_id: c.id } });
     }
     // награды канала (Channel Points): Twitch создаёт такую подписку только
     // токену ВЛАДЕЛЬЦА канала и запрещает подписки разных пользователей на

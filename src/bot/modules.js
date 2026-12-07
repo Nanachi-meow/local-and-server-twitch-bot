@@ -15,7 +15,12 @@ const HOOK_ALIASES = {
   'channel.raid': 'raid',
   'stream.online': 'stream.online',
   'stream.offline': 'stream.offline',
+  'channel.update': 'channel.update', // смена категории/титула/языка канала (EventSub v2, без скоупов)
   'channel.channel_points_custom_reward_redemption.add': 'redemption', // награда канала
+  // донат — НЕ EventSub: его присылает DonaTimer.addDonation (все источники
+  // donatex/da/donatepay + ручные из панели). Оба ключа ведут в один хук.
+  'donation': 'donation',
+  'channel.donation': 'donation',
 };
 
 /** Из chat.notification выводим понятные хуки подписок. */
@@ -44,6 +49,7 @@ function safeStoreName(name) {
  *     },
  *     events: {                     // хуки: async (событие, api) => {}
  *       'chat.message': async (m, api) => {},  // return false = перехватить событие!
+ *       'donation': async (d, api) => {},      // донат (DonaTimer; канала нет — api.channel = null)
  *       'tick': async (_, api) => {},          // раз в 20 секунд
  *     },
  *     async start(api) { ... },  // lifecycle: включение/загрузка
