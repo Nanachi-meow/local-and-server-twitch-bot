@@ -649,7 +649,7 @@
         borderColor: String(o.borderColor || ''),
         borderWidth: Math.max(0, Number(o.borderWidth) || 0),
       }));
-    return { enabled: Boolean(c.enabled), objects };
+    return { enabled: Boolean(c.enabled), hideOnOverlay: c.hideOnOverlay === true, objects };
   }
 
   /**
@@ -665,6 +665,19 @@
     const left = Math.max(0, Math.floor(Number(secondsLeft) || 0));
     if (!live && running !== true && left === 0 && Number(baseSec) > 0) return Number(baseSec);
     return left;
+  }
+
+  /**
+   * Чистая функция «показывать ли виджет таймера на этой странице» (selftest
+   * гоняет все ветки, как dtShownSeconds). Флаг hideOnOverlay («не показывать
+   * на общем оверлее» — запрос хозяйки: таймер мешает на /overlay) действует
+   * ТОЛЬКО на общий оверлей: страница /dtimer — отдельный OBS-источник «только
+   * таймер» — флаг игнорирует и не скрывается им никогда. Тумблер enabled
+   * решает везде, как раньше.
+   */
+  function dtWidgetVisible(cfg, soloTimer) {
+    if (cfg?.hideOnOverlay === true && !soloTimer) return false;
+    return Boolean(cfg?.enabled);
   }
 
   function dtFormat(sec) {
@@ -688,7 +701,17 @@
     dtWidget.style.overflow = 'visible';
     const key = JSON.stringify(dtCfg.objects.map((o) => [o.id, o.type, o.image, o.z]));
     const orphan = dtCfg.objects.some((o) => !dtNodes.get(o.id));
-    const show = Boolean(dtCfg.enabled);
+    // hideOnOverlay (запрос хозяйки): на общем оверлее виджет отсутствует
+    // ЦЕЛИКОМ — ни нулей, ни базы: узлы не держим, контейнер без .on (display:none).
+    // Страница /dtimer (SOLO_TIMER) этот путь не проходит — флаг её не скрывает
+    if (dtCfg.hideOnOverlay === true && !SOLO_TIMER) {
+      dtWidget.innerHTML = '';
+      dtNodes.clear();
+      dtRenderScene.key = null; // при снятии флага сцена пересоберётся с нуля
+      dtWidget.classList.remove('on');
+      return;
+    }
+    const show = dtWidgetVisible(dtCfg, SOLO_TIMER);
     if (dtRenderScene.key !== key || orphan) {
       dtRenderScene.key = key;
       dtWidget.innerHTML = '';
@@ -757,6 +780,7 @@
   function dtOnEvent(ev) {
     if (Array.isArray(ev.objects)) dtCfg = dtNormalize({ enabled: ev.enabled, objects: ev.objects });
     dtCfg.enabled = ev.enabled !== false;
+    dtCfg.hideOnOverlay = ev.hideOnOverlay === true; // мгновенное скрытие/показ при изменении флага на лету
     dtEv = {
       label: ev.label || '', footer: ev.footer || '', accent: ev.accent || '#ff5a4d',
       running: ev.running !== false, secondsLeft: Math.max(0, Number(ev.secondsLeft) || 0),

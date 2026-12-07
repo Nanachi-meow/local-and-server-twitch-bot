@@ -666,6 +666,7 @@
           <p class="hint">Отдельная страница <b>только с таймером</b> (без алертов) — добавь её в OBS как <b>Браузер-источник</b>: ш: 1920, в: 1080, фон прозрачный. Таймер остаётся и в общем оверлее алертов (вкладка «📺 Оверлей») — если источник уже добавлен там, ничего делать не надо.</p>
           <div class="evcard">
             <label><input type="checkbox" id="dt-enabled" /> таймер включён</label>
+            <label title="виджет таймера исчезает с общего оверлея алертов /overlay; отдельная страница «только таймер» /dtimer продолжает работать в OBS как отдельный источник"><input type="checkbox" id="dt-hide-overlay" /> не показывать на общем оверлее (/dtimer продолжает работать)</label>
             <label>стартовое время <span class="hint">— встанет при старте стрима</span>
               <input type="number" id="dt-base-h" min="0" max="999999" placeholder="ч" style="width:64px" title="часы (до 999999)" />
               <input type="number" id="dt-base-m" min="0" max="59" placeholder="мин" style="width:52px" title="минуты" />

@@ -3736,6 +3736,7 @@ function dtRender(st) {
   dtClockSnap = { sec: dt.secondsLeft ?? 0, running: dt.running === true, at: Date.now() };
   const cfg = window.__settings?.donaTimer ?? {};
   $('#dt-enabled').checked = dt.enabled === true;
+  $('#dt-hide-overlay').checked = cfg.hideOnOverlay === true; // флаг «мимо общего оверлея»: /dtimer жив при любом значении
   const baseTotal = (Number(cfg.baseMinutes) || 0) * 60 + (Number(cfg.baseSeconds) || 0);
   const ae = document.activeElement?.id;
   if (dtWritable(dtDraft, ae, 'dt-base-h')) $('#dt-base-h').value = Math.floor(baseTotal / 3600);
@@ -3806,6 +3807,7 @@ $('#dt-save').addEventListener('click', async () => {
     const st = await putSettings({
       donaTimer: {
         enabled: $('#dt-enabled').checked,
+        hideOnOverlay: $('#dt-hide-overlay').checked, // не трогать виджет на /dtimer — страница живёт отдельно
         ...sentDonaTimer,
         label: $('#dt-label').value.trim(),
         footer: $('#dt-footer').value.trim(),
@@ -3838,6 +3840,12 @@ $('#dt-enabled').addEventListener('change', async () => {
   try {
     await putSettings({ donaTimer: { enabled: $('#dt-enabled').checked } });
     toast($('#dt-enabled').checked ? 'Таймер включён ⏱' : 'Таймер выключен');
+  } catch (e) { toast(e.message, true); }
+});
+$('#dt-hide-overlay').addEventListener('change', async () => {
+  try {
+    await putSettings({ donaTimer: { hideOnOverlay: $('#dt-hide-overlay').checked } });
+    toast($('#dt-hide-overlay').checked ? 'Таймер скрыт с общего оверлея (на /dtimer остаётся)' : 'Таймер снова показывается на общем оверлее');
   } catch (e) { toast(e.message, true); }
 });
 

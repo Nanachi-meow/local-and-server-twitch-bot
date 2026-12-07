@@ -524,6 +524,10 @@ export class DonaTimer {
         .replaceAll('{price}', String(pricePerHourOf(cfg))),
       accent: cfg.accent ?? '#ff5a4d',
       objects: Array.isArray(cfg.objects) ? cfg.objects : [],
+      // флаг «не показывать на общем оверлее» (запрос хозяйки): страница /overlay
+      // гасит виджет по нему, страница /dtimer (отдельный OBS-источник) игнорирует.
+      // Едет и в /api/state, и в SSE-пуш kind=donatimer — оба собираются из state()
+      hideOnOverlay: cfg.hideOnOverlay === true,
       // база (стартовое время, сек) и факт эфира: оверлею этого хватает, чтобы
       // вне эфира с нулёвым остатком показать базу вместо нечестных нулей
       baseSec: Math.max(0, Math.round(Number(cfg.baseMinutes ?? 0) || 0)) * 60

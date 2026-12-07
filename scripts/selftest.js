@@ -3157,6 +3157,19 @@ ok('obs: ошибка переключения подсказывает дост
   mergeDonaTimer(mgBase, { baseMinutes: 59_999_940, baseSeconds: 59 });
   ok('донат-таймер: seconds-хвост не трогает минутный потолок', mgBase.baseMinutes === 59_999_940 && mgBase.baseSeconds === 59);
 
+  // 3д) флаг «не показывать на общем оверлее» (hideOnOverlay, boolean — как
+  // enabled): тонкий патч применяется и не трогает соседей; патч без поля
+  // флаг не сбрасывает; значение валидируется boolean-ом, как соседние тумблеры
+  const mgHid = { enabled: true, baseMinutes: 48345, baseSeconds: 59, label: 'старый лейбл', objects: [{ id: 'clock-0', type: 'clock', x: 20 }] };
+  mergeDonaTimer(mgHid, { hideOnOverlay: true });
+  ok('донат-таймер: флаг hideOnOverlay=true применяется, соседние поля секции целы',
+    mgHid.hideOnOverlay === true && mgHid.enabled === true && mgHid.baseMinutes === 48345
+    && mgHid.baseSeconds === 59 && mgHid.label === 'старый лейбл' && mgHid.objects.length === 1);
+  mergeDonaTimer(mgHid, { label: 'новый' });
+  mergeDonaTimer(mgHid, { hideOnOverlay: 0 });
+  ok('донат-таймер: патч без hideOnOverlay не сбрасывает флаг; значение валидируется boolean-ом (0 → false)',
+    mgHid.label === 'новый' && mgHid.hideOnOverlay === false);
+
   // 3в-бис) математики хватает на 999999 ч: 3.6e9 сек держатся в Number без
   // int32-клампа (2^31 ≈ 2.1e9), и оверлейная раскладка HH:MM:SS расширяется,
   // а не режется: 999999:11:22 — часы без padStart, минуты/секунды с ним
@@ -3298,6 +3311,33 @@ ok('obs: ошибка переключения подсказывает дост
       dtOffAir.state().live === false && dtOnAir.state().live === true
       && dtOffAir.state().baseSec === 48345 * 60 + 59 && dtOnAir.state().baseSec === 48345 * 60 + 59);
     dtOffAir.stop(); dtOnAir.stop();
+
+    // ═══════ ⏱ ФЛАГ «НЕ ПОКАЗЫВАТЬ НА ОБЩЕМ ОВЕРЛЕЕ» (hideOnOverlay, запрос хозяйки) ═══════
+    // Виджет таймера исчезает с /overlay целиком (ни нулей, ни базы), но страница
+    // /dtimer — отдельный OBS-источник «только таймер» — флаг игнорирует.
+    const dtHid = new DtPayload({ logs: dtPayloadLogs,
+      settings: { donaTimer: { enabled: true, baseMinutes: 48345, baseSeconds: 59, hideOnOverlay: true }, donations: {} },
+      live: { snapshot: () => ({ mychannel: { live: false, startedAt: null } }) } });
+    ok('оверлей-флаг: state() несёт hideOnOverlay (true из настроек → true, без поля → false) — /api/state и SSE-пуш один срез',
+      dtHid.state().hideOnOverlay === true && dtOffAir.state().hideOnOverlay === false);
+    dtHid.stop();
+
+    const reVis = /function dtWidgetVisible\(cfg, soloTimer\) \{[\s\S]*?\n  \}/;
+    ok('оверлей-флаг: логика «показывать?» извлекается из overlay.html, событие несёт флаг и гасит узлы',
+      reVis.test(ovSrc)
+      && ovSrc.includes('dtCfg.hideOnOverlay = ev.hideOnOverlay === true')   // SSE/стартовый fetch заносят флаг в cfg
+      && ovSrc.includes('dtCfg.hideOnOverlay === true && !SOLO_TIMER'));      // /dtimer (SOLO_TIMER) флаг минует
+    if (reVis.test(ovSrc)) {
+      const dtWidgetVisible = new Function(`return (${ovSrc.match(reVis)[0]})`)();
+      ok('оверлей-флаг: все ветки «показывать?» — /overlay гасит по флагу, без флага поведение прежнее',
+        dtWidgetVisible({ enabled: true, hideOnOverlay: true }, false) === false    // общий оверлей + флаг: скрыт
+        && dtWidgetVisible({ enabled: true, hideOnOverlay: false }, false) === true // общий оверлей без флага: показан
+        && dtWidgetVisible({ enabled: true }, false) === true                       // флага нет = прежнее поведение у всех
+        && dtWidgetVisible({ enabled: false, hideOnOverlay: true }, false) === false); // тумблер выключен: скрыто и без флага
+      ok('оверлей-флаг: /dtimer флагом не скрывается НИКОГДА (пока таймер включён) — OBS-источник жив',
+        dtWidgetVisible({ enabled: true, hideOnOverlay: true }, true) === true
+        && dtWidgetVisible({ enabled: false, hideOnOverlay: true }, true) === false);
+    }
   }
 
   // 3г) автошатауты: потолок 50 снят — большие списки проходят нормализацию целиком

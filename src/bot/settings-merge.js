@@ -133,6 +133,9 @@ export function mergeDonaTimer(cur, a) {
     cur.pricePerHour = Math.max(1, Math.min(100_000, Math.round((Number(cur.pricePerMinute) || 30) * 60)));
   }
   if (a.enabled !== undefined) cur.enabled = Boolean(a.enabled);
+  // «не показывать на общем оверлее»: виджет исчезает с /overlay целиком, а
+  // страница /dtimer (отдельный OBS-источник «только таймер») флаг игнорирует
+  if (a.hideOnOverlay !== undefined) cur.hideOnOverlay = Boolean(a.hideOnOverlay);
   // стартовое время: потолок 24 ч снят, анти-дурак клампит только 1 000 000-й час
   // (999 999 ч = 59 999 940 мин ≈ 114 лет; хозяйке и 10к часов мало — держим запас)
   if (a.baseMinutes !== undefined) cur.baseMinutes = Math.max(0, Math.min(59_999_940, Math.round(Number(a.baseMinutes) || 0)));
