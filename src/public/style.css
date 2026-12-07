@@ -137,6 +137,9 @@ nav {
   align-items: flex-start;
 }
 .credit-card h3 { margin: 0; }
+/* твич-карточки: аватарка стримера слева от заголовка (img вставляется внутрь h3 из app.js) */
+.credit-card[data-twitch-login] h3 { display: flex; align-items: center; gap: 10px; }
+.credit-avatar { width: 28px; height: 28px; border-radius: 9px; flex-shrink: 0; margin-right: 10px; }
 .credit-card .act { text-decoration: none; margin-top: auto; } /* все кнопки прижаты к низу — на одном уровне во всей сетке */
 /* цитата в карточке благодарности */
 .credit-quote {

@@ -2546,6 +2546,38 @@ ok('obs: ошибка переключения подсказывает дост
     && emoteUrlAllowed('https://static-cdn.jtvnw.net.evil.com/25') === false
     && EMOTE_HOSTS.size === 2);
 
+  // ---------- /api/avatar: аватарка твич-стримера в карточках «Благодарностей» ----------
+  const { sanitizeAvatarLogin, resolveAvatarUrl } = await import('../src/server.js');
+  ok('аватар: санитайз — валидный в lowercase, путь/пробел/дефис/кириллица → null (тихий 404)',
+    sanitizeAvatarLogin('Krolik_Nya') === 'krolik_nya'
+    && sanitizeAvatarLogin('ab') === 'ab'
+    && sanitizeAvatarLogin('x'.repeat(25)) === 'x'.repeat(25)
+    && sanitizeAvatarLogin('a') === null                    // короче 2
+    && sanitizeAvatarLogin('x'.repeat(26)) === null         // длиннее 25
+    && sanitizeAvatarLogin('../etc/passwd') === null
+    && sanitizeAvatarLogin('ab-cd') === null                // дефис вне [A-Za-z0-9_]
+    && sanitizeAvatarLogin('a b') === null
+    && sanitizeAvatarLogin('кролик') === null
+    && sanitizeAvatarLogin('') === null
+    && sanitizeAvatarLogin(null) === null);
+
+  const AV_CDN = 'https://static-cdn.jtvnw.net/jtv_user_pictures/mock-profile_image-70x70.png';
+  const avCalls = [];
+  const avHelix = { async getUserByLogin(l) { avCalls.push(l); return { login: l, profile_image_url: AV_CDN }; } };
+  const avUrl1 = await resolveAvatarUrl({ helix: avHelix }, 'avmocktester');
+  const avUrl2 = await resolveAvatarUrl({ helix: null }, 'avmocktester'); // хелик «недоступен» — тянет из кеша
+  ok('аватар: redirect-URL собирается из profile_image_url мок-хелика, bot-side кеш постоянный — повтора запроса к хелику нет',
+    avUrl1 === AV_CDN && avUrl2 === AV_CDN && avCalls.length === 1 && avCalls[0] === 'avmocktester');
+
+  let avNullCalls = 0;
+  const avHelixNull = { async getUserByLogin() { avNullCalls += 1; return null; } };
+  const avHelixDown = { async getUserByLogin() { throw new Error('сеть упала'); } };
+  const nf1 = await resolveAvatarUrl({ helix: avHelixNull }, 'avghostnobody');
+  const nf2 = await resolveAvatarUrl({ helix: avHelixDown }, 'avbrokenhelix');
+  const nf3 = await resolveAvatarUrl({ helix: avHelixNull }, 'avghostnobody'); // провал НЕ кешируется — хелик зовётся снова
+  ok('аватар: юзер не найден / хелик недоступен → null (роут отдаёт тихий 404), провал в кеше не оседает',
+    nf1 === null && nf2 === null && nf3 === null && avNullCalls === 2); // второй заход в хелик = провал не закеширован
+
   // ---------- DNS-rebinding: разрешённые Host, чужие — 403 (№12) ----------
   ok('host: localhost / 127.0.0.1 / [::1] с любым портом — легальны',
     isAllowedHost('localhost') === true

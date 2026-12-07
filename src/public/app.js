@@ -6088,6 +6088,24 @@ loadDonateSources().catch(() => {});
 loadQuotes().catch(() => {});
 // 🤖 дашборд открыт уже при загрузке (вкладка по умолчанию) — зарядим баланс бота
 if ($('#tab-dashboard').classList.contains('active')) requestAnimationFrame(() => loadBotPoints());
+
+// 💜 «Благодарности»: у твич-карточек — аватарка стримера слева от заголовка.
+// Карточка — flex-column, поэтому картинка ложится ВНУТРЬ h3 первым элементом
+// (заголовки [data-twitch-login] флексовые в style.css — аватарка встаёт слева от текста,
+// остальные карточки не сдвигаются). Битая картинка — onerror молча удаляет <img>.
+document.querySelectorAll('.credit-card[data-twitch-login]').forEach((card) => {
+  const h3 = card.querySelector('h3');
+  const login = card.dataset.twitchLogin || '';
+  if (!h3 || !login || h3.querySelector('.credit-avatar')) return;
+  const img = document.createElement('img');
+  img.className = 'credit-avatar';
+  img.alt = '';
+  img.loading = 'lazy';
+  img.src = `/api/avatar?login=${encodeURIComponent(login)}`;
+  img.onerror = () => img.remove();
+  h3.insertBefore(img, h3.firstChild);
+});
+
 poll();
 setInterval(poll, 2000);
 

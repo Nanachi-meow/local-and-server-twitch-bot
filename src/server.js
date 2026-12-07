@@ -65,6 +65,32 @@ export function isAllowedHost(raw) {
   return name === 'localhost' || name === '127.0.0.1' || name === '[::1]';
 }
 
+const AVATAR_LOGIN_RE = /^[a-zA-Z0-9_]{2,25}$/;
+
+/** Санитайз логина для /api/avatar: только латиница/цифры/подчёркивание, 2–25 символов, lowercase.
+ *  Всё прочее (пути, кириллица, пробелы, длина) → null → тихий 404. */
+export function sanitizeAvatarLogin(raw) {
+  const s = String(raw ?? '').trim();
+  return AVATAR_LOGIN_RE.test(s) ? s.toLowerCase() : null;
+}
+
+/** Кеш login → profile_image_url (до рестарта): аватары практически не меняются,
+ *  а редиректы браузеры толком не кешируют. Неудачи не оседают — хелик может ожить после логина бота. */
+const AVATAR_URL_CACHE = new Map();
+
+/** Логика /api/avatar без HTTP (для самотеста): по санитайзнутому логину даёт CDN-URL аватара или null.
+ *  Хелик подменяется объектом с getUserByLogin — метод-подмена, сеть не трогаем. */
+export async function resolveAvatarUrl({ helix }, login) {
+  if (!login) return null;
+  const hit = AVATAR_URL_CACHE.get(login);
+  if (hit) return hit;
+  const user = helix?.getUserByLogin ? await helix.getUserByLogin(login).catch(() => null) : null;
+  const raw = user?.profile_image_url;
+  const url = typeof raw === 'string' && raw.startsWith('https://') ? raw : null;
+  if (url) AVATAR_URL_CACHE.set(login, url);
+  return url;
+}
+
 /** allowlist: https + хост из списка (для самотеста чистой функцией). */
 export function emoteUrlAllowed(raw) {
   try {
@@ -409,6 +435,17 @@ export function createHttpServer({ app }) {
     // ---------- API ----------
     if (route === '/api/state' && req.method === 'GET') {
       sendJson(res, 200, app.apiState());
+      return;
+    }
+
+    // ---------- 💜 аватарка твич-стримера для карточек «Благодарностей»: 302 на CDN-картинку.
+    // Мусор/юзер не найден/хелик недоступен (бот не залогинен) → тихий 404 без тела:
+    // панель скрывает битую <img> через onerror, наружу ошибку не палит ----------
+    if (route === '/api/avatar' && req.method === 'GET') {
+      const login = sanitizeAvatarLogin(u.searchParams.get('login'));
+      const url = login ? await resolveAvatarUrl(app, login) : null;
+      if (url) send(res, 302, '', { Location: url, 'Cache-Control': 'public, max-age=86400' });
+      else send(res, 404, '');
       return;
     }
 
