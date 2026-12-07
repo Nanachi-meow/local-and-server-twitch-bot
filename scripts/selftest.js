@@ -1489,6 +1489,52 @@ ok('цвет: мусор и имена вне списка отклоняютс�
   ['#12345', '123456', '#gggggg', '#12abEFf', 'красный', 'gold', 'Golden', 'aquamarine', 'outline blue', '']
     .every((c) => sanitizeChatColor(c) === null));
 
+// ---------- 🎨 личный цвет ника в чате: EventSub chat.message.color → logs.chat → панель ----------
+// До фикса живой чат панели красил ВСЕ ники акцентом (#9146ff): бот выглядел фиолетовым,
+// хотя на Twitch он зелёный. Теперь цвет автора долетает из события до лога и рендерится.
+{
+  const procColor = new EventProcessor({ helix: fakeHelixSo, auth: fakeAuth, logs, settings: { events: {} }, state: { counters: {} }, channels: registry });
+  await procColor.onChatMessage({ broadcaster_user_id: '200', chatter_user_id: '77', chatter_user_login: 'green_user', chatter_user_name: 'GreenUser', message: { text: 'я зелёный' }, color: '#00FF7F' });
+  ok('чат-цвет: EventSub chat.message.color долетает до logs.chat (санитайз пропускает #RRGGBB)',
+    logs.chat.items.at(-1)?.login === 'green_user' && logs.chat.items.at(-1)?.color === '#00FF7F');
+  await procColor.onChatMessage({ broadcaster_user_id: '200', chatter_user_id: '78', chatter_user_login: 'plain', chatter_user_name: 'Plain', message: { text: 'дефолт' }, color: '' });
+  const plainRow = logs.chat.items.at(-1);
+  await procColor.onChatMessage({ broadcaster_user_id: '200', chatter_user_id: '79', chatter_user_login: 'weird', chatter_user_name: 'Weird', message: { text: 'мусор' }, color: '"><script>' });
+  const weirdRow = logs.chat.items.at(-1);
+  ok('чат-цвет: пустой цвет (дефолт Twitch) и мусор в лог не попадают → панель красит акцентом',
+    plainRow?.login === 'plain' && plainRow.color === undefined
+    && weirdRow?.login === 'weird' && weirdRow.color === undefined);
+
+  // рендер живого чата панели: в style пускаем ТОЛЬКО #RRGGBB (строка идёт в innerHTML)
+  const panelSrc = fs.readFileSync(new URL('../src/public/app.js', import.meta.url), 'utf8');
+  const ncExpr = panelSrc.match(/^ *const nc = (.+);$/m)?.[1];
+  const ncOf = ncExpr ? new Function('m', `return (${ncExpr});`) : null;
+  ok('чат-цвет: панель красит ник цветом автора, фолбэк — акцент (только #RRGGBB, мимо — без style)',
+    Boolean(ncOf) && ncOf({ color: '#00FF7F' }) === ' style="color:#00FF7F"'
+    && ncOf({ color: '#00ff7f' }) === ' style="color:#00ff7f"'
+    && ncOf({ color: '' }) === '' && ncOf({}) === ''
+    && ncOf({ color: '"><script>' }) === '' && ncOf({ color: 'red' }) === '');
+
+  // ошибка живого экшена botcolor: английский «Missing scope» → человеческий рецепт
+  const idxSrc = fs.readFileSync(new URL('../src/index.js', import.meta.url), 'utf8');
+  const heBody = idxSrc.match(/  humanizeError\(e\) \{[\s\S]*?\n  \},/)?.[0];
+  const humanize = heBody
+    ? new Function('HelixError', 'e', heBody.replace(/^  humanizeError\(e\) \{/, '').replace(/\n  \},$/, ''))
+    : null;
+  const { HelixError: HE } = await import('../src/twitch/helix.js');
+  ok('чат-цвет/ошибка: «Missing scope: user:manage:chat_color» → рецепт «выйди и войди как бот»',
+    Boolean(humanize)
+    && humanize(HE, new HE('Missing scope: user:manage:chat_color', 401)).includes('выйди и войди как бот заново')
+    && humanize(HE, new HE('нет прав', 403)).includes('/mod')
+    && humanize(HE, new Error('свой текст')) === 'свой текст');
+
+  const htmlSrc = fs.readFileSync(new URL('../src/public/index.html', import.meta.url), 'utf8');
+  ok('чат-цвет/UI: подсказки про повторный вход усилены в обеих карточках цвета',
+    (htmlSrc.match(/нужен повторный вход бота/g) || []).length === 2
+    && htmlSrc.includes('Missing scope: user:manage:chat_color')
+    && htmlSrc.includes('«🤖 Аккаунт бота» → Выйти'));
+}
+
 // ---------- баллы бота: геттер внутренней points-системы ----------
 const { botPointsBalance } = await import('../src/store.js');
 ok('баллы: файла нет — 0 (и без логина тоже)', botPointsBalance('nanachi_nya_bot') === 0 && botPointsBalance(null) === 0);

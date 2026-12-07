@@ -1517,6 +1517,11 @@ const app = {
 
   humanizeError(e) {
     if (e instanceof HelixError) {
+      // смена цвета ника: у старого входа бота нет права user:manage:chat_color —
+      // лечится только повторным входом (при новом входе Twitch спросит разрешение)
+      if (/missing scope[:\s]*user:manage:chat_color/i.test(String(e.message || ''))) {
+        return 'Права на смену цвета нет в этом входе бота — выйди и войди как бот заново: при входе Twitch спросит разрешение «Смена цвета ника», разреши его, и кнопки заработают';
+      }
       if (e.status === 403) return 'Нет прав: сделай бота модератором канала (/mod имя_бота в своём чате)';
       if (e.status === 429) return 'Twitch просит притормозить (лимит частоты)';
       return `Twitch: ${e.message}`;
