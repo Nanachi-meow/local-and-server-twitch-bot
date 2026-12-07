@@ -421,6 +421,17 @@ main { padding: 16px 22px 60px; max-width: 1280px; margin: 0 auto; }
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 @media (max-width: 900px) { .grid2 { grid-template-columns: 1fr; } }
 
+/* Дашборд: лента событий — под быстрыми действиями, карточка «Бот» — правая колонка на всю высоту.
+   Действует только на детей .grid2-dash, прочие .grid2 (если появятся) не затрагиваются. */
+.grid2-dash { grid-template-areas: "qa bot" "feed bot"; margin-bottom: 16px; }
+.grid2-dash > .card { margin-bottom: 0; }
+.grid2-dash > .card:nth-child(1) { grid-area: qa; }
+.grid2-dash > .card:nth-child(2) { grid-area: bot; }
+.grid2-dash > .card:nth-child(3) { grid-area: feed; }
+@media (max-width: 900px) {
+  .grid2-dash { grid-template-areas: "qa" "bot" "feed"; }
+}
+
 .statgrid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
