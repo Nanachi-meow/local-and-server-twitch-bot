@@ -109,6 +109,89 @@ export function mergeSongs(cur, a, ctx = {}, warnings = []) {
   }
 }
 
+/**
+ * 🗂 РАСКЛАДКА ОБЩЕГО ОВЕРЛЕЯ (settings.overlayLayout): канва + 8 виджетов.
+ *
+ * Семантика (запрос хозяйки: «очень точечный редактор общего оверлея»):
+ *   • СЕКЦИЯ НЕ СУЩЕСТВУЕТ → страница /overlay живёт СТАРОЙ вёрсткой (легаси-режим,
+ *     ноль изменений). Секция рождается первым «💾 Сохранить раскладку» в редакторе
+ *     панели — после этого applyOverlayLayout на странице применяет позиции из cfg.
+ *   • Дефолты = ТЕКУЩИЕ фактические позиции виджетов из CSS/JS overlay.html
+ *     (миграция: нет объекта — считаем из дефолтов, НЕ из нулей; чужие секции не трогаем).
+ *   • Редактор управляет ТОЛЬКО геометрией/zIndex/скрытием: родные тумблеры виджетов
+ *     (карточка «🎛 Виджеты на оверлее») — вторая правда НЕ заводится.
+ *
+ * Канва: клампы 640×360…3840×2160. Координаты объектов — в px канвы, разумные
+ * границы канвы +150 (чуть за краем — можно, чтобы виджет выглядывал).
+ */
+export const OVERLAY_LAYOUT_WIDGETS = ['alerts', 'eventFeed', 'wheel', 'wod', 'donatimer', 'so', 'donateAlerts', 'nowPlaying'];
+
+/** Дефолтная раскладка — чистая функция из CSS-констант overlay.html.
+ *  wheelOverlay — живые настройки wheel.overlay (центр x/y + диаметр): коробка
+ *  рулетки считается от них, потому что её фактическая позиция живёт в собственном
+ *  редакторе рулетки, а не в CSS. Нет настроек — дефолт рулетки (760,340,400). */
+export function overlayLayoutDefaults(wheelOverlay) {
+  const wo = wheelOverlay ?? {};
+  const cx = wo.x == null ? 960 : (Number(wo.x) || 960);
+  const cy = wo.y == null ? 540 : (Number(wo.y) || 540);
+  const size = Math.max(100, Number(wo.size) || 400);
+  const num = (v, dflt) => (Number.isFinite(Number(v)) ? Math.round(Number(v)) : dflt);
+  return {
+    canvas: { w: 1920, h: 1080 },
+    objects: [
+      // 🔔 алерты: #stage — fixed inset:0 (flex-колонка сверху по центру)
+      { id: 'alerts', x: 0, y: 0, w: 1920, h: 1080, z: 10, hidden: false },
+      // 📜 список событий: #events — top:16 right:16, max-width 420
+      { id: 'eventFeed', x: num(1920 - 16 - 420, 1484), y: 16, w: 420, h: 160, z: 20, hidden: false },
+      // 🎰 рулетка: #wheel-widget — из wheel.overlay (центр − size/2); CSS z-index:45
+      { id: 'wheel', x: cx - Math.round(size / 2), y: cy - Math.round(size / 2), w: size, h: size, z: 45, hidden: false },
+      // 📖 слово дня: #wod-widget — угол top-right, карточка 440×180, отступ 24
+      { id: 'wod', x: num(1920 - 24 - 440, 1456), y: 24, w: 440, h: 180, z: 30, hidden: false },
+      // ⏱ таймер донатона: карточка 480×170 по центру сверху (top:60); CSS z-index:40
+      { id: 'donatimer', x: num((1920 - 480) / 2, 720), y: 60, w: 480, h: 170, z: 40, hidden: false },
+      // 📣 шатаут: #so-widget — fixed inset:0 (сцена плашки)
+      { id: 'so', x: 0, y: 0, w: 1920, h: 1080, z: 5, hidden: false },
+      // 💰 алерты донатов: #da-widget — fixed inset:0 (сцена 1920×1080); CSS z-index:46
+      { id: 'donateAlerts', x: 0, y: 0, w: 1920, h: 1080, z: 46, hidden: false },
+      // 🎵 «сейчас играет»: #sr-now — right:24 top:84 (номинальная коробка 360×40)
+      { id: 'nowPlaying', x: num(1920 - 24 - 360, 1536), y: 84, w: 360, h: 40, z: 15, hidden: false },
+    ],
+  };
+}
+
+/** 🗂 merge раскладки: canvas-клампы 640×360…3840×2160; объекты — только 8 известных
+ *  ключей, каждый отдельно (тонкий патч не убивает соседей — контракт слоя);
+ *  отсутствующий в патче объект сохраняет текущее значение, а если и его нет —
+ *  дефолт (миграция «no section → defaults»). ctx = { wheel } — живой wheel.overlay
+ *  для дефолта коробки рулетки (его фактическая позиция зависит от его же настроек). */
+export function mergeOverlayLayout(cur, a, ctx = {}) {
+  cur.canvas ??= { w: 1920, h: 1080 };
+  cur.objects ??= [];
+  if (a.canvas !== undefined && a.canvas !== null && typeof a.canvas === 'object') {
+    cur.canvas.w = num(a.canvas.w, 640, 3840, 1920);
+    cur.canvas.h = num(a.canvas.h, 360, 2160, 1080);
+  }
+  const present = new Map((Array.isArray(cur.objects) ? cur.objects : []).filter(Boolean).map((o) => [String(o.id), o]));
+  const defaults = new Map(overlayLayoutDefaults(ctx.wheel).objects.map((o) => [o.id, o]));
+  const patchList = new Map((Array.isArray(a.objects) ? a.objects : [])
+    .filter((o) => o && OVERLAY_LAYOUT_WIDGETS.includes(String(o.id)))
+    .map((o) => [String(o.id), o]));
+  // координатный кламп: канва ±150 (виджету разрешено чуть выглядывать за край)
+  const cLim = (v, max, dflt) => num(v, -150, max + 150, dflt);
+  cur.objects = OVERLAY_LAYOUT_WIDGETS.map((id) => {
+    const src = patchList.get(id) ?? present.get(id) ?? defaults.get(id);
+    return {
+      id,
+      x: cLim(src.x, cur.canvas.w, defaults.get(id).x),
+      y: cLim(src.y, cur.canvas.h, defaults.get(id).y),
+      w: num(src.w, 20, cur.canvas.w + 300, defaults.get(id).w),
+      h: num(src.h, 20, cur.canvas.h + 300, defaults.get(id).h),
+      z: num(src.z, 0, 99, defaults.get(id).z),
+      hidden: Boolean(src.hidden), // скрытие на раскладке ХРАНИТСЯ, но галки в редакторе нет (без второй правды)
+    };
+  });
+}
+
 /** 📣 автошатауты: нормализация списка людей. Потолок 50 снят (было slice(0,50));
  *  остался анти-дурак кап 500 — Twitch всё равно не обрабатывает простыню в
  *  500+ логинов, а мусорный патч не должен раздувать файл настроек. */

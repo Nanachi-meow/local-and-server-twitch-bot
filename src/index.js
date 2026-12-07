@@ -25,7 +25,7 @@ import { ModuleWriter } from './bot/module-writer.js';
 import { McpServer } from './bot/mcp.js';
 import { randomBytes } from 'node:crypto';
 // мердж-слой секций настроек: тонкий PUT обязан сохранять неспомянутые поля (слёт настроек)
-import { mergeSongs, mergeDonaTimer, mergeDonations, mergeDonateAlerts, mergeProxy, mergeVod, mergeAgent, mergeModuleWriter, mergeWordOfDay, mergeUpdates, normalizeAutoShoutoutUsers, donaTimerBackupSlice, donaTimerRestorePicks } from './bot/settings-merge.js';
+import { mergeSongs, mergeDonaTimer, mergeDonations, mergeDonateAlerts, mergeProxy, mergeVod, mergeAgent, mergeModuleWriter, mergeWordOfDay, mergeUpdates, mergeOverlayLayout, normalizeAutoShoutoutUsers, donaTimerBackupSlice, donaTimerRestorePicks } from './bot/settings-merge.js';
 import { CoreRunner, parseSubscription, parseProxyLink } from './bot/proxy-cores.js';
 import { setCoreAddress, httpRequest, probeSocksPortWithRetries } from './bot/proxy.js';
 import { loadJson, DONATIMER_FILE, botPointsBalance, CONFIG_FILE, MODULES_DIR } from './store.js';
@@ -1017,6 +1017,16 @@ const app = {
         if (o.winnerTemplate !== undefined) curO.winnerTemplate = String(o.winnerTemplate).slice(0, 200);
       }
       // колесо см. выше — push настроек не нужен, панель читает из /api/settings
+    }
+    // 🗂 раскладка общего оверлея (канва + позиции 8 виджетов). Секция НЕ
+    // дефолтится в loadSettings: она рождается первым «💾 Сохранить раскладку»
+    // в редакторе — до этого страница /overlay живёт старой вёрсткой. Дефолт
+    // коробки рулетки в мерже считается от её живых wheel.overlay-настроек.
+    if (patch.overlayLayout !== undefined && patch.overlayLayout !== null && typeof patch.overlayLayout === 'object') {
+      mergeOverlayLayout(settings.overlayLayout ??= {}, patch.overlayLayout, { wheel: settings.wheel?.overlay });
+      // страница /overlay подхватывает раскладку сразу: достаточно пинга —
+      // loadCfg перечитает /api/settings и применит applyOverlayLayout
+      try { overlay.push({ kind: 'ovlayout' }); } catch {}
     }
     // награды канала (редемпции): таблица мэппингов + кулдаун
     if (patch.redemptions && typeof patch.redemptions === 'object') {
