@@ -1173,6 +1173,7 @@ export function loadSettings() {
     // оверлей-виджет автошатаута: аватарка + текст, раскладка как у плеера музыки
     shoutoutOverlay: {
       v: 1,
+      enabled: true,     // тумблер «плашка шатаута на /overlay» (карточка «Виджеты на оверлее»); выкл — шатауты в чате живут
       duration: 10,       // сколько висит плашка, сек
       objects: [],        // пусто = дефолт: аватар сверху, текст ниже
       ...(stored.shoutoutOverlay ?? {}),
@@ -1298,6 +1299,7 @@ export function loadSettings() {
     // 💰 алерты донатов (События → Подвкладка «Донаты»): активируются только
     // созданием первого алерта — пустые списки = прежнее поведение, без флагов
     donateAlerts: {
+      enabled: true,  // глобальный тумблер виджета «алерты донатов на /overlay»; выкл — донаты проходят тихо, чат-дубли живут
       alerts: [],  // [{ id, name, enabled, match, layout, durationSec, fadeSec, chatEnabled, chatTemplate }]
       presets: [], // [{ id, name, layout }] — заготовки раскладок
       ...(stored.donateAlerts ?? {}),

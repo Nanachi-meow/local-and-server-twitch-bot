@@ -226,10 +226,11 @@ export function mergeDonations(cur, a) {
   }
 }
 
-/** 💰 алерты донатов: списки алертов и заготовок (частичный патч: без поля — не трогаем). */
+/** 💰 алерты донатов: тумблер виджета на /overlay + списки алертов и заготовок (частичный патч: без поля — не трогаем). */
 export function mergeDonateAlerts(cur, a) {
   cur.alerts ??= [];
   cur.presets ??= [];
+  if (a.enabled !== undefined) cur.enabled = Boolean(a.enabled);
   if (Array.isArray(a.alerts)) cur.alerts = sanitizeAlertsList(a.alerts);
   if (Array.isArray(a.presets)) cur.presets = sanitizePresetsList(a.presets);
 }

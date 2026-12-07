@@ -336,20 +336,27 @@ export class DonateAlerts {
     const user = String(name || 'кто-то');
     const amountStr = fmtRub(Number(amount) || 0);
     let pushed = false;
-    try {
-      this.overlay?.push?.({
-        kind: 'donate-alert',
-        channel,
-        user,
-        amount: amountStr,
-        message: String(message || ''),
-        layout: Array.isArray(alert?.layout) ? alert.layout : [],
-        durationSec: Number(alert?.durationSec) || 8,
-        fadeSec: Number(alert?.fadeSec) || 0.6,
-        alertName: String(alert?.name || ''),
-      });
-      pushed = true;
-    } catch { /* оверлей не должен ронять чат/лог и наоборот */ }
+    // Тумблер «алерты донатов на /overlay» (карточка «Виджеты на оверлее»):
+    // false — в оверлей не пушим, но чат-дубли и лог живут своей жизнью.
+    // Поля нет у тех, кто сохранял настройки до его появления — прежнее
+    // поведение: показываем. settings — живой объект, тумблер применяется
+    // к следующему донату без пересоздания движка.
+    if (this.cfg().enabled !== false) {
+      try {
+        this.overlay?.push?.({
+          kind: 'donate-alert',
+          channel,
+          user,
+          amount: amountStr,
+          message: String(message || ''),
+          layout: Array.isArray(alert?.layout) ? alert.layout : [],
+          durationSec: Number(alert?.durationSec) || 8,
+          fadeSec: Number(alert?.fadeSec) || 0.6,
+          alertName: String(alert?.name || ''),
+        });
+        pushed = true;
+      } catch { /* оверлей не должен ронять чат/лог и наоборот */ }
+    }
     if (alert?.chatEnabled === true) {
       try {
         const text = fillTokens(alert.chatTemplate, { user, amount: amountStr, message: String(message || '') }).slice(0, 480);

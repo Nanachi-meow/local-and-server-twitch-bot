@@ -868,6 +868,11 @@ const app = {
     if (patch.shoutoutOverlay !== undefined && patch.shoutoutOverlay !== null && typeof patch.shoutoutOverlay === 'object') {
       const cur = settings.shoutoutOverlay ??= { v: 1, objects: [] };
       const a = patch.shoutoutOverlay;
+      if (a.enabled !== undefined) {
+        cur.enabled = Boolean(a.enabled);
+        // мгновенное применение на /overlay: виджет шатаута слушает socfg-пуш тумблера
+        try { overlay.push({ kind: 'socfg', enabled: cur.enabled !== false }); } catch {}
+      }
       if (a.duration !== undefined) cur.duration = Math.max(2, Math.min(60, Math.round(Number(a.duration) || 10)));
       if (Array.isArray(a.objects)) {
         const num = (v, min, max, dflt) => {

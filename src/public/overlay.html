@@ -114,13 +114,6 @@
   .so-obj-image img { width: 100%; height: 100%; display: block; }
   #so-widget { position: fixed; inset: 0; opacity: 0; transition: opacity .35s ease; pointer-events: none; }
   #so-widget.on { opacity: 1; }
-  /* подсказка: браузер запретил автозвук до первого клика по странице */
-  #mute-hint {
-    position: fixed; left: 10px; bottom: 30px;
-    font-size: 13px; color: rgba(255, 255, 255, .75);
-    background: rgba(10, 8, 20, .7); border-radius: 8px; padding: 4px 10px;
-    text-shadow: 0 1px 3px #000; cursor: pointer;
-  }
   /* виджет «сейчас играет» — только надпись, звук живёт на /music */
   #sr-now {
     position: fixed; right: 24px; top: 84px;
@@ -159,7 +152,6 @@
   <div id="stage"></div>
   <div id="sr-now" class="hidden"></div>
   <div id="events" hidden></div>
-  <div id="mute-hint" class="hidden" title="включить звук видео">🔇 клик — включить звук видео</div>
   <div id="donatimer-widget"></div>
   <div id="da-widget"></div>
   <div id="conn">…</div>
@@ -313,20 +305,13 @@
     if (mediaName) {
       mediaEl = el.querySelector('video');
       if (mediaEl) {
+        // звук сразу, без user-gesture гейта: OBS Browser Source разрешает
+        // автозвук — так живёт каждая копия оверлея. Обычный браузер, если
+        // запретил автозвук, получит немое видео (гейт «клик-размьюта» убран)
         const v = vol(kindCfg?.soundVolume ?? 85);
-        mediaEl.dataset.wantVol = String(v); // целевая громкость — пригодится после «разрешения звука»
         mediaEl.muted = v <= 0;
         mediaEl.volume = Math.max(0.001, v);
-        if (v > 0 && !userInteracted) {
-          // браузер без клика по странице не даёт автозвук: играем тихо и подсказываем
-          mediaEl.play().catch(() => {
-            mediaEl.muted = true;
-            mediaEl.play().catch(() => {});
-            showMuteHint();
-          });
-        } else {
-          mediaEl.play().catch(() => { mediaEl.muted = true; mediaEl.play().catch(() => {}); });
-        }
+        mediaEl.play().catch(() => { mediaEl.muted = true; mediaEl.play().catch(() => {}); });
       }
     }
 
@@ -432,16 +417,12 @@
         v.autoplay = true;
         v.loop = true;
         v.playsInline = true;
+        // как у видео rw-алертов: звук сразу (OBS разрешает автозвук без
+        // клика); обычный браузер при запрете получит немое видео — без
+        // подсказок и user-gesture гейта
         const wantVol = o.videoSound === false ? 0 : vol(Number(o.volume ?? 85));
-        v.dataset.wantVol = String(wantVol);
-        if (wantVol > 0 && !userInteracted) {
-          v.muted = true;
-          showMuteHint();
-        } else {
-          v.muted = wantVol <= 0;
-          if (wantVol > 0) v.volume = Math.max(0.001, wantVol);
-          else v.muted = true;
-        }
+        v.muted = wantVol <= 0;
+        if (wantVol > 0) v.volume = Math.max(0.001, wantVol);
         v.play().catch(() => { v.muted = true; v.play().catch(() => {}); });
         div.appendChild(v);
         daMedia.push(v);
@@ -459,7 +440,7 @@
 
 
   // ---------- виджет шатаута: аватарка + текст по раскладке (как у плеера музыки) ----------
-  let soCfg = { v: 1, duration: 10, objects: [] };
+  let soCfg = { v: 1, enabled: true, duration: 10, objects: [] };
   const soWidget = document.createElement('div');
   soWidget.id = 'so-widget';
   document.body.appendChild(soWidget);
@@ -480,6 +461,7 @@
     if (Array.isArray(c.objects) && c.objects.length) {
       return {
         v: 1,
+        enabled: c.enabled !== false, // тумблер «плашка шатаута на /overlay»; без поля (старые сейвы) = показываем
         duration: Math.max(2, Math.min(60, Number(c.duration) || 8)),
         objects: c.objects
           .filter((o) => o && ['avatar', 'banner', 'text', 'backdrop', 'image'].includes(o.type))
@@ -497,7 +479,17 @@
           })),
       };
     }
-    return { v: 1, duration: Math.max(2, Math.min(60, Number(c.duration) || 8)), objects: soDefaultObjects() };
+    return { v: 1, enabled: c.enabled !== false, duration: Math.max(2, Math.min(60, Number(c.duration) || 8)), objects: soDefaultObjects() };
+  }
+
+  /**
+   * Чистая функция «показывать ли виджет шатаута» (selftest гоняет ветки).
+   * Тумблер shoutoutOverlay.enabled прячет плашку с /overlay, не трогая сам
+   * шатаут (текст в чате и карточку Twitch). Поля нет у тех, кто сохранял
+   * настройки до его появления — это прежнее поведение: показываем.
+   */
+  function soWidgetVisible(cfg) {
+    return cfg?.enabled !== false;
   }
 
   function soRenderScene() {
@@ -568,6 +560,7 @@
   }
 
   function soShow(ev) {
+    if (!soWidgetVisible(soCfg)) return; // виджет выключен тумблером — плашки нет
     soEv = ev;
     soRenderScene();
     soWidget.classList.add('on');
@@ -577,26 +570,6 @@
       soEv = null;
     }, Math.max(2, Number(soCfg.duration) || 10) * 1000);
   }
-
-  // ---------- звук видео: браузер требует клик до первого автовоспроизведения со звуком ----------
-  // в OBS Browser Source обычно можно и так; в обычном браузере — до первого клика глушим,
-  // потом включаем всем играющим видео их целевую громкость
-  let userInteracted = false;
-  function showMuteHint() {
-    const h = document.getElementById('mute-hint');
-    if (h && userInteracted) return;
-    if (h) h.classList.remove('hidden');
-  }
-  function unmuteAll() {
-    document.querySelectorAll('#stage video, #da-widget video').forEach((v) => {
-      const want = Number(v.dataset.wantVol || 0);
-      if (want > 0) { v.muted = false; v.volume = Math.max(0.001, want); }
-    });
-    document.getElementById('mute-hint')?.classList.add('hidden');
-  }
-  document.addEventListener('pointerdown', () => { userInteracted = true; unmuteAll(); }, { once: false });
-  document.addEventListener('keydown', () => { userInteracted = true; unmuteAll(); }, { once: false });
-  document.getElementById('mute-hint').addEventListener('click', unmuteAll);
 
   function escapeHtml(s) {
     return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -808,6 +781,7 @@
       if (SOLO_TIMER && ev.kind !== 'donatimer') return; // страница «только таймер»: остальное мимо
       if (ev.kind === 'sr') { window.srPlayer?.onEvent?.(ev); return; }
       if (ev.kind === 'shoutout') { soShow(ev); return; }
+      if (ev.kind === 'socfg') { soCfg.enabled = ev.enabled !== false; return; } // панель переключила тумблер виджета шатаута — применяем сразу
       if (ev.kind === 'donatimer') { dtOnEvent(ev); return; }
       if (ev.kind === 'donate-alert') { daEnqueue(ev); return; }
       if (ev.kind === 'wordofday') {

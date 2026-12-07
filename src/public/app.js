@@ -1033,6 +1033,7 @@ async function loadSettings() {
   renderTimers();
   renderObs();
   renderRedemptions();
+  refreshOverlayWidgets(); // карточка «🎛 Виджеты на оверлее» — из первых настроек после загрузки панели
 }
 
 // однострочный статус алерта на кнопке карточки: клик = открыть модалку
@@ -1466,6 +1467,7 @@ async function putSettings(patch) {
   }
   window.__settings = st;
   for (const key of Object.keys(patch ?? {})) SETTINGS_SECTION_RENDERERS[key]?.();
+  refreshOverlayWidgets(); // галки «🎛 Виджеты на оверлее» и родные чек-боксы — из свежего среза
   return st; // важно: модалка алерта и другие вызовы кладут это в window.__settings
 }
 
@@ -1783,6 +1785,7 @@ async function loadOverlaySettings() {
   $('#ov-open').href = `${location.origin}/overlay?test=follow`;
   $('#ov-enabled').checked = Boolean(a.enabled);
   $('#ov-eventlist').checked = Boolean(a.eventList?.enabled);
+  refreshOverlayWidgets(); // карточка «🎛 Виджеты на оверлее» + родные галки секций из одного среза
   renderMediaFiles();
   // TTS-блок «🔊 Озвучка»
   const tts = a.tts ?? {};
@@ -1791,6 +1794,67 @@ async function loadOverlaySettings() {
   $('#tts-volume').value = tts.volume ?? 1;
   fillTtsVoices(String(tts.voiceName ?? ''));
   __overlayLoaded = true; // настройки отрисованы — теперь можно собирать и слать
+}
+
+// ---------------- 🎛 Виджеты на оверлее: тумблеры одного места ----------------
+// Карточка на вкладке «📺 Оверлей» собирает галки ВСЕХ виджетов общего /overlay
+// в одном месте. Никакой второй правды: каждый чек-бокс — тонкий клиент к
+// «родному» тумблеру виджета (тому же, что в его секции ниже или на его
+// вкладке: wh-enabled, wod-enabled, dt-enabled, sg-enabled…). Сохранение —
+// мгновенное по изменению (putSettings точечного патча родной секции);
+// на /overlay применяется живьём: у каждого виджета уже есть свой канал
+// (SSE-пуш wordofday/donatimer/socfg, ближайший rw-событие, 60-сек рефич cfg).
+// Виден на /overlay = тумблер включён; для таймера донатона — в связке с
+// donaTimer.hideOnOverlay (виден только если оба «включены», /dtimer не затронут).
+function refreshOverlayWidgets() {
+  const st = window.__settings ?? {};
+  const set = (id, v) => {
+    const e = document.getElementById(id);
+    if (e && document.activeElement !== e) e.checked = Boolean(v);
+  };
+  // карточка «🎛 Виджеты на оверлее»
+  set('ow-alerts', st.alerts?.enabled !== false);
+  set('ow-events', st.alerts?.eventList?.enabled === true);
+  set('ow-wheel', st.wheel?.enabled === true);
+  set('ow-wod', st.wordOfDay?.enabled === true);
+  set('ow-dt', st.donaTimer?.enabled === true);
+  set('ow-so', st.shoutoutOverlay?.enabled !== false);
+  set('ow-da', st.donateAlerts?.enabled !== false);
+  set('ow-songs', st.songs?.enabled === true);
+  // родные галки тех же виджетов — одна правда на обе стороны.
+  // #sg-enabled трогаем только у гидратированной формы музыки (fill-стратегия вкладки).
+  set('ov-enabled', st.alerts?.enabled !== false);
+  set('ov-eventlist', st.alerts?.eventList?.enabled === true);
+  set('wh-enabled', st.wheel?.enabled === true);
+  set('wod-enabled', st.wordOfDay?.enabled === true);
+  set('dt-enabled', st.donaTimer?.enabled === true);
+  set('dt-hide-overlay', st.donaTimer?.hideOnOverlay === true);
+  set('aso-widget-enabled', st.shoutoutOverlay?.enabled !== false);
+  set('da-enabled', st.donateAlerts?.enabled !== false);
+  if (typeof sgHydrated !== 'undefined' && sgHydrated) set('sg-enabled', st.songs?.enabled === true);
+}
+
+// чек-бокс карточки → PUT «родной» секции виджета; ошибка сервера → откат галки
+const OW_HANDLERS = {
+  'ow-alerts': { put: (v) => putSettings({ alerts: { enabled: v } }), toast: (v) => v ? 'Алерты включены 🔔' : 'Алерты выключены' },
+  'ow-events': { put: (v) => putSettings({ alerts: { eventList: { enabled: v } } }), toast: (v) => v ? 'Список событий включён 📜' : 'Список событий выключен' },
+  'ow-wheel': { put: (v) => putSettings({ wheel: { enabled: v } }), toast: (v) => v ? 'Рулетка включена 🎰' : 'Рулетка выключена' },
+  'ow-wod': { put: (v) => putSettings({ wordOfDay: { enabled: v } }), toast: (v) => v ? 'Слово дня включено 🔤' : 'Слово дня выключено' },
+  'ow-dt': { put: (v) => putSettings({ donaTimer: { enabled: v } }), toast: (v) => v ? 'Таймер донатона включён ⏱' : 'Таймер донатона выключен' },
+  'ow-so': { put: (v) => putSettings({ shoutoutOverlay: { enabled: v } }), toast: (v) => v ? 'Виджет шатаута включён 📣' : 'Виджет шатаута скрыт с оверлея (шатауты в чате живут)' },
+  'ow-da': { put: (v) => putSettings({ donateAlerts: { enabled: v } }), toast: (v) => v ? 'Алерты донатов включены 💰' : 'Алерты донатов скрыты с оверлея' },
+  'ow-songs': { put: (v) => putSettings({ songs: { enabled: v } }), toast: (v) => v ? 'Музыка включена 🎵' : 'Музыка выключена' },
+};
+for (const [id, h] of Object.entries(OW_HANDLERS)) {
+  document.getElementById(id)?.addEventListener('change', async (e) => {
+    try {
+      await h.put(e.target.checked);
+      toast(h.toast(e.target.checked));
+    } catch (err) {
+      e.target.checked = !e.target.checked; // сервер не принял — галку возвращаем
+      toast(err.message, true);
+    }
+  });
 }
 
 // списочек файлов алертов: чипы с типом и кнопкой удаления
@@ -5256,6 +5320,14 @@ $('#aso-widget-save').addEventListener('click', async () => {
     toast('Раскладка виджета шатаута сохранена ✅');
   } catch (e) { toast(e.message, true); }
 });
+// тумблер «плашка шатаута на /overlay» — применяется сразу (без «Сохранить»);
+// сервер пушит socfg в оверлей, тот гасит/будит виджет в живую
+$('#aso-widget-enabled').addEventListener('change', async () => {
+  try {
+    await putSettings({ shoutoutOverlay: { enabled: $('#aso-widget-enabled').checked } });
+    toast($('#aso-widget-enabled').checked ? 'Виджет шатаута включён 📣' : 'Виджет шатаута скрыт с оверлея (шатауты в чате живут)');
+  } catch (e) { toast(e.message, true); }
+});
 $('#aso-widget-reset').addEventListener('click', () => {
   asoEngine.push();
   aso.objects.length = 0; // массив не меняем на новый — движок держит ссылку
@@ -5271,6 +5343,9 @@ function asoLoad(cfg) {
   aso.objects.push(...n.objects);
   aso.duration = n.duration;
   $('#aso-duration').value = aso.duration;
+  // тумблер «плашка шатаута на /overlay»: та же правда, что галка «📣 шатаут-виджет»
+  // в карточке «Виджеты на оверлее» (старые сохранёнки без поля = включён)
+  $('#aso-widget-enabled').checked = cfg?.enabled !== false;
   // скрытая вкладка/секция: stage нулевой ширины — превью не рисуем; перерисует
   // хук открытия вкладки/секции (как whEdLoad у рулетки)
   const st = $('#aso-stage');
@@ -6292,6 +6367,16 @@ $('#da-list').addEventListener('change', async (e) => {
     await putSettings({ donateAlerts: { alerts: daAlerts().map((a) => (a.id === id ? { ...a, enabled: e.target.checked } : a)) } });
     toast(e.target.checked ? 'Алерт включён 💰' : 'Алерт выключен');
   } catch (err) { toast(err.message, true); }
+});
+
+// глобальный тумблер «алерты донатов на /overlay» (= галка «💰 алерты донатов»
+// в карточке «Виджеты на оверлее») — применяется сразу; выкл — сервер перестаёт
+// пушить donate-alert в оверлей, чат-дубли и таймер донатона живут как раньше
+$('#da-enabled').addEventListener('change', async () => {
+  try {
+    await putSettings({ donateAlerts: { enabled: $('#da-enabled').checked } });
+    toast($('#da-enabled').checked ? 'Алерты донатов включены 💰' : 'Алерты донатов скрыты с оверлея');
+  } catch (e) { toast(e.message, true); }
 });
 
 $('#da-presets').addEventListener('click', async (e) => {

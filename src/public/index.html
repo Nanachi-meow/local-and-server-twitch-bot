@@ -323,6 +323,7 @@
           <p class="hint">Донат прилетает из любого источника (webhook, опрос 15 сек, вручную) → бот выбирает алерт по сумме и показывает его на оверлее, алерты играют по очереди. Правила сумм: <b>ровно</b> и <b>от–до</b> — точные, бьют приоритетом над <b>от</b>/<b>до</b>/<b>любая</b>; среди равноприоритетных подходящих — <b>случайный</b> выбор (рандомные алерты). Нет подходящего включённого алерта — тихо, таймер донатона работает как раньше. Дублирование в чат — галкой в редакторе алерта (сообщение бота на основном канале).</p>
           <div class="addrow">
             <button class="act" id="da-new">＋ Новый алерт</button>
+            <label class="hint" title="глобальный тумблер виджета на /overlay (= галка «💰 алерты донатов» в карточке «Виджеты на оверлее»); выкл — донаты проходят тихо, чат-дубли и таймер донатона живут"><input type="checkbox" id="da-enabled" /> показывать алерты на оверлее</label>
             <label class="hint">сумма теста по умолчанию, ₽ <input type="number" id="da-test-amount" value="100" min="1" style="width:84px" /></label>
           </div>
           <div id="da-list" class="da-list"></div>
@@ -436,6 +437,7 @@
             <button class="act ghost" id="aso-widget-test" title="показать тестовый шатаут в открытом оверлее">🧪 Тест виджета</button>
             <button class="act ghost" id="aso-widget-addbanner" title="добавить баннер профиля (Twitch отдаёт баннер канала)">🏞 + баннер</button>
             <button class="act ghost" id="aso-widget-add" title="своя картинка-декор поверх">🖼 + картинка</button>
+            <label class="hint" title="глобальный тумблер плашки шатаута на /overlay (= галка «📣 шатаут-виджет» в карточке «Виджеты на оверлее»); выкл — шатауты в чате и карточки Twitch работают как раньше"><input type="checkbox" id="aso-widget-enabled" /> показывать виджет на оверлее</label>
             <label class="hint">висит, сек <input type="number" id="aso-duration" min="2" max="60" style="width:56px" /></label>
             <button class="act" id="aso-widget-save">💾 Сохранить раскладку</button>
             <button class="act ghost" id="aso-widget-reset" title="вернуть дефолтную раскладку">↺ Дефолт</button>
@@ -597,6 +599,20 @@
           <label><input type="checkbox" id="ov-enabled" /> алерты включены</label>
           <label><input type="checkbox" id="ov-eventlist" /> список событий в углу оверлея (последние события мелким шрифтом)</label>
           <div class="row"><button class="act" id="ov-save">Сохранить</button></div>
+        </div>
+      </div>
+      <div class="card">
+        <h2>🎛 Виджеты на оверлее</h2>
+        <p class="hint">Что живёт на странице <code>/overlay</code> (общий оверлей для OBS). Это те же самые тумблеры, что и в секциях виджетов ниже/на их вкладках — второй правды нет: галка меняется мгновенно и тут, и там. Применение на оверлее живое: SSE-пуш или ближайшее событие. Пара виджетов — про оверлей точечно: тумблер шатаута скрывает только плашку (шатауты в чате работают), тумблер донат-алертов прячет только всплывашки (чат-дубли и таймер живут).</p>
+        <div class="evcard">
+          <label><input type="checkbox" id="ow-alerts" /> <b>🔔 алерты событий</b> — фоллоу/саб/рейд/мем/колесо/награда</label>
+          <label><input type="checkbox" id="ow-events" /> <b>📜 список событий</b> — Event List в углу</label>
+          <label><input type="checkbox" id="ow-wheel" /> <b>🎰 рулетка</b> — колесо при вращении (выключено = награда/команда тоже молчит)</label>
+          <label><input type="checkbox" id="ow-wod" /> <b>📖 слово дня</b> — карточка в углу</label>
+          <label title="виден на /overlay только если и этот тумблер включён, и в секции ниже НЕ стоит «не показывать на общем оверлее»; /dtimer жив всегда"><input type="checkbox" id="ow-dt" /> <b>⏱ таймер донатона</b> — часы сверху</label>
+          <label><input type="checkbox" id="ow-so" /> <b>📣 шатаут-виджет</b> — плашка при шатауте</label>
+          <label><input type="checkbox" id="ow-da" /> <b>💰 алерты донатов</b> — всплывашки по сумме</label>
+          <label title="надпись «сейчас играет» — вид музыки: выключение глушит и заказы, и плеер"><input type="checkbox" id="ow-songs" /> <b>🎵 «сейчас играет»</b> — музыка (надпись + заказы)</label>
         </div>
       </div>
       <details class="guide-box">

@@ -2357,6 +2357,24 @@ ok('obs: ошибка переключения подсказывает дост
   ok('донат-хук: donatimer зовет onDonation на новый донат, дубль — нет; сумма в ₽',
     hookCalls.length === 1 && hookCalls[0].amount === 100 && hookCalls[0].name === 'Гоша');
   dtH.stop();
+
+  // тумблер виджета «алерты донатов на /overlay» (карточка «🎛 Виджеты на оверлее»):
+  // false — сервер перестаёт пушить donate-alert; чат-дубли и лог живут своей жизнью
+  daSettings.donateAlerts.enabled = false;
+  const pushesOff = pushes.length;
+  const firedMute = de.handle({ id: 'd-mute', amount: 100, name: 'Глафира', message: '' });
+  ok('донат-тумблер: enabled=false → алерт подобран, но в оверлей НЕ пушит',
+    firedMute.ok === false && pushes.length === pushesOff);
+  delete daSettings.donateAlerts.enabled; // настройки до появления тумблера (поля нет)
+  const firedLegacy = de.handle({ id: 'd-legacy', amount: 100, name: 'Легаси', message: '' });
+  ok('донат-тумблер: поля нет (старые сохранёнки) — прежнее поведение, виджет работает',
+    firedLegacy.ok === true && pushes.length === pushesOff + 1);
+  daSettings.donateAlerts.enabled = false;
+  daSettings.donateAlerts.alerts = [normalizeAlert({ name: 'чат-дубль', match: { op: 'any' }, layout: validAlert.layout, chatEnabled: true, chatTemplate: 'чат: {user}' })];
+  const firedChat = de.handle({ id: 'd-chat', amount: 150, name: 'Чатовод', message: '' });
+  await new Promise((r) => setTimeout(r, 30));
+  ok('донат-тумблер: виджет выключен — чат-дубли всё равно идут',
+    firedChat.ok === false && pushes.length === pushesOff + 1 && daSaid.at(-1) === 'чат: Чатовод');
 }
 
 // ---------- 💬 чат-виджет (страница /chat) ----------
@@ -3340,6 +3358,43 @@ ok('obs: ошибка переключения подсказывает дост
     }
   }
 
+  // ═══════ 🎛 ВИДЖЕТЫ НА ОВЕРЛЕЕ: тумблеры общего /overlay (запрос хозяйки) ═══════
+  // Схема без новой секции overlayWidgets: каждый чек-бокс карточки панели —
+  // тонкий клиент РОДНОГО тумблера виджета (alerts.enabled, alerts.eventList.enabled,
+  // wheel.enabled, wordOfDay.enabled, donaTimer.enabled — в связке с hideOnOverlay,
+  // songs.enabled). Новые поля заведены ТОЧЕНЧО там, где механизма не было:
+  // shoutoutOverlay.enabled (плашка шатаута) и donateAlerts.enabled (донат-алерты).
+  // Дефолты true = поведение всех прежнее; donaTimer остался при своих двух
+  // ручках (enabled + hideOnOverlay, «виден на /overlay только если оба включены»).
+  {
+    const defWidgets = loadSettings();
+    ok('виджеты оверлея: новые тумблеры по умолчанию true (shoutoutOverlay.enabled, donateAlerts.enabled) — поведение прежнее',
+      defWidgets.shoutoutOverlay.enabled === true && defWidgets.donateAlerts.enabled === true);
+
+    const ovWidgetsSrc = fs.readFileSync(new URL('../src/public/overlay.html', import.meta.url), 'utf8');
+    const reSoVis = /function soWidgetVisible\(cfg\) \{[\s\S]*?\n  \}/;
+    ok('шатаут-виджет: гейт «показывать?» извлекается из overlay.html и стоит ранним выходом в soShow',
+      reSoVis.test(ovWidgetsSrc) && ovWidgetsSrc.includes('if (!soWidgetVisible(soCfg)) return;'));
+    if (reSoVis.test(ovWidgetsSrc)) {
+      const soWidgetVisible = new Function(`return (${ovWidgetsSrc.match(reSoVis)[0]})`)();
+      ok('шатаут-виджет: все ветки гейта — выкл прячет плашку, отсутствующее поле (старые сейвы) = показ',
+        soWidgetVisible({ enabled: false }) === false
+        && soWidgetVisible({ enabled: true }) === true
+        && soWidgetVisible({}) === true
+        && soWidgetVisible(undefined) === true);
+    }
+    const idxWidgetsSrc = fs.readFileSync(new URL('../src/index.js', import.meta.url), 'utf8');
+    ok('шатаут-виджет: PUT-мерж принимает enabled и пушит socfg в оверлей мгновенно (панель → /overlay без рефича)',
+      idxWidgetsSrc.includes('cur.enabled = Boolean(a.enabled)') && idxWidgetsSrc.includes("kind: 'socfg'")
+      && ovWidgetsSrc.includes("ev.kind === 'socfg'"));
+    ok('кнопка звука: заглушка автоплея удалена — ни mute-hint, ни user-gesture гейта на /overlay',
+      !ovWidgetsSrc.includes('mute-hint') && !ovWidgetsSrc.includes('userInteracted')
+      && !ovWidgetsSrc.includes('unmuteAll') && !ovWidgetsSrc.includes('showMuteHint'));
+    ok('видео алертов: стартуют с громкостью сразу (muted только при нуле), без клика/размьюта',
+      ovWidgetsSrc.includes('mediaEl.muted = v <= 0;') && ovWidgetsSrc.includes('v.muted = wantVol <= 0;')
+      && !ovWidgetsSrc.includes('dataset.wantVol'));
+  }
+
   // 3г) автошатауты: потолок 50 снят — большие списки проходят нормализацию целиком
   const asoMany = normalizeAutoShoutoutUsers(Array.from({ length: 150 }, (_, i) => ({ login: `user${i}`, text: '' })));
   ok('автошатауты: 150 человек проходят нормализацию без обрезки (лимит 50 снят)',
@@ -3361,6 +3416,10 @@ ok('obs: ошибка переключения подсказывает дост
   mergeDonateAlerts(mgDa, { presets: [] });
   ok('слёт секций: алерты донатов — патч пресетов не трогает список алертов',
     mgDa.alerts.length === 1 && mgDa.alerts[0].id === 'a1' && Array.isArray(mgDa.presets) && mgDa.presets.length === 0);
+  const mgDaT = { enabled: true, alerts: [{ id: 'a1', name: 'алерт' }], presets: [{ id: 'p1', name: 'пресет' }] };
+  mergeDonateAlerts(mgDaT, { enabled: false });
+  ok('слёт секций: донат-тумблер — тощий PUT enabled не роняет алерты и заготовки',
+    mgDaT.enabled === false && mgDaT.alerts.length === 1 && mgDaT.alerts[0].id === 'a1' && mgDaT.presets.length === 1);
 
   const mgPx = { enabled: false, url: 'http://127.0.0.1:8080', type: 'socks5', core: { binaryPath: 'bin/xray', subLink: 'link' }, mtprotoSecret: 'sekret' };
   mergeProxy(mgPx, { enabled: true });
