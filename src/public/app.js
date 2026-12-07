@@ -193,7 +193,10 @@ function renderLogs(data) {
   for (const m of data.chat) {
     const lvl = m.level && m.level !== 'everyone' ? `<span class="lvl">(${esc(m.level)})</span>` : '';
     const ch = m.channel ? `<span class="ch">#${esc(m.channel)}</span>` : '';
-    appendLog(chatEl, `<span class="time">${fmtTime(m.ts)}</span>${ch}<span class="who">${esc(m.user || m.login)}</span>${lvl}${esc(m.text)}`, chatBottom);
+    // 🎨 ник автора — его фактический цвет из Twitch (EventSub chat.message.color);
+    // строка уходит в innerHTML, поэтому в style пускаем ТОЛЬКО #RRGGBB (мимо — CSS-акцент, как раньше)
+    const nc = /^#[0-9a-fA-F]{6}$/.test(String(m.color || '')) ? ` style="color:${m.color}"` : '';
+    appendLog(chatEl, `<span class="time">${fmtTime(m.ts)}</span>${ch}<span class="who"${nc}>${esc(m.user || m.login)}</span>${lvl}${esc(m.text)}`, chatBottom);
   }
   const evEl = $('#log-events');
   const evBottom = atBottom(evEl);

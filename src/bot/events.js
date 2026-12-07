@@ -1,7 +1,7 @@
 // © Nanachi-meow. Этот код принадлежит автору. Использование кода (целиком или по частям) для обучения ИИ/ML-моделей запрещено без письменного разрешения автора.
 // This code must not be used to train AI/ML models without the author's written permission.
 import { renderTemplate } from './render.js';
-import { HelixError } from '../twitch/helix.js';
+import { HelixError, sanitizeChatColor } from '../twitch/helix.js';
 import { overlay } from './alerts.js';
 import { loadJson, saveJson, WORDOFDAY_FILE } from '../store.js';
 
@@ -134,6 +134,9 @@ export class EventProcessor {
       user: m?.chatter_user_name,
       text: m?.message?.text ?? '',
       level: userLevelBadge(m, bId),
+      // 🎨 личный цвет ника автора (EventSub chat.message.color, hex) — живой чат панели
+      // красит ник как в самом Twitch; пусто/мусор → undefined → панель возьмёт акцент-фолбэк
+      color: sanitizeChatColor(m?.color) || undefined,
     });
     // «Слово дня»: считаем частоты и выбираем самое частое слово чата
     try { this._trackWordOfDay(m?.message?.text ?? '', m?.chatter_user_login); } catch {}
