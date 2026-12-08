@@ -1256,8 +1256,43 @@
 
           <div class="evcard">
             <label><input type="checkbox" id="dn-da-on" /> опрос включён</label>
-            <label>токен <span class="hint">— donationalerts.com → кабинет → API</span></label>
-            <input type="password" id="dn-da-token" class="wide" placeholder="api token" autocomplete="off" />
+
+            <details class="guide-box">
+              <summary><b>📖 Как подключить DonationAlerts? (нажми — покажу гайд)</b></summary>
+              <div class="guide-body">
+                <ol>
+                  <li>DonationAlerts перешёл на полный OAuth — старые API-ключи больше <b>не работают</b>. Открой <a href="https://www.donationalerts.com/application/clients" target="_blank" style="text-decoration:underline"><b>donationalerts.com → кабинет → приложения</b></a> и создай приложение (или открой существующее — Redirect URI можно добавить/изменить и после создания, в настройках приложения).</li>
+                  <li>В поле <b>Redirect URI</b> приложения впиши точную ссылку ниже (клик по коду — копирует):</li>
+                </ol>
+                <div style="padding:8px 12px; background:rgba(255,255,255,.06); border-radius:8px; margin:8px 0;">
+                  <code style="cursor:pointer" id="dn-da-redirect-code">…</code>
+                </div>
+                <ol start="3">
+                  <li>Скопируй <b>Client ID</b> и <b>Client Secret</b> приложения → вставь в поля ниже → жми <b>«💾 Сохранить»</b>.</li>
+                  <li>Жми <b>«🔌 Подключить DonationAlerts»</b> → на сайте DA подтверди доступ → панель напишет «подключено».</li>
+                </ol>
+              </div>
+            </details>
+
+            <label>Client ID <span class="hint">— из настроек приложения DA (число из кабинета)</span></label>
+            <input id="dn-da-client-id" class="wide" placeholder="например: 12345" autocomplete="off" />
+            <label>Client Secret <span class="hint">— оставь пустым, если уже сохранён</span></label>
+            <input type="password" id="dn-da-client-secret" class="wide" placeholder="секрет приложения DA" autocomplete="off" />
+            <label>Redirect URI <span class="hint">— эту ссылку заранее впиши в кабинете DA (поле приложения)</span></label>
+            <div class="addrow">
+              <input id="dn-da-redirect" class="wide" readonly />
+              <button class="act" id="dn-da-redirect-copy">Скопировать</button>
+            </div>
+            <div class="row">
+              <button class="act" id="dn-da-save">💾 Сохранить</button>
+              <a class="act" id="dn-da-connect" href="/api/donations/da/auth">🔌 Подключить DonationAlerts</a>
+              <button class="act ghost" id="dn-da-test" title="один запрос к API сервиса — проверка подключения и последнего доната">🔌 Проверить</button>
+            </div>
+            <p class="hint" id="dn-da-oauth-status"></p>
+            <p class="hint" id="dn-da-status"></p>
+
+            <label>устаревший API-токен <span class="hint">— ⛔ больше не работает: DonationAlerts перешёл на OAuth, подключи по кнопке выше (поле оставлено только ради старых данных)</span></label>
+            <input type="password" id="dn-da-token" class="wide" placeholder="устаревший ключ (не используется)" autocomplete="off" />
             <label>webhook-секрет <span class="hint">— HMAC-SHA256, для проверки подписи входящих донатов</span></label>
             <input type="password" id="dn-da-wh" class="wide" placeholder="(необязательно)" autocomplete="off" />
             <label>Webhook URL <span class="hint">— вставь в кабинет сервиса</span></label>
@@ -1265,11 +1300,6 @@
               <input id="dn-da-url" class="wide" readonly />
               <button class="act" id="dn-da-copy">Скопировать</button>
             </div>
-            <div class="row">
-              <button class="act" id="dn-da-save">💾 Сохранить</button>
-              <button class="act ghost" id="dn-da-test" title="один запрос к API сервиса — проверка токена и последнего доната">🔌 Проверить</button>
-            </div>
-            <p class="hint" id="dn-da-status"></p>
           </div>
 
           <div class="evcard">

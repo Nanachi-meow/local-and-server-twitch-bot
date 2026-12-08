@@ -159,6 +159,12 @@ function handleHash() {
   } else if (hash.startsWith('#vodok')) {
     banner.textContent = '✅ YouTube подключён — автосохранение VOD готово (включи тумблер, если ещё не включён).';
     banner.className = 'banner ok';
+  } else if (hash.startsWith('#daerr:')) {
+    banner.textContent = `❌ DonationAlerts: ${hash.slice(8)}`;
+    banner.className = 'banner err';
+  } else if (hash.startsWith('#daok')) {
+    banner.textContent = '✅ DonationAlerts подключён — донаты идут по опросу (проверка: кнопка «🔌 Проверить» в карточке).';
+    banner.className = 'banner ok';
   } else if (hash.startsWith('#voder:')) {
     banner.textContent = `❌ YouTube: ${hash.slice(7)}`;
     banner.className = 'banner err';
@@ -379,6 +385,9 @@ function renderState(st) {
 
   // 💾 VOD: статус модуля + журнал (обновляется вместе с остальным состоянием)
   try { renderVodState(st); } catch {}
+
+  // 💰 DA OAuth: статус подключения DonationAlerts (карточка в Настройках → 💰 Донаты)
+  try { renderDaOAuthState(st); } catch {}
 
   // 🤖 агент: лёгкий срез /api/state — только числа/статус; журнал отдельно (кнопка «Обновить»)
   try { renderAgentState(st.agent); } catch {}
@@ -4161,6 +4170,11 @@ async function loadDonateSources() {
     if (tokEl && document.activeElement?.id !== `${s.id}-token`) tokEl.value = src.token ?? '';
     const whEl = $(`#${s.id}-wh`);
     if (whEl && document.activeElement?.id !== `${s.id}-wh`) whEl.value = src.webhookSecret ?? '';
+    // DA: Client ID приложения (Secret с сервера не приходит — поле остаётся пустым = «уже задан»)
+    if (s.key === 'da') {
+      const ciEl = $('#dn-da-client-id');
+      if (ciEl && document.activeElement?.id !== 'dn-da-client-id') ciEl.value = src.clientId ?? '';
+    }
   }
   dnHydrated = true;
 }
@@ -4169,24 +4183,43 @@ async function loadDonateSources() {
 for (const s of DN_SOURCES) {
   $(`#${s.id}-url`).value = `${location.origin}/api/webhooks/donations?source=${s.key}`;
 
-  $(`#${s.id}-copy`).addEventListener('click', async () => {
+  ($(`#${s.id}-copy`)).addEventListener('click', async () => {
     try { await navigator.clipboard.writeText($(`#${s.id}-url`).value); toast('Webhook URL скопирован ✅ — вставь его в кабинет сервиса'); }
     catch { $(`#${s.id}-url`).select(); toast('Выделила поле — Ctrl+C', true); }
   });
 
+  // DA: redirect URI для кабинета приложения + копирование (клик по коду в гайде — тоже)
+  if (s.key === 'da') {
+    const daRedirect = `${location.origin}/api/donations/da/callback`;
+    $('#dn-da-redirect').value = daRedirect;
+    $('#dn-da-redirect-code').textContent = `${daRedirect} ← клик = копировать`;
+    $('#dn-da-redirect-code').addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText(daRedirect); toast('Redirect URI скопирован ✅ — вставь его в кабинет DA (поле приложения)'); }
+      catch { $('#dn-da-redirect').select(); toast('Выделила поле — Ctrl+C', true); }
+    });
+    $('#dn-da-redirect-copy').addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText(daRedirect); toast('Redirect URI скопирован ✅ — вставь его в кабинет DA (поле приложения)'); }
+      catch { $('#dn-da-redirect').select(); toast('Выделила поле — Ctrl+C', true); }
+    });
+  }
+
   // сохранение ТОЛЬКО своей карточки: сервер мержит по ключу, остальные сервисы не трогаем
-  $(`#${s.id}-save`).addEventListener('click', async () => {
+  ($(`#${s.id}-save`)).addEventListener('click', async () => {
     if (!dnHydrated) { toast('Настройки ещё грузятся — секунду', true); return; }
     try {
-      await putSettings({
-        donations: {
-          [s.key]: {
-            enabled: $(`#${s.id}-on`).checked,
-            token: $(`#${s.id}-token`).value.trim(),
-            webhookSecret: $(`#${s.id}-wh`).value.trim(),
-          },
-        },
-      });
+      const fields = {
+        enabled: $(`#${s.id}-on`).checked,
+        token: $(`#${s.id}-token`).value.trim(),
+        webhookSecret: $(`#${s.id}-wh`).value.trim(),
+      };
+      // DA: креды приложения. Secret пустым не шлём — сервер не перетирает заданный.
+      if (s.key === 'da') {
+        fields.clientId = $('#dn-da-client-id').value.trim();
+        const daSecret = $('#dn-da-client-secret').value;
+        if (daSecret.trim()) fields.clientSecret = daSecret;
+      }
+      await putSettings({ donations: { [s.key]: fields } });
+      if (s.key === 'da') $('#dn-da-client-secret').value = '';
       toast(`${s.name} сохранён 💰`);
       loadDonateSources().catch(() => {});
     } catch (e) { toast(e.message, true); }
@@ -4205,9 +4238,22 @@ for (const s of DN_SOURCES) {
   });
 }
 
+/** 💰 статус OAuth DonationAlerts — из st.donaTimer.daOAuth (/api/state): тонкий срез
+ *  без секретов. «Подключено как <логин>» daёт кнопке «Проверить» живой смысл. */
+function renderDaOAuthState(st) {
+  const el = $('#dn-da-oauth-status');
+  const da = st?.donaTimer?.daOAuth;
+  if (!el || !da) return;
+  const next = da.connected
+    ? `Подключено${da.login ? ` как <b>${esc(da.login)}</b>` : ''}${da.expiresAt ? ` · токен истекает через ${Math.max(0, Number(da.daysLeft) || 0)} дн (${new Date(da.expiresAt).toLocaleString('ru-RU')})` : ''}`
+    : da.configured
+      ? 'Не подключено — жми «🔌 Подключить DonationAlerts» (Client ID/Secret уже сохранены)'
+      : 'Не настроено — заполни Client ID/Secret по гайду в карточке 🔍';
+  if (el.dataset.v !== next) { el.dataset.v = next; el.innerHTML = next; }
+}
+
 // вручную: ±минуты и донат
-$('#dt-set-btn').addEventListener('click', async () => {
-  const sec = (Math.max(0, Number($('#dt-set-h').value) || 0)) * 3600
+$('#dt-set-btn').addEventListener('click', async () => {  const sec = (Math.max(0, Number($('#dt-set-h').value) || 0)) * 3600
     + (Math.max(0, Number($('#dt-set-m').value) || 0)) * 60
     + Math.max(0, Number($('#dt-set-s').value) || 0);
   try {
