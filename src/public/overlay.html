@@ -302,6 +302,8 @@
   }
 
   window.addEventListener('resize', () => { if (ovLayoutOn()) ovApplyFit(); });
+  // /wod: источник OBS растянули/сузили — карточка перевписывается сразу
+  if (SOLO_WOD) window.addEventListener('resize', () => wodRenderScene());
 
   // ---------- Event List: список последних событий в углу ----------
   // питается ТЕМИ ЖЕ SSE-событиями, что и алерты (одно соединение /overlay/feed)
@@ -1235,12 +1237,24 @@
     return soloWod ? true : Boolean(ev?.word);
   }
 
+  /**
+   * Масштаб карточки на /wod: отдельный источник OBS любого размера — карточка
+   * 440×180 вписывается в окно целиком (по меньшей стороне, пропорции целы).
+   * Рисуется в реальном размере (шрифты/рамки × k), а не растягивается картинкой —
+   * поэтому чётко. На общем /overlay масштаб прежний (ovK, от канвы 1920).
+   */
+  function wodSoloK(winW, winH) {
+    const k = Math.min((winW || 440) / 440, (winH || 180) / 180);
+    return Number.isFinite(k) && k > 0 ? k : 1;
+  }
+
   function wodRenderScene() {
-    const k = ovK();
-    // маленький виджет 440×180 в углу сцены (с учётом масштаба источника OBS)
+    const k = SOLO_WOD ? wodSoloK(window.innerWidth, window.innerHeight) : ovK();
+    // виджет 440×180: на общем оверлее — маленький в углу сцены (с учётом масштаба
+    // источника OBS); на /wod — во всё окно источника, угол = выравнивание без отступа
     const WW = 440 * k;
     const WH = 180 * k;
-    const M = 24 * k;
+    const M = SOLO_WOD ? 0 : 24 * k;
     const corners = {
       'top-left': { left: M, top: M },
       'top-right': { right: M, top: M },

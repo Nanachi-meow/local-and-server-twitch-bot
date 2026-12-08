@@ -3650,6 +3650,19 @@ ok('obs: ошибка переключения подсказывает дост
       && idxHtml.includes('id="wod-embed-copy"') && idxHtml.includes('id="wod-embed-open"')
       && appSrc.includes("$('#wod-embed-url').value = `${location.origin}/wod`;")
       && appSrc.includes("$('#wod-embed-open').href = `${location.origin}/wod`;"));
+    const reSoloK = /function wodSoloK\(winW, winH\) \{[\s\S]*?\n  \}/;
+    ok('/wod: масштаб вписывания извлекается и подключён (на /wod без отступа, ресайз перерисовывает)',
+      reSoloK.test(ovSrc)
+      && ovSrc.includes('const k = SOLO_WOD ? wodSoloK(window.innerWidth, window.innerHeight) : ovK();')
+      && ovSrc.includes('const M = SOLO_WOD ? 0 : 24 * k;')
+      && ovSrc.includes("if (SOLO_WOD) window.addEventListener('resize', () => wodRenderScene());"));
+    if (reSoloK.test(ovSrc)) {
+      const soloK = new Function(`return (${ovSrc.match(reSoloK)[0]})`)();
+      const near = (a, b) => Math.abs(a - b) < 1e-9;
+      ok('/wod: карточка 440×180 вписывается по меньшей стороне — 800×600 → ×1.818 (800×327), 880×360 → ×2, 1920×1080 → ×4.36, узкий 300×600 → по ширине; мусор → 1',
+        near(soloK(800, 600), 800 / 440) && near(soloK(880, 360), 2) && near(soloK(1920, 1080), 1920 / 440)
+        && near(soloK(300, 600), 300 / 440) && near(soloK(2000, 180), 1) && soloK(0, 0) === 1);
+    }
     const reWodVis = /function wodWidgetVisible\(cfg, ev, soloWod\) \{[\s\S]*?\n  \}/;
     ok('/wod: логика «показывать?» извлекается из overlay.html и подключена в рендер, пустой счётчик без «×0»',
       reWodVis.test(ovSrc) && ovSrc.includes('const show = wodWidgetVisible(wodCfg, wodEv, SOLO_WOD);')
