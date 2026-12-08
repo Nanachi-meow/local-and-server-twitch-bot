@@ -109,6 +109,32 @@ const DA_AUTHORIZE_URL = 'https://www.donationalerts.com/oauth/authorize';
 const DA_TOKEN_URL = 'https://www.donationalerts.com/oauth/token';
 const DA_USER_URL = 'https://www.donationalerts.com/api/v1/user/oauth';
 
+/** Подсказка invalid_client — ровно её кейс: DA отвергает кривые Client ID/Secret. */
+export const DA_CREDENTIALS_HINT = 'DonationAlerts не принял Client ID/Secret — проверь оба значения в карточке приложения в кабинете DA (не старый ли API-ключ в поле секрета?)';
+
+/**
+ * PRE-FLIGHT проба кредов ДО ухода на authorize (роут /api/donations/da/auth):
+ * POST /oauth/token с заведомо левым code. invalid_client = креды плохие → {ok:false}
+ * с человеческой подсказкой; любой другой ответ (invalid_grant и пр.), сеть-сбой или
+ * таймаут → {ok:true}: проба не блокирует подключение, поведение «как раньше».
+ * Чистая функция с инжектируемым fetcher — selftest гоняет на мок-fetch.
+ */
+export async function daCredentialsProbe(fetcher, clientId, clientSecret, redirectUri) {
+  try {
+    const body = new URLSearchParams({
+      client_id: String(clientId ?? '').trim(),
+      client_secret: String(clientSecret ?? '').trim(),
+      grant_type: 'authorization_code',
+      redirect_uri: String(redirectUri ?? ''),
+      code: '__preflight__', // заведомо левый: креды ок → invalid_grant; креды плохи → invalid_client
+    });
+    const res = await fetcher(DA_TOKEN_URL, { method: 'POST', body, signal: AbortSignal.timeout(10_000) });
+    const json = await res.json().catch(() => ({}));
+    const text = String(json?.error ?? json?.error_description ?? json?.message ?? '');
+    return text.includes('invalid_client') ? { ok: false, error: DA_CREDENTIALS_HINT } : { ok: true };
+  } catch { return { ok: true }; } // сеть/таймаут — пропускаем к authorize, как до пробы
+}
+
 /**
  * Полный адрес вебхука для кабинета сервиса: origin + роут + ?source=<ключ>.
  * null — если источник неизвестен. Хвостовые слэши origin не удваиваются.
@@ -528,6 +554,13 @@ export class DonaTimer {
       state,
     });
     return `${DA_AUTHORIZE_URL}?${params.toString()}`;
+  }
+
+  /** PRE-FLIGHT роута «🔌 Подключить»: гоняет daCredentialsProbe на её Client ID/Secret
+   *  ДО authorize-редиректа (server.js). invalid_client → {ok:false,error}, остальное — {ok:true}. */
+  async daProbeCredentials(port) {
+    const da = this.srcCfg().da ?? {};
+    return daCredentialsProbe(this.fetcher, da.clientId, da.clientSecret, this.daRedirectUri(port));
   }
 
   /** Сверка state коллбэка: ровно один выстрел на один beginDaAuth. */

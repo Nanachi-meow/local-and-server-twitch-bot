@@ -433,6 +433,14 @@ export function createHttpServer({ app }) {
         redirect(res, '/#daerr:' + encodeURIComponent('Сначала заполни Client ID и Client Secret (кабинет donationalerts.com → приложения) и нажми «💾 Сохранить» карточки'));
         return;
       }
+      // PRE-FLIGHT: креды проверяем ДО ухода на чужой сайт — раньше invalid_client уносил
+      // на authorize DA с сырой ошибкой. Сеть/таймаут не блокируют ({ok:true}, как раньше).
+      const probe = await app.donaTimer.daProbeCredentials(app.port);
+      if (!probe.ok) {
+        app.logSystem(`DonationAlerts: креды приложения не приняты (проба перед подключением) — ${probe.error}`, 'warn');
+        redirect(res, '/#daerr:' + encodeURIComponent(probe.error));
+        return;
+      }
       redirect(res, app.donaTimer.beginDaAuth(app.port));
       return;
     }

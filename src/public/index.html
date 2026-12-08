@@ -1291,8 +1291,13 @@
             <p class="hint" id="dn-da-oauth-status"></p>
             <p class="hint" id="dn-da-status"></p>
 
-            <label>устаревший API-токен <span class="hint">— ⛔ больше не работает: DonationAlerts перешёл на OAuth, подключи по кнопке выше (поле оставлено только ради старых данных)</span></label>
-            <input type="password" id="dn-da-token" class="wide" placeholder="устаревший ключ (не используется)" autocomplete="off" />
+            <details class="guide-box">
+              <summary>⛔ Устаревший API-токен (больше не работает — подключи по кнопке выше)</summary>
+              <div class="guide-body">
+                <label>устаревший API-токен <span class="hint">— ⛔ больше не работает: DonationAlerts перешёл на OAuth, подключи по кнопке выше (поле оставлено только ради старых данных)</span></label>
+                <input type="password" id="dn-da-token" class="wide" placeholder="устаревший ключ (не используется)" autocomplete="off" />
+              </div>
+            </details>
             <label>webhook-секрет <span class="hint">— HMAC-SHA256, для проверки подписи входящих донатов</span></label>
             <input type="password" id="dn-da-wh" class="wide" placeholder="(необязательно)" autocomplete="off" />
             <label>Webhook URL <span class="hint">— вставь в кабинет сервиса</span></label>

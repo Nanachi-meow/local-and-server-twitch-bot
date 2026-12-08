@@ -2322,6 +2322,30 @@ ok('obs: ошибка переключения подсказывает дост
     && panelView.donations.da.userLogin === 'u9' && panelView.vod.clientId === 'yt');
   ok('DA панели: без da-секции settings идёт как есть (тот же объект)',
     stripDaTokensForPanel({ a: 1 }).a === 1);
+
+  // 9. PRE-FLIGHT пробы кредов (роут /api/donations/da/auth гоняет её ДО authorize-редиректа):
+  //    invalid_client = явный отказ кредов → панель с подсказкой, БЕЗ ухода на сайт DA
+  const { daCredentialsProbe } = await import('../src/bot/donatimer.js');
+  const probeSeen = [];
+  const probeBad = await daCredentialsProbe(async (u2, opts = {}) => {
+    probeSeen.push({ url: String(u2), method: opts.method ?? '', body: String(opts.body ?? '') });
+    return mkResp({ error: 'invalid_client' }, 401);
+  }, 12345, 'sec-ret', `http://localhost:8080${DA_REDIRECT_PATH}`);
+  ok('DA pre-flight: invalid_client → {ok:false} + подсказка про кабинет DA; тело — form authorization_code с заведомо левым code',
+    probeBad.ok === false && (probeBad.error ?? '').includes('Client ID/Secret')
+    && (probeBad.error ?? '').includes('кабинет') && (probeBad.error ?? '').includes('API-ключ')
+    && probeSeen[0].url === 'https://www.donationalerts.com/oauth/token' && probeSeen[0].method === 'POST'
+    && probeSeen[0].body.includes('grant_type=authorization_code')
+    && probeSeen[0].body.includes('code=__preflight__')
+    && probeSeen[0].body.includes('client_id=12345') && probeSeen[0].body.includes('client_secret=sec-ret')
+    && probeSeen[0].body.includes(`redirect_uri=${encodeURIComponent(`http://localhost:8080${DA_REDIRECT_PATH}`)}`));
+  ok('DA pre-flight: invalid_grant на левом code = креды ОК → {ok:true}, к authorize пропускаем',
+    (await daCredentialsProbe(async () => mkResp({ error: 'invalid_grant' }, 400), '1', 's', 'u')).ok === true);
+  ok('DA pre-flight: сеть упала/таймаут → {ok:true} (нейтрально, поведение как до пробы)',
+    (await daCredentialsProbe(async () => { throw new TypeError('fetch failed'); }, '1', 's', 'u')).ok === true);
+  ok('DA pre-flight: daProbeCredentials(port) — гоняет пробу с настроек таймера (роут server.js до redirect)',
+    (await new DonaTimer({ logs: dtLogs, settings: daCfgBase(), fetcher: async () => mkResp({ error: 'invalid_client' }, 401) }).daProbeCredentials(8080)).ok === false
+    && (await new DonaTimer({ logs: dtLogs, settings: daCfgBase(), fetcher: async () => mkResp({ error: 'invalid_grant' }, 400) }).daProbeCredentials(8080)).ok === true);
   }
 }
 
