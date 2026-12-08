@@ -8,6 +8,7 @@ import { overlay } from './bot/alerts.js';
 import { httpRequest } from './bot/proxy.js';
 import { validateImportSchema, importBytesFit, IMPORT_MAX_BYTES } from './bot/donatealerts.js';
 import { DONATION_WEBHOOK_PATH } from './bot/donatimer.js';
+import { stripDaTokensForPanel } from './bot/settings-merge.js';
 
 const STATIC = {
   '/': { file: 'index.html', type: 'text/html; charset=utf-8' },
@@ -426,6 +427,40 @@ export function createHttpServer({ app }) {
       return;
     }
 
+    // ---------- OAuth «💰 DonationAlerts» (полный OAuth 2.0: старые API-ключи не работают) ----------
+    if (route === '/api/donations/da/auth' && req.method === 'GET') {
+      if (!app.donaTimer.daHasCredentials()) {
+        redirect(res, '/#daerr:' + encodeURIComponent('Сначала заполни Client ID и Client Secret (кабинет donationalerts.com → приложения) и нажми «💾 Сохранить» карточки'));
+        return;
+      }
+      redirect(res, app.donaTimer.beginDaAuth(app.port));
+      return;
+    }
+
+    if (route === '/api/donations/da/callback' && req.method === 'GET') {
+      const error = u.searchParams.get('error_description') || u.searchParams.get('error');
+      if (error) {
+        app.logSystem(`Подключение DonationAlerts не выполнено: ${error}`, 'warn');
+        redirect(res, '/#daerr:' + encodeURIComponent(error));
+        return;
+      }
+      const code = u.searchParams.get('code');
+      const state = u.searchParams.get('state');
+      if (!code || !app.donaTimer.checkDaState(state)) {
+        redirect(res, '/#daerr:' + encodeURIComponent('Неверный state — начни подключение DonationAlerts заново'));
+        return;
+      }
+      try {
+        const t = await app.donaTimer.daExchangeCode(code, app.port);
+        app.logSystem(`DonationAlerts подключён${t?.userLogin ? `: ${t.userLogin}` : ''}`, 'info');
+        redirect(res, '/#daok');
+      } catch (e) {
+        app.logSystem(`Ошибка подключения DonationAlerts: ${e.message}`, 'error');
+        redirect(res, '/#daerr:' + encodeURIComponent(e.message));
+      }
+      return;
+    }
+
     // ---------- смайлы: /emoteimg?u=<url> — прокси-фолбэк для страницы /chat ----------
     if (route === '/emoteimg' && req.method === 'GET') {
       await handleEmoteImg(u, res, { app });
@@ -490,7 +525,9 @@ export function createHttpServer({ app }) {
     }
 
     if (route === '/api/settings' && req.method === 'GET') {
-      sendJson(res, 200, app.settings);
+      // DA OAuth-токены (accessToken/refreshToken/expiresAt) панели не отдаются:
+      // секреты только внутри сервера; статус подключения — в /api/state (donaTimer.daOAuth)
+      sendJson(res, 200, stripDaTokensForPanel(app.settings));
       return;
     }
 
@@ -498,7 +535,7 @@ export function createHttpServer({ app }) {
       const body = await readJsonBody(req);
       const r = app.saveSettings(body);
       // warnings (что не применилось) едут рядом с настройками — панель покажет тостом
-      sendJson(res, 200, { ...app.settings, ...((r?.warnings?.length ?? 0) ? { warnings: r.warnings } : {}) });
+      sendJson(res, 200, { ...stripDaTokensForPanel(app.settings), ...((r?.warnings?.length ?? 0) ? { warnings: r.warnings } : {}) });
       return;
     }
 

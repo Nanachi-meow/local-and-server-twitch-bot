@@ -1925,7 +1925,7 @@ ok('obs: ошибка переключения подсказывает дост
       ok: true, status: 200,
       json: async () => [{ id: 555, amountInRub: 120, username: 'Опрошенный', message: '' }],
     });
-    const dupSettings = { donaTimer: { enabled: true, baseMinutes: 10, pricePerMinute: 50 }, donations: { donatex: { enabled: true, token: 'tok', webhookSecret: SECRET } } };
+    const dupSettings = { donaTimer: { enabled: true, baseMinutes: 10, pricePerMinute: 50 }, donations: { donatex: { enabled: true, token: 'tok', webhookSecret: SECRET }, da: { enabled: true, token: 'tok' } } };
     const dup = new DonaTimer({ logs: dtLogs, settings: dupSettings, fetcher: pollFake });
     dup.onStreamStart();
     const dupBody = JSON.stringify({ id: 555, amount: 120, currency: 'RUB', username: 'Опрошенный', message: '' });
@@ -2158,6 +2158,170 @@ ok('obs: ошибка переключения подсказывает дост
     && donationWebhookUrl('http://localhost:8080', 'donatepay') === 'http://localhost:8080/api/webhooks/donations?source=donatepay');
   ok('webhook-URL: неизвестный источник — null; константа маршрута — как в server.js',
     donationWebhookUrl('http://x', 'nope') === null && DONATION_WEBHOOK_PATH === '/api/webhooks/donations');
+
+  // ---------- 💰 OAuth DonationAlerts: старые API-ключи DA не работают — подключение
+  // по Authorization Code flow (мок-fetch: authorize-URL, обмен кода, refresh на 401) ----------
+  const { DA_SCOPES, DA_REDIRECT_PATH } = await import('../src/bot/donatimer.js');
+  const { mergeDonations: mergeDon, stripDaTokensForPanel } = await import('../src/bot/settings-merge.js');
+  const mkResp = (obj, status = 200) => ({ ok: status < 400, status, json: async () => obj });
+  const daCfgBase = () => ({ donaTimer: { enabled: true, baseMinutes: 10, pricePerMinute: 50 }, donations: { da: { enabled: true, token: 'legacy-key', clientId: 12345, clientSecret: 'sec-ret' } } });
+
+  // 1. сборка authorize-URL (кнопка «Подключить»): все параметры строго по доке DA
+  const dtAuth = new DonaTimer({ logs: dtLogs, settings: daCfgBase() });
+  const authUrl = new URL(dtAuth.beginDaAuth(8080));
+  const ap = authUrl.searchParams;
+  ok('DA OAuth: authorize-URL — АВТОРИЗАЦИЯ/scope/redirect/response_type/client_id(число→строка)/state',
+    authUrl.origin + authUrl.pathname === 'https://www.donationalerts.com/oauth/authorize'
+    && ap.get('scope') === DA_SCOPES && DA_SCOPES === 'oauth-user-show oauth-donation-index'
+    && ap.get('redirect_uri') === `http://localhost:8080${DA_REDIRECT_PATH}`
+    && ap.get('response_type') === 'code' && ap.get('client_id') === '12345'
+    && (ap.get('state') ?? '').length >= 20);
+  ok('DA OAuth: checkDaState — свой state ок (и одноразовый), чужой — нет',
+    dtAuth.checkDaState(ap.get('state')) === true
+    && dtAuth.checkDaState(ap.get('state')) === false
+    && dtAuth.checkDaState('чужой') === false);
+  ok('DA OAuth: daHasCredentials/daRedirectUri — по образцу VOD (порт подставляется)',
+    dtAuth.daHasCredentials() === true
+    && dtAuth.daRedirectUri(7000) === 'http://localhost:7000/api/donations/da/callback');
+  const daNoCreds = new DonaTimer({ logs: dtLogs, settings: { donaTimer: { enabled: false }, donations: { da: { token: 'x' } } } });
+  ok('DA OAuth: без Client ID/Secret — daHasCredentials=false (кнопка «Подключить» не откроется)',
+    daNoCreds.daHasCredentials() === false && daNoCreds.daConnectionStatus().configured === false);
+
+  // 2. обмен кода → токены: мок POST /oauth/token 200 + /user/oauth (логин), проверка персиста
+  let daSaved = 0;
+  const daCalls = [];
+  const daExchangeFetcher = async (u2, opts = {}) => {
+    const s = String(u2);
+    daCalls.push({ url: s, body: String(opts.body ?? ''), auth: opts.headers?.Authorization ?? '' });
+    if (s === 'https://www.donationalerts.com/oauth/token') {
+      return mkResp({ access_token: 'AT1', refresh_token: 'RT1', expires_in: 631151999, token_type: 'Bearer' });
+    }
+    if (s === 'https://www.donationalerts.com/api/v1/user/oauth') {
+      return mkResp({ data: { username: 'streamer_login', code: 'streamer_code', name: 'Имя' } });
+    }
+    if (s.includes('/api/v1/alerts/donations')) {
+      return mkResp({ data: [{ id: 'dd1', amount: 100, currency: 'RUB', username: 'Донатер', message: 'hi', created_at: fmtDa(Date.now() - 5 * 60_000) }] });
+    }
+    return mkResp({}, 404);
+  };
+  const dtEx = new DonaTimer({ logs: dtLogs, settings: daCfgBase(), fetcher: daExchangeFetcher });
+  dtEx.setSettingsSave(() => { daSaved++; });
+  const tok = await dtEx.daExchangeCode('CODE-1', 8080);
+  const daExCfg = dtEx.srcCfg().da;
+  ok('DA OAuth: обмен кода — form-encoded Authorization Code; access/refresh/expiresAt(~2 года) в settings',
+    daCalls[0].url === 'https://www.donationalerts.com/oauth/token'
+    && daCalls[0].body.includes('grant_type=authorization_code') && daCalls[0].body.includes('code=CODE-1')
+    && daCalls[0].body.includes(`redirect_uri=${encodeURIComponent(`http://localhost:8080${DA_REDIRECT_PATH}`)}`)
+    && daCalls[0].body.includes('client_id=12345') && daCalls[0].body.includes('client_secret=sec-ret')
+    && tok.accessToken === 'AT1' && daExCfg.accessToken === 'AT1' && daExCfg.refreshToken === 'RT1'
+    && Number.isFinite(daExCfg.expiresAt) && Math.abs(daExCfg.expiresAt - (Date.now() + 631151999 * 1000)) < 10_000
+    && daSaved === 1); // персист-хук settings.json дёрнут ровно раз
+  ok('DA OAuth: логин юзера подтянут (GET /user/oauth) — для вывески «подключено как …»',
+    daCalls[1].url === 'https://www.donationalerts.com/api/v1/user/oauth'
+    && daCalls[1].auth === 'Bearer AT1' && daExCfg.userLogin === 'streamer_login');
+  ok('DA OAuth: статус подключения — connected/configured/логин/дни до истечения',
+    dtEx.daConnectionStatus().connected === true && dtEx.daConnectionStatus().login === 'streamer_login'
+    && dtEx.daConnectionStatus().configured === true && Number.isFinite(dtEx.daConnectionStatus().daysLeft)
+    && dtEx.daConnectionStatus().daysLeft > 700); // expires_in ≈ 2 года → ~730 дн
+
+  // 3. приоритет токена: при живом OAuth донаты идут Bearer accessToken, легаси не трогается
+  const prioList = await dtEx._daFetchDonations();
+  ok('DA OAuth: приоритет опроса — OAuth accessToken, легаси-ключ спокойен',
+    prioList.length === 1 && prioList[0].id === 'dd1'
+    && daCalls[2].auth === 'Bearer AT1' && daCalls[2].url.includes('/api/v1/alerts/donations'));
+
+  // 4. 401 на опросе → refresh-грант → retry один раз успешен (токены обновлены в настройках)
+  let daDon401Calls = 0;
+  let daRefreshCalls = 0;
+  const daRefreshFetcher = async (u2, opts = {}) => {
+    const s = String(u2);
+    if (s === 'https://www.donationalerts.com/oauth/token') {
+      daRefreshCalls++;
+      return /grant_type=refresh_token/.test(String(opts.body ?? ''))
+        ? mkResp({ access_token: 'AT2', refresh_token: 'RT2', expires_in: 3600 })
+        : mkResp({}, 400);
+    }
+    if (s.includes('/api/v1/alerts/donations')) {
+      daDon401Calls++;
+      if (opts.headers?.Authorization === 'Bearer AT1') return mkResp({}, 401);
+      if (opts.headers?.Authorization === 'Bearer AT2') return mkResp({ data: [{ id: 'r1', amount: 50, currency: 'RUB', username: 'Освежённый', created_at: fmtDa(Date.now() - 5 * 60_000) }] });
+    }
+    return mkResp({}, 404);
+  };
+  const dt401 = new DonaTimer({ logs: dtLogs, settings: {
+    donaTimer: { enabled: true, baseMinutes: 10, pricePerMinute: 50 },
+    donations: { da: { enabled: true, token: 'legacy-not-used', clientId: 12345, clientSecret: 'sec-ret', accessToken: 'AT1', refreshToken: 'RT1', expiresAt: Date.now() + 3600_000 } },
+  }, fetcher: daRefreshFetcher });
+  dt401.setSettingsSave(() => {});
+  const retried = await dt401._daFetchDonations();
+  ok('DA OAuth: 401 на опросе → refresh → повтор успешен; новые access/refresh сохранены, легаси не подключался',
+    retried.length === 1 && retried[0].id === 'r1' && daDon401Calls === 2 && daRefreshCalls === 1
+    && dt401.srcCfg().da.accessToken === 'AT2' && dt401.srcCfg().da.refreshToken === 'RT2');
+
+  // 5. refresh умер → честная подсказка «переподключи по кнопке» (легаси-фолбэк отсутствует)
+  const daDeadFetcher = async (u2, opts = {}) => {
+    const s = String(u2);
+    if (s === 'https://www.donationalerts.com/oauth/token') return mkResp({ error: 'invalid_grant' }, 400);
+    if (s.includes('/api/v1/alerts/donations')) return mkResp({}, 401);
+    return mkResp({}, 404);
+  };
+  const dtDead = new DonaTimer({ logs: dtLogs, settings: {
+    donaTimer: { enabled: true, baseMinutes: 10, pricePerMinute: 50 },
+    donations: { da: { enabled: true, clientId: 12345, clientSecret: 'sec-ret', accessToken: 'AT1', refreshToken: 'RT1', expiresAt: Date.now() + 3600_000 } },
+  }, fetcher: daDeadFetcher });
+  const deadErr = await dtDead._daFetchDonations().then(() => null, (e) => e);
+  ok('DA OAuth: refresh умер (invalid_grant) → понятная ошибка с кнопкой, не сырое исключение',
+    Boolean(deadErr) && /Подключить DonationAlerts/.test(deadErr.message) === true);
+
+  // 6. testSource('da'): её живой кейс — легаси-мусорный ключ без OAuth. 401 → «подключи по кнопке»
+  const dtLegacy401 = new DonaTimer({ logs: dtLogs, settings: {
+    donaTimer: { enabled: true, baseMinutes: 10, pricePerMinute: 50 },
+    donations: { da: { enabled: true, token: 'мусорный-40-символьный-ключ' } },
+  }, fetcher: async () => mkResp({}, 401) });
+  const rDa401 = await dtLegacy401.testSource('da');
+  ok('проверка DA: легаси-ключ 401 → «токен отклонён … Подключить» (не загадочные 404/401)',
+    (rDa401.error ?? '').includes('токен отклонён') && (rDa401.error ?? '').includes('HTTP 401')
+    && (rDa401.error ?? '').includes('Подключить'));
+  const dtNothing = new DonaTimer({ logs: dtLogs, settings: { donaTimer: { enabled: false }, donations: { da: {} } } });
+  const rDaNothing = await dtNothing.testSource('da');
+  ok('проверка DA: ни OAuth, ни токена — внятное «не подключён» (до запроса к сети)',
+    (rDaNothing.error ?? '').includes('не подключён'));
+  const dtOk = new DonaTimer({ logs: dtLogs, settings: daCfgBase(), fetcher: daExchangeFetcher });
+  const rDaOk = await dtOk.testSource('da');
+  ok('проверка DA: живой ответ — последний донат человеческим текстом (₽/ник/«мин назад»)',
+    rDaOk.ok === true && (rDaOk.text ?? '').includes('100 ₽') && (rDaOk.text ?? '').includes('Донатер'));
+
+  // 7. merge/sanitize: clientId числом → строка, секрет пустым не стирается, токены из панели не принимаются
+  const donCur = { da: { enabled: true, token: 'keep-legacy', accessToken: 'AT9', refreshToken: 'RT9', expiresAt: 123, userLogin: 'u9' }, donatex: { enabled: false, token: 't' } };
+  mergeDon(donCur, { da: { clientId: 12345, clientSecret: '  sec-x  ' } });
+  ok('DA merge: clientId числом → строка, секрет тримится; токены панели НЕ перезаписаны',
+    donCur.da.clientId === '12345' && donCur.da.clientSecret === 'sec-x'
+    && donCur.da.accessToken === 'AT9' && donCur.da.refreshToken === 'RT9' && donCur.da.expiresAt === 123);
+  mergeDon(donCur, { da: { clientId: '999', clientSecret: '' } }); // пустой секрет не стирает заданный
+  mergeDon(donCur, { da: { enabled: false } }); // частичный патч не роняет соседей
+  mergeDon(donCur, { da: { accessToken: 'HACK', refreshToken: 'HACK', expiresAt: 0 } }); // инъекция — мимо
+  ok('DA merge: пустой секрет не стирается, частичный патч живёт, инъекция токенов из панели игнорируется',
+    donCur.da.clientSecret === 'sec-x' && donCur.da.clientId === '999' && donCur.da.enabled === false
+    && donCur.da.accessToken === 'AT9' && donCur.da.refreshToken === 'RT9' && donCur.da.expiresAt === 123
+    && donCur.da.token === 'keep-legacy');
+  ok('DA merge: чужие источники не задеты (donatex сам по себе)',
+    donCur.donatex.enabled === false && donCur.donatex.token === 't');
+
+  // 8. панели наружу токены не отдаются: GET /api/settings без access/refresh/expiresAt
+  const panelView = stripDaTokensForPanel({
+    vod: { clientId: 'yt' },
+    donations: {
+      da: { enabled: true, clientId: '12345', clientSecret: 'sec', accessToken: 'AT9', refreshToken: 'RT9', expiresAt: 123, token: 'legacy', userLogin: 'u9' },
+      da2: null,
+    },
+  });
+  ok('DA панели: stripDaTokensForPanel прячет access/refresh/expiresAt; clientId/легаси-токен/логин/webhook остаются',
+    panelView.donations.da.accessToken === undefined && panelView.donations.da.refreshToken === undefined
+    && panelView.donations.da.expiresAt === undefined
+    && panelView.donations.da.clientId === '12345' && panelView.donations.da.token === 'legacy'
+    && panelView.donations.da.userLogin === 'u9' && panelView.vod.clientId === 'yt');
+  ok('DA панели: без da-секции settings идёт как есть (тот же объект)',
+    stripDaTokensForPanel({ a: 1 }).a === 1);
   }
 }
 
@@ -2823,7 +2987,10 @@ ok('obs: ошибка переключения подсказывает дост
     dayKey(new Date('2026-12-01T23:59:59Z').getTime()) === '2026-12-01'
     && dayKey(new Date('2026-12-01T23:59:59Z').getTime()) !== dayKey(new Date('2026-12-02T00:00:01Z').getTime()));
 
-  const now = Date.now();
+  // Детерминированное «сейчас» (полдень UTC): тесты ниже считают «сегодняшние»
+  // заливки от now минус часы — живой Date.now() у границы UTC-суток (00:00–01:00 UTC)
+  // ронял их: «час назад» уже попадал во вчерашние сутки.
+  const now = new Date('2026-06-15T12:30:00Z').getTime();
   const hourAgo = now - 3600_000;
   const yesterday = now - 26 * 3600_000;
   const up = (at, durationSec) => ({ at, type: 'ok', kind: 'upload', durationSec, message: 'залито' });

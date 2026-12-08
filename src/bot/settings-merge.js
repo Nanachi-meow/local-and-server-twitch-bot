@@ -305,8 +305,31 @@ export function mergeDonations(cur, a) {
       if (a[key].enabled !== undefined) cur[key].enabled = Boolean(a[key].enabled);
       if (a[key].token !== undefined) cur[key].token = String(a[key].token).trim().slice(0, 300);
       if (a[key].webhookSecret !== undefined) cur[key].webhookSecret = String(a[key].webhookSecret).trim().slice(0, 300);
+      // DA — OAuth-приложение (кабинет donationalerts.com → приложения): Client ID в
+      // кабинете integer, панель может прислать числом → строка. Секрет пустым не
+      // перетираем («оставь пустым, если уже задан»). accessToken/refreshToken/expiresAt
+      // из панели НЕ принимаются: их пишет только сам OAuth-обмен на сервере.
+      if (key === 'da') {
+        if (a[key].clientId !== undefined) cur[key].clientId = String(a[key].clientId ?? '').trim().slice(0, 300);
+        if (a[key].clientSecret !== undefined && String(a[key].clientSecret ?? '').trim() !== '') {
+          cur[key].clientSecret = String(a[key].clientSecret).trim().slice(0, 300);
+        }
+      }
     }
   }
+}
+
+/** 💰 GET/PUT /api/settings: OAuth-токены DA наружу не отдаются (по образцу VOD —
+ *  его токены вообще живут в data/, не в настройках). Клонируем только задетую
+ *  ветку donations.da, остальной settings идёт как есть (панель локальная). */
+export function stripDaTokensForPanel(settings) {
+  const da = settings?.donations?.da;
+  if (!da || typeof da !== 'object') return settings;
+  const safe = { ...da };
+  delete safe.accessToken;
+  delete safe.refreshToken;
+  delete safe.expiresAt;
+  return { ...settings, donations: { ...settings.donations, da: safe } };
 }
 
 /** 💰 алерты донатов: тумблер виджета на /overlay + списки алертов и заготовок (частичный патч: без поля — не трогаем). */

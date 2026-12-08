@@ -141,6 +141,9 @@ commands.setSongs(songs);
 const donaTimer = new DonaTimer({ logs, settings, live, modules });
 donaTimer._load(loadJson(DONATIMER_FILE, null) ?? {});
 donaTimer.setStoreSave(() => saveJson(DONATIMER_FILE, donaTimer._store()));
+// 💰 OAuth DonationAlerts: токены exchange/refresh-грантов пишутся в settings.donations.da
+// и персистятся тем же файлом настроек (в data/, в git не попадают)
+donaTimer.setSettingsSave(() => saveJson(SETTINGS_FILE, settings));
 // 💰 алерты донатов: хук вешается ПОСЛЕ создания, обработка в try/catch внутри
 // donatimer — таймер не пострадает, даже если алерты упадут
 const donateAlerts = new DonateAlerts({
@@ -168,7 +171,7 @@ live.setWatcher((kind, entry) => {
 // Сам же таймер стартует честно по итогам первичной live-синки — restoreOnRestart
 // в startRuntime (раньше гейт здесь стоял по state.broadcasterId, который на
 // буте ещё null, и рестарт посреди эфира убивал таймер до ручного сейва).
-if (Object.values(settings.donations ?? {}).some((src) => src?.enabled && src?.token)) {
+if (Object.values(settings.donations ?? {}).some((src) => src?.enabled && (src?.token || src?.accessToken))) {
   donaTimer.startPolling();
 }
 
@@ -933,7 +936,7 @@ const app = {
     }
     if (patch.donations !== undefined && patch.donations !== null && typeof patch.donations === 'object') {
       mergeDonations(settings.donations ??= {}, patch.donations);
-      if (Object.values(settings.donations).some((x) => x?.enabled && x?.token)) donaTimer.startPolling();
+      if (Object.values(settings.donations).some((x) => x?.enabled && (x?.token || x?.accessToken))) donaTimer.startPolling();
     }
     // 💰 алерты донатов: список алертов + заготовки. Система активируется сама
     // созданием первого алерта — до этого поведение прежнее, никаких флагов
