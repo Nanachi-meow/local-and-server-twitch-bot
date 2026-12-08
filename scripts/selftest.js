@@ -2618,7 +2618,7 @@ ok('obs: ошибка переключения подсказывает дост
   ok('чат-виджет: тест-сообщение из панели проходит', cw.test({ role: 'vip', user: 'Випа' }).ok === true);
 
   // ---------- дизайн-тема: санитизация (формат docs/CHAT-THEME-SPEC.md) ----------
-  const { normalizeTheme, THEME_DEFAULTS, THEME_KAWAII_V2 } = await import('../src/bot/chatwidget.js');
+  const { normalizeTheme, THEME_DEFAULTS } = await import('../src/bot/chatwidget.js');
   const tn = normalizeTheme({
     name: 'неон', x: -50, y: 99999, maxWidth: 500, gap: 'мусор', scale: 150,
     fontSize: 22, chipBg: 'не цвет', chipColor: '#00f0ff', chipRadius: 4,
@@ -2663,37 +2663,6 @@ ok('obs: ошибка переключения подсказывает дост
     normalizeTheme({ useTwitchColor: false, gap: 55, animIn: 'fade' }).useTwitchColor === false
     && normalizeTheme({ useTwitchColor: false, gap: 55, animIn: 'fade' }).gap === 55
     && normalizeTheme({ useTwitchColor: false, gap: 55, animIn: 'fade' }).animIn === 'fade');
-
-  // ---------- ✨ пресет «Kawaii v2 (под оверлей)»: кнопка панели + снимок без потерь ----------
-  // геометрия под фактический рендер /chat: x — от левого края, y — от низа (низ
-  // колонки = 1080−y), maxWidth — проценты (20vw×scale 80 = 307px видимых)
-  ok('kawaii v2: пресет проходит normalizeTheme без потерь (все значения в клампах)',
-    JSON.stringify(normalizeTheme(THEME_KAWAII_V2)) === JSON.stringify(THEME_KAWAII_V2));
-  ok('kawaii v2: полей темы ровно столько, сколько в THEME_DEFAULTS (мисматч — ошибка теста)',
-    Object.keys(THEME_KAWAII_V2).length === Object.keys(THEME_DEFAULTS).length
-    && Object.keys(THEME_KAWAII_V2).every((k) => k in THEME_DEFAULTS)
-    && Object.keys(THEME_DEFAULTS).every((k) => k in THEME_KAWAII_V2));
-  const kv2 = normalizeTheme(THEME_KAWAII_V2);
-  const kv2Right = kv2.x + (kv2.maxWidth / 100) * 1920 * (kv2.scale / 100); // правый край колонки с учётом scale
-  ok('kawaii v2: координаты в канве 1920×1080 (колонка не вылезает за край, низ в теле панели 93–610)',
-    kv2Right <= 1920 && kv2.y <= 1080 && (1080 - kv2.y) >= 93 && (1080 - kv2.y) <= 610);
-  ok('kawaii v2: пиксель-минимализм — углы острые, декор выключен, бабл прозрачный (альфа 00), текст тёмно-синий',
-    kv2.chipRadius === 0 && kv2.msgRadius === 0 && kv2.msgBorderWidth === 0
-    && kv2.gem === false && kv2.ghost === false && kv2.webs === false && kv2.subStar === false && kv2.msgPaper === false
-    && /^#[0-9a-f]{6}00$/i.test(kv2.msgBg) && kv2.msgColor === '#1E2D4B');
-  const kv2PanelSrc = fs.readFileSync(new URL('../src/public/app.js', import.meta.url), 'utf8');
-  const kv2Match = kv2PanelSrc.match(/const CW_KAWAII_V2 = JSON\.parse\(`([\s\S]*?)`\);/);
-  ok('kawaii v2: твин-копия в панели (CW_KAWAII_V2, app.js) идентична серверной THEME_KAWAII_V2',
-    Boolean(kv2Match) && JSON.stringify(JSON.parse(kv2Match[1])) === JSON.stringify(THEME_KAWAII_V2));
-  ok('kawaii v2: конструктор не теряет прозрачный msgBg (#rrggbbaa: поле показывает RGB, cwMsgBgFull хранит альфу)',
-    kv2PanelSrc.includes('cwMsgBgFull') && /^#[0-9a-f]{8}$/i.test(kv2.msgBg));
-  const kv2HtmlSrc = fs.readFileSync(new URL('../src/public/index.html', import.meta.url), 'utf8');
-  ok('kawaii v2: wiring — кнопка id=cw-apply-kawaii в html, обработчик в app.js: confirm + PUT chatWidget.theme+limit/hideAfter/roleColors + cwLoad',
-    kv2HtmlSrc.includes('id="cw-apply-kawaii"')
-    && kv2PanelSrc.includes("$('#cw-apply-kawaii').addEventListener('click'")
-    && kv2PanelSrc.includes('chatWidget: { theme: { ...CW_KAWAII_V2 }, limit: 5, hideAfter: 999, roleColors: true }')
-    && kv2PanelSrc.includes('await cwLoad()')
-    && kv2PanelSrc.includes('confirm('));
 
   // ---------- 7TV: токенизация текстовых фрагментов (регистр важен) ----------
   const { sevenTv } = await import('../src/bot/chatwidget.js');

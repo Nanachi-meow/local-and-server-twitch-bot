@@ -764,9 +764,7 @@ code, .copy {
 #cw-preview {
   position: relative; border: 1px solid var(--line); border-radius: 12px;
   padding: 20px 24px; min-height: 140px; overflow: hidden;
-  /* светлая шахматка: прозрачные баблы и тёмный текст тем (напр. «kawaii v2» под
-     белый оверлей) читаются, клетка — стандартный сигнал прозрачности */
-  background: repeating-conic-gradient(#f4f4f9 0% 25%, #d9dbe6 0% 50%) 0 0 / 20px 20px;
+  background: repeating-conic-gradient(rgba(255,255,255,.05) 0% 25%, rgba(0,0,0,.3) 0% 50%) 0 0 / 20px 20px;
 }
 #cw-preview .cw-p-wrap { transform-origin: bottom left; display: flex; flex-direction: column; gap: 20px; }
 #cw-preview .cw-p-row { max-width: 92%; position: relative; }

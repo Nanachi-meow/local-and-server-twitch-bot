@@ -385,30 +385,3 @@ export function normalizeTheme(raw = {}) {
     animIn: ['scale', 'slide', 'fade'].includes(src.animIn) ? src.animIn : 'scale',
   };
 }
-
-/**
- * ✨ Пресет «Kawaii v2 (под оверлей)»: готовая тема под зону чата пиксель-kawaii
- * оверлея (вижн-скан, канва 1920×1080: тело панели x 1607–1920, y 93–610, слоты
- * ~50px, розовые разделители нарисованы в самом оверлее — чат свои линии не рисует).
- * Геометрия подогнана под фактический рендер /chat: x — от левого края (кламп 1600,
- * чип приземляется на ~1610), y — от НИЗА (низ колонки = 1080−470 = 610 = низ тела),
- * maxWidth — проценты: 20vw = 384px до масштаба; scale 80 сжимает в 307px видимых,
- * правый край 1600+307 = 1907 — ~12px от края экрана, как в её дизайне.
- * msgBg — прозрачный 8-значный hex (альфа 00, normalizeTheme пропускает #rrggbbaa):
- * сообщения прямо «на линейках» оверлея, без подложки. Декор выключен — минимализм
- * под пиксель-стиль, углы острые. Пиксель-шрифт — локальные фолбэки (VT323/Press
- * Start 2P только если стоят в системе; кириллицы в них нет — русский текст уйдёт
- * в Consolas). Применяется кнопкой «✨ Тема под мой оверлей» в панели — вместе с
- * limit 5 / hideAfter 999 / roleColors. Твин-копия для браузера: CW_KAWAII_V2 в
- * src/public/app.js (панель не импортирует серверные модули) — selftest сверяет
- * обе копии на идентичность.
- */
-export const THEME_KAWAII_V2 = {
-  name: 'Kawaii v2 (под оверлей)',
-  x: 1600, y: 470, maxWidth: 20, gap: 8, scale: 80,
-  fontFamily: "VT323, 'Press Start 2P', Consolas, monospace", fontSize: 18,
-  chipBg: '#FFD6E4', chipColor: '#1E2D4B', chipRadius: 0, chipCase: true, useTwitchColor: true, gem: false,
-  msgBg: '#FEFEFE00', msgColor: '#1E2D4B', msgBorder: '#FFE9F3', msgBorderWidth: 0, msgRadius: 0, msgPaper: false,
-  colorBroadcaster: '#FDCBDA', colorModerator: '#FFE9F3', colorVip: '#E0EAFF',
-  ghost: false, webs: false, subStar: false, animIn: 'fade',
-};
