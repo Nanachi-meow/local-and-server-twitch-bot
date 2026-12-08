@@ -25,9 +25,16 @@ const FONT_CHOICES = [
   ["'Comic Sans MS', cursive", 'Рукописный (Comic Sans)'],
   ["'Segoe Print', cursive", 'Segoe Print'],
 ];
-const fontOptions = (val) => FONT_CHOICES
-  .map(([v, l]) => `<option value="${esc(v)}"${(v || '') === (val || '') ? ' selected' : ''}>${l}</option>`)
-  .join('');
+const fontOptions = (val) => {
+  const cur = String(val ?? '');
+  // кастомный шрифт темы (импорт файла, пресет «kawaii v2») — отдельной опцией:
+  // иначе Select молча показывал «По умолчанию», и повторное 💾 теряло шрифт
+  const custom = cur && !FONT_CHOICES.some(([v]) => (v || '') === cur)
+    ? `<option value="${esc(cur)}" selected>${esc(cur.length > 36 ? `${cur.slice(0, 36)}…` : cur)}</option>` : '';
+  return FONT_CHOICES
+    .map(([v, l]) => `<option value="${esc(v)}"${(v || '') === cur ? ' selected' : ''}>${l}</option>`)
+    .join('') + custom;
+};
 
 function fmtTime(ts) {
   return new Date(ts).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
@@ -4307,6 +4314,13 @@ const CW_SVG_STAR = `<svg class="cw-p-star" viewBox="0 0 24 24"><path fill="#fff
 const CW_SVG_WEB = `<svg class="cw-p-web" viewBox="0 0 60 60" fill="none" stroke="rgba(255,255,255,.45)" stroke-width="1.4"><path d="M0 0 L60 60 M0 0 L38 8 M0 0 L8 38 M0 0 L60 22 M0 0 L22 60 M0 0 L60 0 M0 0 L0 60"/><path d="M12 0 Q16 12 0 16 M24 0 Q30 24 0 30 M40 0 Q48 40 0 48" opacity=".8"/></svg>`;
 const CW_SVG_GHOST = `<svg class="cw-p-ghost" viewBox="0 0 40 46"><path fill="#f0f3ff" stroke="#a6a9d3" stroke-width="2" d="M20 3c-8 0-14 6-14 14v20c0 2 2 3 3.6 1.6l3-3.2 3 3.4c1 1.2 2.8 1.2 3.8 0l3-3.4 3 3.4c1 1.2 2.8 1.2 3.8 0l3-3.4 3 3.2C31.9 40 34 39 34 37V17c0-8-6-14-14-14Z"/><ellipse cx="14" cy="19" rx="2.6" ry="3.6" fill="#141520"/><ellipse cx="26" cy="19" rx="2.6" ry="3.6" fill="#141520"/><path d="M16 27q4 3 8 0" stroke="#141520" stroke-width="2" fill="none" stroke-linecap="round"/></svg>`;
 
+// прозрачный фон сообщения (8-значный hex #rrggbbaa — пресет «kawaii v2»): поле
+// <input type="color"> показывает только RGB; пока цвет в поле не меняли — полное
+// значение (с альфой) сохраняется, сменила — пишем как выбрала
+let cwMsgBgFull = '';
+const cwMsgBgValue = () => (cwMsgBgFull && $('#cw-msgbg').value.toLowerCase() === cwMsgBgFull.slice(0, 7).toLowerCase())
+  ? cwMsgBgFull : $('#cw-msgbg').value;
+
 // текущие значения полей → объект настроек (для превью и сохранения)
 function cwCurrent() {
   return {
@@ -4332,7 +4346,7 @@ function cwCurrent() {
       chipCase: $('#cw-case').checked,
       useTwitchColor: $('#cw-twitchcolor').checked,
       gem: $('#cw-gem').checked,
-      msgBg: $('#cw-msgbg').value,
+      msgBg: cwMsgBgValue(),
       msgColor: $('#cw-msgcolor').value,
       msgBorder: $('#cw-msgborder').value,
       msgBorderWidth: Math.max(0, Math.min(12, Number($('#cw-msgbw').value) || 0)),
@@ -4407,7 +4421,8 @@ async function cwLoad() {
     $('#cw-case').checked = t.chipCase !== false;
     $('#cw-twitchcolor').checked = t.useTwitchColor !== false;
     $('#cw-gem').checked = t.gem === true;
-    $('#cw-msgbg').value = t.msgBg ?? '#141520';
+    cwMsgBgFull = /^#[0-9a-f]{8}$/i.test(String(t.msgBg)) ? String(t.msgBg) : '';
+    $('#cw-msgbg').value = cwMsgBgFull ? cwMsgBgFull.slice(0, 7) : (t.msgBg ?? '#141520');
     $('#cw-msgcolor').value = t.msgColor ?? '#a6a9d3';
     $('#cw-msgborder').value = t.msgBorder ?? '#6a6d98';
     $('#cw-msgbw').value = t.msgBorderWidth ?? 2;
@@ -4488,7 +4503,10 @@ $('#cw-import-file').addEventListener('change', async () => {
     $('#cw-case').checked = t.chipCase !== false;
     $('#cw-twitchcolor').checked = t.useTwitchColor !== false;
     $('#cw-gem').checked = t.gem === true;
-    if (t.msgBg) $('#cw-msgbg').value = t.msgBg;
+    if (t.msgBg) {
+      cwMsgBgFull = /^#[0-9a-f]{8}$/i.test(String(t.msgBg)) ? String(t.msgBg) : '';
+      $('#cw-msgbg').value = cwMsgBgFull ? cwMsgBgFull.slice(0, 7) : t.msgBg;
+    }
     if (t.msgColor) $('#cw-msgcolor').value = t.msgColor;
     if (t.msgBorder) $('#cw-msgborder').value = t.msgBorder;
     $('#cw-msgbw').value = Number(t.msgBorderWidth) ?? 2;
@@ -4505,6 +4523,32 @@ $('#cw-import-file').addEventListener('change', async () => {
     toast('Тема загружена в конструктор — жми «💾 Сохранить»');
   } catch (e) { toast(`Не получилось прочитать тему: ${e.message}`, true); }
   $('#cw-import-file').value = '';
+});
+
+// ✨ «Тема под мой оверлей»: пресет «Kawaii v2 (под оверлей)» — под зону чата
+// пиксель-kawaii оверлея (тело панели: x 1607–1920, y 93–610, слоты с розовыми
+// линейками в самом оверлее). Твин-копия THEME_KAWAII_V2 из src/bot/chatwidget.js
+// (браузер не импортирует серверные модули) — selftest сверяет копии на идентичность.
+// Применяется обычным путём: PUT chatWidget (мерж по полям — enabled/игнор-лист
+// и остальные настройки не трогаем), сервер прогоняет тему через normalizeTheme
+// и пушит pushCfg → страница /chat применяет живьём.
+const CW_KAWAII_V2 = JSON.parse(`{
+  "name": "Kawaii v2 (под оверлей)",
+  "x": 1600, "y": 470, "maxWidth": 20, "gap": 8, "scale": 80,
+  "fontFamily": "VT323, 'Press Start 2P', Consolas, monospace", "fontSize": 18,
+  "chipBg": "#FFD6E4", "chipColor": "#1E2D4B", "chipRadius": 0, "chipCase": true, "useTwitchColor": true, "gem": false,
+  "msgBg": "#FEFEFE00", "msgColor": "#1E2D4B", "msgBorder": "#FFE9F3", "msgBorderWidth": 0, "msgRadius": 0, "msgPaper": false,
+  "colorBroadcaster": "#FDCBDA", "colorModerator": "#FFE9F3", "colorVip": "#E0EAFF",
+  "ghost": false, "webs": false, "subStar": false, "animIn": "fade"
+}`);
+
+$('#cw-apply-kawaii').addEventListener('click', async () => {
+  if (!confirm('Заменить текущую тему чат-виджета пресетом «Kawaii v2 (под оверлей)»?\nПозиция, шрифт и цвета подгонятся под панель чата твоего пиксель-kawaii оверлея (сообщений на экране: 5).\nВиджет вкл/выкл и игнор-лист не трогаю.')) return;
+  try {
+    await putSettings({ chatWidget: { theme: { ...CW_KAWAII_V2 }, limit: 5, hideAfter: 999, roleColors: true } });
+    await cwLoad(); // конструктор и превью — полями пресета с сервера (как после F5)
+    toast('Тема «Kawaii v2» применена ✨ — страница /chat подхватила живьём');
+  } catch (e) { toast(e.message, true); }
 });
 
 // тест-сообщения: уезжают на открытую страницу /chat
