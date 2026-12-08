@@ -5563,6 +5563,54 @@ ${fence}`;
       && !ovSrc.includes("es.onerror = () => { document.getElementById('conn')"));
 }
 
+// ═══════ 📐 ВПИСЫВАНИЕ ЧАТА В ОКНО: длинные сообщения не вылезают (багрепорт хозяйки) ═══════
+// «длинные сообщения даже не влезают туда» — окно OBS 800×600, тема x=8 y=14
+// maxWidth=96 fontSize=20 limit=8 hideAfter=999. Вскрытие геометрии chat.html:
+// 1) ШИРИНА была «магической»: #chat-root max-width: Nvw НЕ вычитал x (при большом
+//    x колонка выезжала за окно вправо), а .cw-msgbox с margin-left: 50px нёс
+//    max-width: 100% — маржин-бокс на 50px шире ряда, спасало только поведение
+//    fit-content (размер против маржинов — хрупко).
+// 2) ВЕРТИКАЛЬ: колонка (fixed, bottom: y) росла вверх без границы: 8 сообщений
+//    × ~101px = 864px при видимых 586px — верхние ~3 сообщения всегда за экраном,
+//    длинные множили башню (8×2-строчных = 1096px).
+// Фикс: ширина — чистая функция cwColumnWidth = min(тема % окна, остаток от x до
+// края), применяется инлайном на #chat-root (+ пересчёт на resize окна OBS);
+// msgbox вычитает свой отступ через max-width: calc(100% - 50px); #chat-root
+// top: 0 + overflow: hidden — колонка живёт ровно в видимом окне над отступом y,
+// старые сообщения режутся клипом сверху (limit по-прежнему выкидывает их из DOM).
+{
+  const chatSrc = fs.readFileSync(new URL('../src/public/chat.html', import.meta.url), 'utf8');
+
+  // чистая логика ширины — извлекается регексом и гоняется фикстурами, как dtWritable
+  const wm = chatSrc.match(/function cwColumnWidth\(winW, x, maxWidthPct\) \{[\s\S]*?\n\}/);
+  ok('чат-вписывание: cwColumnWidth извлекается из страницы (min темы и остатка от x, кламп 0)',
+    wm !== null);
+  if (wm) {
+    const cwColumnWidth = new Function(`return (${wm[0]})`)();
+    ok('чат-вписывание: математика колонки — окно хозяйки 800×600, Kawaii-геометрия на 1920, x за окном схлопывается в 0',
+      cwColumnWidth(800, 8, 96) === 768     // окно хозяйки: тема 768, остаток 792 — тема ужмётся
+      && cwColumnWidth(800, 8, 94) === 752  // её новые 94% — запас от края окна
+      && cwColumnWidth(800, 0, 100) === 800 // во всю ширину
+      && cwColumnWidth(1920, 40, 80) === 1536  // дефолт темы на FullHD
+      && cwColumnWidth(1920, 1607, 20) === 313 // остаток побеждает тему (Kawaii-геометрия)
+      && cwColumnWidth(800, 500, 80) === 300   // узкий остаток ужимает тему
+      && cwColumnWidth(800, 1600, 80) === 0    // x за окном — 0, не в минус
+      && cwColumnWidth(803, 8, 96) === 771);   // дробные пиксели округляются честно
+  }
+
+  // вёрстка-строки в статике: контейнер, бабл, текст, пересчёт на resize
+  ok('чат-вписывание: CSS-контейнер — top: 0 + низ из темы + overflow: hidden (колонка режется по окну, вверх не растёт)',
+    chatSrc.includes('position: fixed; top: 0; bottom: var(--cw-y, 40px); left: var(--cw-x, 40px); right: auto;')
+      && chatSrc.includes('align-items: flex-start; pointer-events: none; overflow: hidden;')
+      && !chatSrc.includes('max-width: var(--cw-maxw, 80vw)'));
+  ok('чат-вписывание: ширина колонки — из JS по формуле, msgbox честно вычитает отступ 50px (calc), resize окна пересчитывает',
+    chatSrc.includes('chatRoot.style.width = `${cwColumnWidth(window.innerWidth, t.x, t.maxWidth)}px`')
+      && chatSrc.includes('margin-left: 50px; width: fit-content; max-width: calc(100% - 50px)')
+      && chatSrc.includes("window.addEventListener('resize', () => applyCfg(cfg))"));
+  ok('чат-вписывание: текст рвётся — overflow-wrap: anywhere + word-break: break-word на бабле (гигантские слова/URL)',
+    chatSrc.includes('overflow-wrap: anywhere; word-break: break-word; max-width: 100%'));
+}
+
 // ---- selfcheck watchdog-а (№8): лёгкий — читаем свой исходник, 20 минут не ждём ----
 {
   const src = fs.readFileSync(new URL(import.meta.url), 'utf8');

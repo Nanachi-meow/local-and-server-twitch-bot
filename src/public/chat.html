@@ -16,10 +16,15 @@
     position: fixed; top: 8px; left: 50%; transform: translateX(-50%);
     color: #fff; font-size: 14px; text-shadow: 0 1px 4px #000; opacity: .8;
   }
-  /* колонка сообщений: позиция из темы (x — от левого края, y — от низа) */
+  /* колонка сообщений: позиция из темы (x — от левого края, y — от низа).
+     Ширину ставит applyCfg (cwColumnWidth): min(тема % окна, остаток от x до края) —
+     колонка никогда не вылезает за окно вправо. top: 0 + overflow: hidden — колонка
+     живёт РОВНО в видимом окне над отступом y: длинные столбцы режутся по верхний
+     край окна (старые уходят за клип), а не растут вверх за экран. */
   #chat-root {
-    position: fixed; display: flex; flex-direction: column; justify-content: flex-end;
-    align-items: flex-start; pointer-events: none; max-width: var(--cw-maxw, 80vw);
+    position: fixed; top: 0; bottom: var(--cw-y, 40px); left: var(--cw-x, 40px); right: auto;
+    display: flex; flex-direction: column; justify-content: flex-end;
+    align-items: flex-start; pointer-events: none; overflow: hidden;
   }
   #scaler {
     display: flex; flex-direction: column; justify-content: flex-end; align-items: flex-start;
@@ -47,7 +52,9 @@
   .cw-substar { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); width: 15px; height: 15px; }
   .cw-pronoun { margin-left: 10px; color: #f0e7e5; font-size: .8em; opacity: .9; text-transform: uppercase; }
 
-  .cw-msgbox { position: relative; margin-top: 8px; margin-left: 50px; width: fit-content; max-width: 100%; }
+  /* бабл под ником: отступ 50px — часть дизайна, но теперь он ЧЕСТНО вычитается из
+     ширины ряда (calc): маржин-бокс ≤ колонка, правый край никогда не вылезает */
+  .cw-msgbox { position: relative; margin-top: 8px; margin-left: 50px; width: fit-content; max-width: calc(100% - 50px); }
   .cw-web { position: absolute; bottom: -8px; right: -10px; width: 46px; height: 46px; opacity: .9; }
   .cw-web.left { left: -10px; right: auto; }
   .cw-bubble {
@@ -58,7 +65,7 @@
     border-radius: var(--msg-radius, 15px);
     border: var(--msg-bw, 2px) solid var(--msg-border, #6a6d98);
     font-size: var(--msg-size, 16px); line-height: 1.45;
-    overflow-wrap: anywhere; max-width: 100%;
+    overflow-wrap: anywhere; word-break: break-word; max-width: 100%;
   }
   .cw-bubble.cw-nopaper::after { content: none; }
   /* «сложенная бумага»: слой позади, повёрнутый на градус (тема: msgPaper) */
@@ -169,7 +176,6 @@ function applyCfg(c = {}) {
   };
   const t = cfg.theme;
   const b = document.body;
-  b.style.setProperty('--cw-maxw', `${t.maxWidth}vw`);
   b.style.setProperty('--cw-gap', `${t.gap}px`);
   b.style.setProperty('--chip', cfg.roleColors ? (chipColorMap()[cfg.__lastRole] ?? t.chipBg) : t.chipBg);
   b.style.setProperty('--chip-color', t.chipColor);
@@ -182,9 +188,10 @@ function applyCfg(c = {}) {
   b.style.setProperty('--msg-radius', `${t.msgRadius}px`);
   b.style.setProperty('--msg-size', `${t.fontSize}px`);
   b.style.setProperty('--fold', shade(t.msgBg));
-  chatRoot.style.left = `${t.x}px`;
-  chatRoot.style.bottom = `${t.y}px`;
-  chatRoot.style.right = 'auto';
+  b.style.setProperty('--cw-x', `${t.x}px`);   // левый край колонки (CSS: left)
+  b.style.setProperty('--cw-y', `${t.y}px`);   // низ колонки (CSS: bottom)
+  // ширина колонки — точная математика cwColumnWidth: башня не шире окна
+  chatRoot.style.width = `${cwColumnWidth(window.innerWidth, t.x, t.maxWidth)}px`;
   chatRoot.dataset.anim = t.animIn;
   root.style.transform = `scale(${t.scale / 100})`;
   root.style.fontFamily = t.fontFamily || '';
@@ -213,6 +220,14 @@ async function pronounOf(name) {
 }
 
 // ---------- рендер сообщения ----------
+// Чистая математика ширины колонки (selftest гоняет фикстурами, паттерн dtWritable):
+// min(тема % окна, остаток от x до правого края) с клампом в 0 — что ужмётся.
+// scale тут НЕ участвует: это transform ПОСЛЕ раскладки (визуальный множитель),
+// на вписывание по ширине не влияет.
+function cwColumnWidth(winW, x, maxWidthPct) {
+  return Math.max(0, Math.round(Math.min((winW * maxWidthPct) / 100, winW - x)));
+}
+
 function chipColor(role) {
   return cfg.roleColors ? (chipColorMap()[role] ?? cfg.theme.chipBg) : cfg.theme.chipBg;
 }
@@ -395,6 +410,9 @@ async function loadCfg() {
 }
 loadCfg();
 setInterval(loadCfg, 30_000);
+// OBS-источник растянули/сузили без перезагрузки страницы: ширина колонки
+// пересчитывается сразу от нового окна, а не ждёт ближайший loadCfg (30с)
+window.addEventListener('resize', () => applyCfg(cfg));
 </script>
 </body>
 </html>
