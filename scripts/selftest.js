@@ -3798,8 +3798,8 @@ ok('obs: ошибка переключения подсказывает дост
       && panelOvSrc.includes('zMax: 99') && panelOvSrc.includes('ovEd.objects.push(...n.objects)')
       && panelOvSrc.includes('ov-layout-save') && panelOvSrc.includes('ov-layout-reset')
       && engineOvSrc.includes("typeof zoneRaw === 'function'") && engineOvSrc.includes('cfg.zMax ?? 30'));
-    ok('раскладка-панель: один details «🗂 Общий оверлей» (открыт) — карточка виджетов + редактор, порядок вкладки цел, канва-селект и кнопка-подсказка про F5 в OBS',
-      /<details class="guide-box" id="ov-common-box" open>/.test(idxOvSrc)
+    ok('раскладка-панель: один details «🗂 Общий оверлей» (свёрнут по умолчанию) — карточка виджетов + редактор, порядок вкладки цел, канва-селект и кнопка-подсказка про F5 в OBS',
+      /<details class="guide-box" id="ov-common-box">/.test(idxOvSrc)
       && idxOvSrc.includes('🗂 Общий оверлей')
       && idxOvSrc.indexOf('id="ov-common-box"') > idxOvSrc.indexOf('Оверлей алертов для OBS')
       && idxOvSrc.indexOf('id="ov-common-box"') < idxOvSrc.indexOf('🎰 Рулетка за баллы канала')
