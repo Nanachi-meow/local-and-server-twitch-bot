@@ -4180,13 +4180,19 @@ async function loadDonateSources() {
 }
 
 // адрес приёма вебхуков: тот же роут, что ловит server.js (?source= — ключ настроек)
+// DA: строки Webhook из карточки удалены (до localhost из интернета не достучаться,
+// опрос после OAuth работает сам) — у DA этих полей нет, гард обязателен, иначе
+// null.value оборвёт цикл и убьёт слушатели save/test карточек ниже.
 for (const s of DN_SOURCES) {
-  $(`#${s.id}-url`).value = `${location.origin}/api/webhooks/donations?source=${s.key}`;
+  const urlEl = $(`#${s.id}-url`);
+  if (urlEl) {
+    urlEl.value = `${location.origin}/api/webhooks/donations?source=${s.key}`;
 
-  ($(`#${s.id}-copy`)).addEventListener('click', async () => {
-    try { await navigator.clipboard.writeText($(`#${s.id}-url`).value); toast('Webhook URL скопирован ✅ — вставь его в кабинет сервиса'); }
-    catch { $(`#${s.id}-url`).select(); toast('Выделила поле — Ctrl+C', true); }
-  });
+    ($(`#${s.id}-copy`)).addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText($(`#${s.id}-url`).value); toast('Webhook URL скопирован ✅ — вставь его в кабинет сервиса'); }
+      catch { $(`#${s.id}-url`).select(); toast('Выделила поле — Ctrl+C', true); }
+    });
+  }
 
   // DA: redirect URI для кабинета приложения + копирование (клик по коду в гайде — тоже)
   if (s.key === 'da') {
@@ -4210,8 +4216,10 @@ for (const s of DN_SOURCES) {
       const fields = {
         enabled: $(`#${s.id}-on`).checked,
         token: $(`#${s.id}-token`).value.trim(),
-        webhookSecret: $(`#${s.id}-wh`).value.trim(),
       };
+      // DA: webhook-поля из карточки вырезаны — секрет НЕ шлём: mergeDonations без
+      // ключа не трогает сохранённый (а пустым перезаписал бы его).
+      if (s.key !== 'da') fields.webhookSecret = $(`#${s.id}-wh`).value.trim();
       // DA: креды приложения. Secret пустым не шлём — сервер не перетирает заданный.
       if (s.key === 'da') {
         fields.clientId = $('#dn-da-client-id').value.trim();
