@@ -3650,6 +3650,20 @@ ok('obs: ошибка переключения подсказывает дост
       && idxHtml.includes('id="wod-embed-copy"') && idxHtml.includes('id="wod-embed-open"')
       && appSrc.includes("$('#wod-embed-url').value = `${location.origin}/wod`;")
       && appSrc.includes("$('#wod-embed-open').href = `${location.origin}/wod`;"));
+    const reWodVis = /function wodWidgetVisible\(cfg, ev, soloWod\) \{[\s\S]*?\n  \}/;
+    ok('/wod: логика «показывать?» извлекается из overlay.html и подключена в рендер, пустой счётчик без «×0»',
+      reWodVis.test(ovSrc) && ovSrc.includes('const show = wodWidgetVisible(wodCfg, wodEv, SOLO_WOD);')
+      && ovSrc.includes("const countText = wodEv.word ? `×${wodEv.count}` : '';"));
+    if (reWodVis.test(ovSrc)) {
+      const vis = new Function(`return (${ovSrc.match(reWodVis)[0]})`)();
+      ok('/wod: карточка стоит и без слова (пока включён), общий /overlay — по-старому только со словом, выключен — скрыт везде',
+        vis({ enabled: true }, { word: '' }, true) === true
+        && vis({ enabled: true }, { word: 'кек' }, true) === true
+        && vis({ enabled: false }, { word: '' }, true) === false
+        && vis({ enabled: true }, { word: '' }, false) === false
+        && vis({ enabled: true }, { word: 'кек' }, false) === true
+        && vis({ enabled: false }, { word: 'кек' }, false) === false);
+    }
   }
 
   // ═══════ 🎛 ВИДЖЕТЫ НА ОВЕРЛЕЕ: тумблеры общего /overlay (запрос хозяйки) ═══════

@@ -1224,6 +1224,17 @@
     };
   }
 
+  /**
+   * Виден ли виджет слова дня. Общий /overlay — как раньше: только когда виджет
+   * включён И слово уже выбрано. Страница /wod (SOLO_WOD) — отдельный OBS-источник:
+   * карточка стоит всегда, пока виджет включён, даже пустая (запрос хозяйки —
+   * виджет должен «хотя бы быть», чтобы его видеть и расставлять в OBS до первых слов).
+   */
+  function wodWidgetVisible(cfg, ev, soloWod) {
+    if (!cfg?.enabled) return false;
+    return soloWod ? true : Boolean(ev?.word);
+  }
+
   function wodRenderScene() {
     const k = ovK();
     // маленький виджет 440×180 в углу сцены (с учётом масштаба источника OBS)
@@ -1249,7 +1260,7 @@
     wodWidget.style.overflow = 'visible';
     const key = JSON.stringify(wodCfg.objects.map((o) => [o.id, o.type, o.image, o.z]));
     const orphan = wodCfg.objects.some((o) => !wodNodes.get(o.id));
-    const show = Boolean(wodCfg.enabled && wodEv.word);
+    const show = wodWidgetVisible(wodCfg, wodEv, SOLO_WOD);
     if (wodRenderScene.key !== key || orphan) {
       wodRenderScene.key = key;
       wodWidget.innerHTML = '';
@@ -1290,7 +1301,8 @@
         if (o.fontFamily) div.style.fontFamily = o.fontFamily;
         div.style.borderRadius = `${o.radius * k}px`;
         div.className = `wod-obj wod-obj-count${wodEv.count !== wodLastCount && wodLastCount > 0 ? ' bump' : ''}`;
-        if (div.textContent !== `×${wodEv.count}`) div.textContent = `×${wodEv.count}`;
+        const countText = wodEv.word ? `×${wodEv.count}` : ''; // пустая карточка /wod — без «×0»
+        if (div.textContent !== countText) div.textContent = countText;
       } else if (o.type === 'backdrop') {
         div.style.borderRadius = `${o.radius * k}px`;
         if (o.image) {
