@@ -3624,6 +3624,34 @@ ok('obs: ошибка переключения подсказывает дост
     }
   }
 
+  // ═══════ 📖 /wod — отдельная страница «только слово дня» (по образцу /dtimer) ═══════
+  {
+    const ovSrc = fs.readFileSync(new URL('../src/public/overlay.html', import.meta.url), 'utf8');
+    const srvSrc = fs.readFileSync(new URL('../src/server.js', import.meta.url), 'utf8');
+    const appSrc = fs.readFileSync(new URL('../src/public/app.js', import.meta.url), 'utf8');
+    const idxHtml = fs.readFileSync(new URL('../src/public/index.html', import.meta.url), 'utf8');
+    ok('/wod: маршрут отдаёт overlay.html (как /dtimer)',
+      /'\/wod': \{ file: 'overlay\.html', type: 'text\/html; charset=utf-8' \}/.test(srvSrc));
+    ok('/wod: флаг SOLO_WOD по pathname, SSE пропускает только wordofday, /dtimer-фильтр цел',
+      ovSrc.includes("const SOLO_WOD = location.pathname === '/wod';")
+      && ovSrc.includes("if (SOLO_WOD && ev.kind !== 'wordofday') return;")
+      && ovSrc.includes("if (SOLO_TIMER && ev.kind !== 'donatimer') return;"));
+    // все контейнеры раскладки, кроме самого слова дня, на /wod скрыты (список сверяется с OV_WIDGET_DOM)
+    const domMap = ovSrc.match(/const OV_WIDGET_DOM = \{([\s\S]*?)\};/)?.[1] ?? '';
+    const ids = [...domMap.matchAll(/'([a-z-]+)'/g)].map((m) => m[1]).filter((id) => id !== 'wod-widget');
+    const hideLine = ovSrc.match(/hideCss\.textContent = '([^']+)'/)?.[1] ?? '';
+    ok('/wod: скрыты все 7 чужих контейнеров OV_WIDGET_DOM, карточка слова дня и плашка связи — нет',
+      ids.length === 7 && ids.every((id) => hideLine.includes(`#${id}`))
+      && !hideLine.includes('#wod-widget') && !hideLine.includes('#conn')
+      && hideLine.includes('display: none !important'));
+    ok('/wod: в разделе «📖 Слово дня» панели — ссылка встраивания (поле + Скопировать + Открыть) с origin панели',
+      idxHtml.indexOf('id="wod-embed-url"') > idxHtml.indexOf('<summary><b>📖 Слово дня</b></summary>')
+      && idxHtml.indexOf('id="wod-embed-url"') < idxHtml.indexOf('id="wod-enabled"')
+      && idxHtml.includes('id="wod-embed-copy"') && idxHtml.includes('id="wod-embed-open"')
+      && appSrc.includes("$('#wod-embed-url').value = `${location.origin}/wod`;")
+      && appSrc.includes("$('#wod-embed-open').href = `${location.origin}/wod`;"));
+  }
+
   // ═══════ 🎛 ВИДЖЕТЫ НА ОВЕРЛЕЕ: тумблеры общего /overlay (запрос хозяйки) ═══════
   // Схема без новой секции overlayWidgets: каждый чек-бокс карточки панели —
   // тонкий клиент РОДНОГО тумблера виджета (alerts.enabled, alerts.eventList.enabled,

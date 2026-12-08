@@ -178,6 +178,14 @@
   const EVENTS_URL = params.get('events') === '1';
   // /dtimer — отдельная страница «только таймер донатона»: все события, кроме donatimer, игнорируются
   const SOLO_TIMER = location.pathname === '/dtimer';
+  // /wod — отдельная страница «только слово дня»: все события, кроме wordofday, игнорируются,
+  // контейнеры остальных виджетов скрыты целиком (их загрузчики живут, но на экран не попадают)
+  const SOLO_WOD = location.pathname === '/wod';
+  if (SOLO_WOD) {
+    const hideCss = document.createElement('style');
+    hideCss.textContent = '#stage, #sr-now, #events, #donatimer-widget, #da-widget, #so-widget, #wheel-widget { display: none !important; }';
+    document.head.appendChild(hideCss);
+  }
 
   async function loadCfg() {
     let st = null;
@@ -929,6 +937,7 @@
       try {
         const ev = JSON.parse(m.data);
         if (SOLO_TIMER && ev.kind !== 'donatimer') return; // страница «только таймер»: остальное мимо
+        if (SOLO_WOD && ev.kind !== 'wordofday') return; // страница «только слово дня»: остальное мимо
         if (ev.kind === 'sr') { window.srPlayer?.onEvent?.(ev); return; }
         if (ev.kind === 'shoutout') { soShow(ev); return; }
         if (ev.kind === 'socfg') { soCfg.enabled = ev.enabled !== false; return; } // панель переключила тумблер виджета шатаута — применяем сразу

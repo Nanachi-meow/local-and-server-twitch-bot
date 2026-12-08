@@ -4000,6 +4000,14 @@ $('#dt-embed-copy').addEventListener('click', async () => {
   try { await navigator.clipboard.writeText($('#dt-embed-url').value); toast('Скопировано ✅'); }
   catch { $('#dt-embed-url').select(); toast('Выделила поле — Ctrl+C', true); }
 });
+// ---------- 📖 слово дня: ссылка встраивания (отдельная страница «только слово дня») ----------
+$('#wod-embed-url').value = `${location.origin}/wod`;
+$('#wod-embed-open').href = `${location.origin}/wod`;
+$('#wod-embed-copy').addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText($('#wod-embed-url').value); toast('Скопировано ✅'); }
+  catch { $('#wod-embed-url').select(); toast('Выделила поле — Ctrl+C', true); }
+});
+
 // читается из /api/state (donaTimer: {enabled, running, secondsLeft, totalRub, label, footer, accent})
 
 // Черновик формы таймера: input-евент любого поля = юзер редактирует и ЕЩЁ НЕ СОХРАНИЛ.
