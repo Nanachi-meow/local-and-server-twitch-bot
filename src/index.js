@@ -302,7 +302,7 @@ const onSubEvent = async (type, event) => {
   if (passed === false) return; // перехвачено модулем
   if (type === 'channel.chat.message') {
     timers.noteChat(event); // счётчик для таймеров
-    try { chatWidget.handleChat(event, event?.broadcaster_user_id); } catch {} // 💬 чат-виджет (/chat)
+    try { chatWidget.handleChat(event, event?.broadcaster_user_id); } catch (e) { logSystem(`чат-виджет: сообщение не прошло (${e?.message ?? e})`, 'error'); } // 💬 чат-виджет (/chat)
     // 🤖 ИИ-агент: гейты (триггер/круг/кулдаун/ключ) внутри handleChat; НЕ ждём LLM
     // в конвейере чата — void+catch, сбой агента не роняет обработку сообщений.
     void agent.handleChat(event).catch(() => {});
