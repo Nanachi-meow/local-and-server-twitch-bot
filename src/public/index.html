@@ -782,6 +782,10 @@
           </div>
           <h3>🎨 Конструктор дизайна</h3>
           <div class="evcard">
+            <label>тема
+              <select id="cw-theme-select" class="wide"></select>
+            </label>
+            <p class="hint" id="cw-theme-hint">Выбор из списка применяет тему живьём; «💾 Сохранить текущую как…» кладёт текущий дизайн в библиотеку (до 20 тем), «🗑 Удалить выбранную» убирает её из библиотеки — активная тема остаётся.</p>
             <label>название темы <input type="text" id="cw-name" class="wide" maxlength="40" placeholder="моя тема" /></label>
             <label>позиция: слева <input type="number" id="cw-x" min="0" max="1600" style="width:64px" /> снизу <input type="number" id="cw-y" min="0" max="1000" style="width:64px" /> px</label>
             <label>ширина колонки, % <input type="number" id="cw-maxw" min="20" max="100" style="width:64px" />

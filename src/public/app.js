@@ -4380,12 +4380,39 @@ function cwPreview() {
   }
 }
 
+// 📚 библиотека именованных тем (settings.chatWidget.themes) + селект «тема» над полем
+// «название темы»: активная, темы библиотеки и действия. Поле cw-name и экспорт/импорт
+// остаются как были — селект только применяет/сохраняет/удаляет темы библиотеки.
+let cwThemes = {};  // { имя: тема } — срез из живых настроек, освежается после каждого PUT
+let cwSelName = ''; // имя, выбранное в списке последним (для «🗑 Удалить выбранную»)
+
+function cwRenderSelect() {
+  const sel = $('#cw-theme-select');
+  if (!sel) return;
+  const activeName = $('#cw-name').value.trim() || 'чистая';
+  const names = Object.keys(cwThemes);
+  let html = `<option value="__active__">тема: ${esc(activeName)}</option>`;
+  if (names.length) {
+    html += '<option disabled>── библиотека ──</option>';
+    for (const n of names) html += `<option value="${esc(n)}">${esc(n)}</option>`;
+  } else {
+    html += '<option disabled>библиотека пуста</option>';
+  }
+  html += '<option disabled>── действия ──</option>';
+  html += '<option value="__saveas__">💾 Сохранить текущую как…</option>';
+  html += `<option value="__del__"${cwSelName && cwThemes[cwSelName] ? '' : ' disabled'}>🗑 Удалить выбранную</option>`;
+  sel.innerHTML = html;
+  sel.value = '__active__'; // стрелка всегда на активной — повторный выбор темы сработает снова
+}
+
 // загрузка настроек в поля (при старте панели)
 async function cwLoad() {
   try {
     const st = await api('/api/settings');
     const c = st.chatWidget ?? {};
     const t = c.theme ?? {};
+    cwThemes = { ...(c.themes ?? {}) };
+    cwSelName = cwThemes[t.name] ? String(t.name ?? '') : ''; // «выбранная» = активная, если она из библиотеки
     $('#cw-enabled').checked = c.enabled === true;
     $('#cw-limit').value = c.limit ?? 15;
     $('#cw-hideafter').value = c.hideAfter ?? 999;
@@ -4421,6 +4448,7 @@ async function cwLoad() {
     $('#cw-substar').checked = t.subStar !== false;
     $('#cw-anim').value = ['scale', 'slide', 'fade'].includes(t.animIn) ? t.animIn : 'scale';
     cwPreview();
+    cwRenderSelect();
   } catch (e) { toast(e.message, true); }
 }
 cwLoad().catch(() => {});
@@ -4447,7 +4475,47 @@ $('#cw-enabled').addEventListener('change', async () => {
 $('#cw-save').addEventListener('click', async () => {
   try {
     await putSettings({ chatWidget: cwCurrent() });
+    cwRenderSelect(); // активное имя могло смениться — подпись в селекте должна догнать
     toast('Чат-виджет сохранён 💬');
+  } catch (e) { toast(e.message, true); }
+});
+
+// селект «тема»: выбор из библиотеки применяет её живьём (PUT theme → merge+pushCfg → /chat),
+// действия — сохранить текущий дизайн под именем / удалить выбранную из библиотеки
+$('#cw-theme-select')?.addEventListener('change', async () => {
+  const sel = $('#cw-theme-select');
+  const v = sel.value;
+  sel.value = '__active__'; // сброс стрелки сразу — и повторный выбор, и выбор действия
+  try {
+    if (!v || v === '__active__') return;
+    if (v === '__saveas__') {
+      const name = (prompt('Сохранить текущую тему под именем (до 40 символов):') ?? '').trim().slice(0, 40);
+      if (!name) { toast('Пустое имя — тема не сохранена', true); return; }
+      if (cwThemes[name] && !confirm(`Тема «${name}» уже есть в библиотеке — перезаписать?`)) return;
+      const st = await putSettings({ chatWidget: { themes: { ...cwThemes, [name]: cwCurrent().theme } } });
+      cwThemes = { ...(st.chatWidget?.themes ?? {}) };
+      cwSelName = name;
+      cwRenderSelect();
+      toast(`Тема „${name}” сохранена в библиотеку 💾`);
+      return;
+    }
+    if (v === '__del__') {
+      if (!cwSelName || !cwThemes[cwSelName]) { toast('Сначала выбери тему в списке', true); return; }
+      if (!confirm(`Удалить тему «${cwSelName}» из библиотеки? Активная тема при этом останется.`)) return;
+      const lib = { ...cwThemes };
+      delete lib[cwSelName];
+      const st = await putSettings({ chatWidget: { themes: lib } });
+      cwThemes = { ...(st.chatWidget?.themes ?? {}) };
+      cwSelName = '';
+      cwRenderSelect();
+      toast('Тема удалена из библиотеки 🗑');
+      return;
+    }
+    if (!cwThemes[v]) return; // разделители/мусорное значение — ничего не делаем
+    cwSelName = v;
+    await putSettings({ chatWidget: { theme: JSON.parse(JSON.stringify(cwThemes[v])) } }); // копия из библиотеки
+    await cwLoad(); // конструктор и превью — полями применённой темы (как у пресет-кнопки)
+    toast(`Тема „${v}” применена`);
   } catch (e) { toast(e.message, true); }
 });
 

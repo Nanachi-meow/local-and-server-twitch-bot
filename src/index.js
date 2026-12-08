@@ -25,7 +25,7 @@ import { ModuleWriter } from './bot/module-writer.js';
 import { McpServer } from './bot/mcp.js';
 import { randomBytes } from 'node:crypto';
 // мердж-слой секций настроек: тонкий PUT обязан сохранять неспомянутые поля (слёт настроек)
-import { mergeSongs, mergeDonaTimer, mergeDonations, mergeDonateAlerts, mergeProxy, mergeVod, mergeAgent, mergeModuleWriter, mergeWordOfDay, mergeUpdates, mergeOverlayLayout, normalizeAutoShoutoutUsers, donaTimerBackupSlice, donaTimerRestorePicks } from './bot/settings-merge.js';
+import { mergeSongs, mergeDonaTimer, mergeDonations, mergeDonateAlerts, mergeProxy, mergeVod, mergeAgent, mergeModuleWriter, mergeWordOfDay, mergeUpdates, mergeOverlayLayout, mergeChatWidgetThemes, normalizeAutoShoutoutUsers, donaTimerBackupSlice, donaTimerRestorePicks } from './bot/settings-merge.js';
 import { CoreRunner, parseSubscription, parseProxyLink } from './bot/proxy-cores.js';
 import { setCoreAddress, httpRequest, probeSocksPortWithRetries } from './bot/proxy.js';
 import { loadJson, DONATIMER_FILE, botPointsBalance, CONFIG_FILE, MODULES_DIR } from './store.js';
@@ -947,6 +947,7 @@ const app = {
     if (patch.chatWidget !== undefined && patch.chatWidget !== null && typeof patch.chatWidget === 'object') {
       const a = patch.chatWidget;
       const cur = settings.chatWidget ??= {};
+      cur.themes ??= {}; // библиотека именованных тем (дефолт {}; активная тема — отдельно, cur.theme)
       if (a.enabled !== undefined) cur.enabled = Boolean(a.enabled);
       if (a.limit !== undefined) cur.limit = Math.max(1, Math.min(50, Math.round(Number(a.limit) || 15)));
       if (a.hideAfter !== undefined) cur.hideAfter = Math.max(3, Math.min(3600, Math.round(Number(a.hideAfter) || 999)));
@@ -957,6 +958,7 @@ const app = {
       if (a.theme !== undefined && a.theme !== null && typeof a.theme === 'object') {
         cur.theme = normalizeTheme(a.theme); // санитизация: см. docs/CHAT-THEME-SPEC.md
       }
+      mergeChatWidgetThemes(cur, a, warnings); // библиотека тем: каждая через normalizeTheme, мусор — в warnings
       try { chatWidget.pushCfg(); } catch {} // страница /chat применяет сразу
     }
     // колесо: режим запуска + варианты + раскладка рулетки-оверлея

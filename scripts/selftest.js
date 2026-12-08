@@ -2664,6 +2664,81 @@ ok('obs: ошибка переключения подсказывает дост
     && normalizeTheme({ useTwitchColor: false, gap: 55, animIn: 'fade' }).gap === 55
     && normalizeTheme({ useTwitchColor: false, gap: 55, animIn: 'fade' }).animIn === 'fade');
 
+  // ---------- библиотека именованных тем (settings.chatWidget.themes) ----------
+  const { mergeChatWidgetThemes, CHAT_THEMES_CAP } = await import('../src/bot/settings-merge.js');
+  const cwLibEmpty = {};
+  const cwLibWEmpty = [];
+  mergeChatWidgetThemes(cwLibEmpty, { themes: {} }, cwLibWEmpty);
+  ok('темы-библиотека: пустой патч themes → пустая библиотека, без warnings',
+    JSON.stringify(cwLibEmpty.themes) === '{}' && cwLibWEmpty.length === 0);
+  const cwLibAdd = {};
+  mergeChatWidgetThemes(cwLibAdd, { themes: { 'Kawaii v2': { name: 'Kawaii v2', x: -5, gap: 999, chipBg: '#FFD6E4', animIn: 'fade' } } }, []);
+  const cwLibAdded = cwLibAdd.themes['Kawaii v2'];
+  ok('темы-библиотека: добавление — тема прогнана через normalizeTheme (клампы/анимация/полный состав)',
+    !!cwLibAdded && cwLibAdded.x === 0 && cwLibAdded.gap === 120 && cwLibAdded.chipBg === '#FFD6E4'
+    && cwLibAdded.animIn === 'fade' && Object.keys(cwLibAdded).length === Object.keys(THEME_DEFAULTS).length);
+  const cwLibDup = {};
+  mergeChatWidgetThemes(cwLibDup, { themes: { 'дубль': { gap: 10 } } }, []);
+  mergeChatWidgetThemes(cwLibDup, { themes: { 'дубль': { gap: 90 } } }, []);
+  ok('темы-библиотека: дубликат имени — перезапись последней, в библиотеке одна запись',
+    Object.keys(cwLibDup.themes).length === 1 && cwLibDup.themes['дубль'].gap === 90);
+  const cwLibJunk = { themes: {} };
+  cwLibJunk.themes[''] = { gap: 5 };
+  cwLibJunk.themes['   '] = { gap: 5 };
+  cwLibJunk.themes['x'.repeat(50)] = { gap: 5 };
+  cwLibJunk.themes['строка'] = 'не тема';
+  cwLibJunk.themes['массив'] = [{ gap: 5 }];
+  cwLibJunk.themes['нул'] = null;
+  cwLibJunk.themes['норм'] = { gap: 33 };
+  const cwLibWJunk = [];
+  mergeChatWidgetThemes(cwLibJunk, cwLibJunk, cwLibWJunk);
+  ok('темы-библиотека: мусор (пустые/длинные имена, темы не-объектом) отброшен с warning, валидная выжила',
+    Object.keys(cwLibJunk.themes).length === 1 && cwLibJunk.themes['норм'].gap === 33
+    && cwLibWJunk.some((m) => m.includes('мусорных записей')));
+  const cwLibCap = { themes: {} };
+  for (let i = 0; i < CHAT_THEMES_CAP + 2; i++) cwLibCap.themes[`тема ${i}`] = { gap: i };
+  const cwLibWCap = [];
+  mergeChatWidgetThemes(cwLibCap, cwLibCap, cwLibWCap);
+  ok(`темы-библиотека: кап ${CHAT_THEMES_CAP} — первые ${CHAT_THEMES_CAP} по порядку, переполнение в warnings`,
+    Object.keys(cwLibCap.themes).length === CHAT_THEMES_CAP && !!cwLibCap.themes['тема 0'] && !cwLibCap.themes[`тема ${CHAT_THEMES_CAP}`]
+    && cwLibWCap.some((m) => m.includes(`кап ${CHAT_THEMES_CAP}`)));
+  const cwLibBad = { themes: { 'старая': { gap: 2 } } };
+  const cwLibWBad = [];
+  mergeChatWidgetThemes(cwLibBad, { themes: [1, 2] }, cwLibWBad);
+  ok('темы-библиотека: themes не-объектом (массив) не принят — прежняя осталась, warning',
+    cwLibBad.themes['старая'].gap === 2 && cwLibWBad.some((m) => m.includes('не принята')));
+  const cwLibThin = { enabled: true, limit: 4, theme: { name: 'мусорная', gap: 7 }, themes: { 'а': { gap: 1 } } };
+  mergeChatWidgetThemes(cwLibThin, { enabled: false }, []);
+  ok('темы-библиотека: тонкий PUT без themes — библиотека, активная тема и соседи не тронуты',
+    cwLibThin.themes['а'].gap === 1 && cwLibThin.theme.gap === 7 && cwLibThin.theme.name === 'мусорная' && cwLibThin.enabled === true);
+  const cwLibKeep = { theme: { name: 'активная', gap: 5 } };
+  mergeChatWidgetThemes(cwLibKeep, { themes: { 'другая': { gap: 9 } } }, []);
+  ok('темы-библиотека: запись в библиотеку не трогает активную тему (удалить из библиотеки ≠ сменить активную)',
+    cwLibKeep.theme.gap === 5 && cwLibKeep.theme.name === 'активная' && cwLibKeep.themes['другая'].gap === 9);
+  const cwThemeRoundTrip = normalizeTheme({
+    name: 'Kawaii v2 (под оверлей)', x: 1600, y: 470, maxWidth: 20, gap: 8, scale: 80,
+    fontFamily: "VT323, 'Press Start 2P', Consolas, monospace", fontSize: 18,
+    chipBg: '#FFD6E4', chipColor: '#1E2D4B', chipRadius: 0, chipCase: true, useTwitchColor: true, gem: false,
+    msgBg: '#FEFEFE00', msgColor: '#1E2D4B', msgBorder: '#FFE9F3', msgBorderWidth: 0, msgRadius: 0, msgPaper: false,
+    colorBroadcaster: '#FDCBDA', colorModerator: '#FFE9F3', colorVip: '#E0EAFF',
+    ghost: false, webs: false, subStar: false, animIn: 'fade',
+  });
+  const cwLibRt = {};
+  mergeChatWidgetThemes(cwLibRt, { themes: { [cwThemeRoundTrip.name]: cwThemeRoundTrip } }, []);
+  ok('темы-библиотека: round-trip normalizeTheme → библиотека идентичен, 27 полей без потерь (в т.ч. альфа msgBg)',
+    JSON.stringify(cwLibRt.themes[cwThemeRoundTrip.name]) === JSON.stringify(cwThemeRoundTrip)
+    && Object.keys(cwLibRt.themes[cwThemeRoundTrip.name]).length === 27
+    && cwLibRt.themes[cwThemeRoundTrip.name].msgBg === '#FEFEFE00');
+  const cwHtmlSrc = fs.readFileSync(new URL('../src/public/index.html', import.meta.url), 'utf8');
+  const cwPanelSrc = fs.readFileSync(new URL('../src/public/app.js', import.meta.url), 'utf8');
+  ok('темы-библиотека: статика панели — селект «тема» + подсказка + действия (сохранить-как/удалить) на месте',
+    cwHtmlSrc.includes('id="cw-theme-select"') && cwHtmlSrc.includes('id="cw-theme-hint"')
+    && cwPanelSrc.includes("$('#cw-theme-select')?.addEventListener('change'")
+    && cwPanelSrc.includes("'__saveas__'") && cwPanelSrc.includes("'__del__'"));
+  ok('темы-библиотека: сборка PUT-тела при выборе темы — копия из библиотеки уходит в chatWidget.theme',
+    cwPanelSrc.includes('putSettings({ chatWidget: { theme: JSON.parse(JSON.stringify(cwThemes[v])) } })')
+    && cwPanelSrc.includes('themes: { ...cwThemes, [name]: cwCurrent().theme }'));
+
   // ---------- 7TV: токенизация текстовых фрагментов (регистр важен) ----------
   const { sevenTv } = await import('../src/bot/chatwidget.js');
   const savedMap = sevenTv.map;

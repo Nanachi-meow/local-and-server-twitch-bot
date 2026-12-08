@@ -20,6 +20,7 @@
  */
 import { sanitizeAlertsList, sanitizePresetsList } from './donatealerts.js';
 import { sanitizeChannel, sanitizePrivacy, sanitizeIntervalHours, sanitizeDailyHoursLimit } from './vod.js';
+import { normalizeTheme } from './chatwidget.js';
 
 const num = (v, min, max, dflt) => {
   const n = Number(v);
@@ -512,4 +513,36 @@ export function mergeModuleWriter(cur, a, warnings = []) {
   }
   if (a.maxTokens !== undefined) cur.maxTokens = Math.max(256, Math.min(8192, Math.round(Number(a.maxTokens) || 4096)));
   if (a.maxModuleKb !== undefined) cur.maxModuleKb = Math.max(8, Math.min(256, Math.round(Number(a.maxModuleKb) || 32)));
+}
+
+/** 💬 БИБЛИОТЕКА ИМЁНОВАННЫХ ТЕМ чат-виджета (settings.chatWidget.themes):
+ *  { «имя»: {тема 27 полей}, … } — активная тема живёт рядом как и прежде (cur.theme).
+ *  Контракт соседей: тонкий патч без поля themes библиотеку не трогает; патч с themes —
+ *  полная замена (панель присылает библиотеку целиком: текущая + правки). Каждая тема
+ *  через normalizeTheme; дубликат имени — перезапись (последняя в патче выигрывает);
+ *  мусор (пустое/длинное имя, тема не-объектом) отбрасывается с warnings — не молча.
+ *  Кап 20: переполнение — остаются первые 20 по порядку патча, остальное в warnings. */
+export const CHAT_THEMES_CAP = 20;
+
+export function mergeChatWidgetThemes(cur, a, warnings = []) {
+  if (a.themes === undefined) return;
+  if (!a.themes || typeof a.themes !== 'object' || Array.isArray(a.themes)) {
+    warnings.push('Библиотека тем чат-виджета не принята: ожидался объект {имя: тема} — оставлена прежняя');
+    return;
+  }
+  const out = {};
+  let dropped = 0;
+  for (const [rawName, rawTheme] of Object.entries(a.themes)) {
+    const name = String(rawName ?? '').trim();
+    if (!name || name.length > 40 || !rawTheme || typeof rawTheme !== 'object' || Array.isArray(rawTheme)) {
+      dropped += 1;
+      continue;
+    }
+    out[name] = normalizeTheme(rawTheme); // санитизация каждого поля — как у активной темы
+  }
+  const overflow = Object.keys(out).slice(CHAT_THEMES_CAP);
+  for (const n of overflow) delete out[n];
+  cur.themes = out;
+  if (dropped) warnings.push(`Библиотека тем чат-виджета: отброшено мусорных записей — ${dropped}`);
+  if (overflow.length) warnings.push(`Библиотека тем чат-виджета: кап ${CHAT_THEMES_CAP} — не вошли темы: ${overflow.join(', ')}`);
 }
