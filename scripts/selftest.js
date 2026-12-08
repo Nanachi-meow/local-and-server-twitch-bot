@@ -5468,6 +5468,101 @@ ${fence}`;
       && panelSrc.includes("api('/api/actions/openmodulesdir'"));
 }
 
+// ═══════ 🔌 SSE-РЕКОННЕКТ ОВЕРЛЕЕВ: рестарт бота не убивает страницу (багрепорт хозяйки ×2) ═══════
+// Нативный автоконнект EventSource в OBS-браузере после смерти сервера висел
+// мёртвой сессией — «оверлей не отображает сообщения», лечилось ручным
+// «обновить источник» в OBS. Фикс классом на ОБЕИХ страницах ленты (/chat и
+// /overlay=/dtimer — один файл): connectFeed() — КАЖДАЯ попытка новый
+// EventSource; onerror закрывает сессию (es.close) и взводит расписание с
+// бэкоффом 2с → ×2 → потолок 30с; onopen сбрасывает бэкофф; loadCfg при
+// упавшем fetch и мёртвом es (lastEsOk=false) форсирует немедленную попытку.
+// Проверки без браузера: блок реконнекта извлекается регексом и гоняется в
+// песочнице с мок-EventSource/таймерами — как dtWritable.
+{
+  const chatSrc = fs.readFileSync(new URL('../src/public/chat.html', import.meta.url), 'utf8');
+  const ovSrc = fs.readFileSync(new URL('../src/public/overlay.html', import.meta.url), 'utf8');
+
+  // песочница: мок EventSource/таймеров/плашки; сработавший таймер исчезает
+  const mkFeedSandbox = (src) => {
+    const m = src.match(/const FEED_FIRST_MS[\s\S]*?\n\s*connectFeed\(\); \/\/ старт[^\n]*\n/);
+    if (!m) return null;
+    const created = [];        // все экземпляры EventSource (попытки)
+    const timers = new Map();  // взведённые таймеры
+    let seq = 0;
+    class MockES {
+      constructor(url) { this.url = url; this.closed = false; created.push(this); }
+      close() { this.closed = true; }
+    }
+    const conn = { textContent: '' };
+    const api = new Function('EventSource', 'conn', 'setTimeout', 'clearTimeout',
+      m[0] + '\nreturn { get es() { return es; }, get lastEsOk() { return lastEsOk; }, get feedDelay() { return feedDelay; }, get connectTimer() { return connectTimer; }, feedNextDelay, scheduleFeed, connectFeed };')(
+      MockES, conn,
+      (fn, ms) => { const id = ++seq; timers.set(id, { fn, ms }); return id; },
+      (id) => timers.delete(id));
+    const fire = () => { const [id, t] = [...timers.entries()].at(-1); timers.delete(id); t.fn(); };
+    const pendingMs = () => [...timers.values()].at(-1)?.ms;
+    return { api, created, timers, conn, fire, pendingMs };
+  };
+
+  const runFeedScenario = (page, src) => {
+    const sb = mkFeedSandbox(src);
+    ok(`${page}: блок реконнекта извлекается, стартовый connectFeed создаёт EventSource`,
+      sb !== null && sb.created.length === 1 && sb.api.es === sb.created[0]);
+    if (!sb) return;
+    ok(`${page}: бэкофф-арифметика ×2 с потолком — 2→4→8→16, 16→30 (потолок раньше 32), 30→30`,
+      sb.api.feedNextDelay(2_000, 30_000) === 4_000
+      && [2_000, 4_000, 8_000].every((d) => sb.api.feedNextDelay(d, 30_000) === d * 2)
+      && sb.api.feedNextDelay(16_000, 30_000) === 30_000
+      && [30_000, 99_000].every((d) => sb.api.feedNextDelay(d, 30_000) === 30_000));
+    sb.api.es.onerror();
+    ok(`${page}: onerror зовёт close+schedule — сессия закрыта, попытка через 2с, плашка «переподключаюсь», лента помечена мёртвой`,
+      sb.created[0].closed === true && sb.timers.size === 1 && sb.pendingMs() === 2_000
+      && sb.conn.textContent === 'нет связи с ботом… переподключаюсь (2 сек)'
+      && sb.api.lastEsOk === false);
+    const delays = [];
+    for (let i = 0; i < 6; i++) {
+      delays.push(sb.pendingMs());
+      sb.fire();               // попытка: новый EventSource
+      sb.api.es.onerror();     // сервер всё ещё мёртв
+    }
+    ok(`${page}: цикл реконнекта — задержки 2,4,8,16,30,30с; КАЖДАЯ попытка — новый EventSource, мёртвые закрыты`,
+      JSON.stringify(delays) === JSON.stringify([2_000, 4_000, 8_000, 16_000, 30_000, 30_000])
+      && sb.created.length === 7 && new Set(sb.created).size === 7
+      && sb.created.every((x) => x.closed));
+    sb.api.es.onopen();
+    ok(`${page}: успешный onopen сбрасывает бэкофф до 2с, гасит плашку, лента жива`,
+      sb.api.feedDelay === 2_000 && sb.api.lastEsOk === true && sb.conn.textContent === '');
+    sb.api.es.onerror();
+    ok(`${page}: после сброса цикл снова начинается с 2с`,
+      sb.timers.size === 1 && sb.pendingMs() === 2_000);
+    sb.api.scheduleFeed();
+    sb.api.scheduleFeed();
+    ok(`${page}: защита от дублей — повторное расписание чистит старый таймер (взведён один)`,
+      sb.timers.size === 1 && sb.pendingMs() === 2_000);
+    const before = sb.created.length;
+    sb.api.connectFeed();
+    ok(`${page}: форс-попытка (страховка loadCfg) гасит ожидающий таймер и коннектится сразу, не ждёт бэкоффа`,
+      sb.timers.size === 0 && sb.created.length === before + 1 && sb.api.es === sb.created.at(-1));
+  };
+  runFeedScenario('чат-реконнект', chatSrc);
+  runFeedScenario('оверлей-реконнект', ovSrc);
+
+  // wiring: единый паттерн на обеих страницах + страховка в loadCfg + плашки
+  ok('SSE-реконнект: wiring — обе страницы несут connectFeed/scheduleFeed, потолок 30с, сброс на onopen, чистку таймера и флаг lastEsOk',
+    [chatSrc, ovSrc].every((s) =>
+      s.includes('function connectFeed()') && s.includes('function scheduleFeed()')
+      && s.includes('connectFeed(); // старт: первый коннект')
+      && s.includes('const FEED_FIRST_MS = 2_000;') && s.includes('const FEED_MAX_MS = 30_000;')
+      && s.includes('es.close();') && s.includes('feedDelay = FEED_FIRST_MS;')
+      && (s.match(/clearTimeout\(connectTimer\);/g) ?? []).length >= 2
+      && s.includes('let lastEsOk = true;') && s.includes('переподключаюсь')));
+  ok('SSE-реконнект: страховка loadCfg — упавший fetch + мёртвый es форсируют коннект сразу (chat: !ok, overlay: st===null), старый голый EventSource удалён',
+    chatSrc.includes('if (!ok && !lastEsOk) connectFeed();')
+      && ovSrc.includes('if (st === null && !lastEsOk) connectFeed();')
+      && !chatSrc.includes("es.onerror = () => { conn.textContent = 'нет связи с ботом…'; };")
+      && !ovSrc.includes("es.onerror = () => { document.getElementById('conn')"));
+}
+
 // ---- selfcheck watchdog-а (№8): лёгкий — читаем свой исходник, 20 минут не ждём ----
 {
   const src = fs.readFileSync(new URL(import.meta.url), 'utf8');

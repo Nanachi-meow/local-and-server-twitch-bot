@@ -186,7 +186,11 @@
       st = await r.json();
       cfg = st.alerts ?? { enabled: true };
       soCfg = st.shoutoutOverlay ?? soCfg;
-    } catch {}
+    } catch {
+      // страховка (как в /chat): и конфиг мимо, и лента мёртва (onerror без
+      // onopen после него) — бот поднимается, не ждём бэкоффа, коннект сейчас
+      if (st === null && !lastEsOk) connectFeed();
+    }
     applyEventListCfg();
     soRenderScene();
     applyOverlayLayout(st?.overlayLayout);
@@ -875,34 +879,79 @@
     if (st?.donaTimer) dtOnEvent({ kind: 'donatimer', ...st.donaTimer });
   }).catch(() => {});
 
-  const es = new EventSource('/overlay/feed');
-  es.onopen = () => { document.getElementById('conn').textContent = ''; };
-  es.onerror = () => { document.getElementById('conn').textContent = 'нет связи с ботом…'; };
-  es.onmessage = (m) => {
-    try {
-      const ev = JSON.parse(m.data);
-      if (SOLO_TIMER && ev.kind !== 'donatimer') return; // страница «только таймер»: остальное мимо
-      if (ev.kind === 'sr') { window.srPlayer?.onEvent?.(ev); return; }
-      if (ev.kind === 'shoutout') { soShow(ev); return; }
-      if (ev.kind === 'socfg') { soCfg.enabled = ev.enabled !== false; return; } // панель переключила тумблер виджета шатаута — применяем сразу
-      if (ev.kind === 'ovlayout') { loadCfg(); return; } // панель сохранила раскладку — перечитать настройки и применить сразу
-      if (ev.kind === 'donatimer') { dtOnEvent(ev); return; }
-      if (ev.kind === 'donate-alert') { daEnqueue(ev); return; }
-      if (ev.kind === 'wordofday') {
-        if (Array.isArray(ev.objects)) wodCfg = wodNormalize({ enabled: ev.enabled, corner: ev.corner, objects: ev.objects });
-        if (ev.corner) wodCfg.corner = ev.corner;
-        if (ev.word !== undefined) wodEv = { word: ev.word || '', count: Number(ev.count) || 0 };
-        wodRenderScene();
-        return;
-      }
-      if (ev.kind === 'wheel' && Array.isArray(ev.sectors)) { whSpin(ev); return; }
-      if (KINDS.includes(ev.kind)) {
-        queue.push(ev);
-        pump();
-        eventsPush(ev);
-      }
-    } catch {}
-  };
+  // ---------- SSE: живой реконнект (рестарт бота не убивает страницу) ----------
+  // Багрепорт хозяйки ×2: после рестарта бота нативный автоконнект EventSource в
+  // OBS-браузере не реанимировал сессию — оверлей молчал, лечилось ручным
+  // «обновить источник» в OBS. Теперь КАЖДАЯ попытка — новый EventSource:
+  // onerror закрывает мёртвую сессию и взводит расписание с бэкоффом
+  // 2с → ×2 → потолок 30с; успешный onopen сбрасывает бэкофф и гасит плашку.
+  const conn = document.getElementById('conn'); // плашка «нет связи» (низ-лево)
+  const FEED_FIRST_MS = 2_000;    // первая попытка реконнекта
+  const FEED_MAX_MS = 30_000;     // потолок бэкоффа
+  let es = null;                  // текущее соединение (пересоздаётся попытками)
+  let lastEsOk = true;            // был onopen после последнего onerror (страховка loadCfg)
+  let feedDelay = FEED_FIRST_MS;  // задержка следующей попытки
+  let connectTimer = null;        // отложенная попытка; чистится перед новым взводом
+
+  // чистая арифметика бэкоффа (selftest гоняет фикстурами): удвоение с потолком
+  function feedNextDelay(curMs, maxMs) {
+    return Math.min(curMs * 2, maxMs);
+  }
+
+  // расписание попытки: плашка с секундами + таймер; старый таймер чистится — дублей нет
+  function scheduleFeed() {
+    clearTimeout(connectTimer);
+    const secs = Math.round(feedDelay / 1000);
+    conn.textContent = `нет связи с ботом… переподключаюсь (${secs} сек)`;
+    connectTimer = setTimeout(() => {
+      connectTimer = null;
+      feedDelay = feedNextDelay(feedDelay, FEED_MAX_MS);
+      connectFeed();
+    }, feedDelay);
+  }
+
+  // живой коннект: каждый вызов — НОВЫЙ EventSource (мёртвую сессию не ждём)
+  function connectFeed() {
+    clearTimeout(connectTimer);
+    connectTimer = null;
+    es = new EventSource('/overlay/feed');
+    es.onopen = () => {
+      lastEsOk = true;
+      feedDelay = FEED_FIRST_MS; // связь восстановлена — бэкофф с начала
+      conn.textContent = '';
+    };
+    es.onerror = () => {
+      lastEsOk = false;
+      es.close(); // мёртвую сессию гасим: никакого зомби-автоконнекта
+      scheduleFeed();
+    };
+    es.onmessage = (m) => {
+      try {
+        const ev = JSON.parse(m.data);
+        if (SOLO_TIMER && ev.kind !== 'donatimer') return; // страница «только таймер»: остальное мимо
+        if (ev.kind === 'sr') { window.srPlayer?.onEvent?.(ev); return; }
+        if (ev.kind === 'shoutout') { soShow(ev); return; }
+        if (ev.kind === 'socfg') { soCfg.enabled = ev.enabled !== false; return; } // панель переключила тумблер виджета шатаута — применяем сразу
+        if (ev.kind === 'ovlayout') { loadCfg(); return; } // панель сохранила раскладку — перечитать настройки и применить сразу
+        if (ev.kind === 'donatimer') { dtOnEvent(ev); return; }
+        if (ev.kind === 'donate-alert') { daEnqueue(ev); return; }
+        if (ev.kind === 'wordofday') {
+          if (Array.isArray(ev.objects)) wodCfg = wodNormalize({ enabled: ev.enabled, corner: ev.corner, objects: ev.objects });
+          if (ev.corner) wodCfg.corner = ev.corner;
+          if (ev.word !== undefined) wodEv = { word: ev.word || '', count: Number(ev.count) || 0 };
+          wodRenderScene();
+          return;
+        }
+        if (ev.kind === 'wheel' && Array.isArray(ev.sectors)) { whSpin(ev); return; }
+        if (KINDS.includes(ev.kind)) {
+          queue.push(ev);
+          pump();
+          eventsPush(ev);
+        }
+      } catch {}
+    };
+  }
+  connectFeed(); // старт: первый коннект
 
   // ---------- рулетка-колесо: оригинальный виджет, наш дизайн ----------
   const whWidget = document.createElement('div');

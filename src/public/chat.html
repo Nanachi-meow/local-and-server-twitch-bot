@@ -314,38 +314,87 @@ function onChatEvent(ev) {
   addMessage(ev);
 }
 
-// ---------- SSE ----------
+// ---------- SSE: живой реконнект (рестарт бота не убивает страницу) ----------
+// Багрепорт хозяйки ×2: после рестарта бота нативный автоконнект EventSource в
+// OBS-браузере не реанимировал сессию — оверлей молчал, лечилось ручным
+// «обновить источник» в OBS. Теперь КАЖДАЯ попытка — новый EventSource:
+// onerror закрывает мёртвую сессию и взводит расписание с бэкоффом
+// 2с → ×2 → потолок 30с; успешный onopen сбрасывает бэкофф и гасит плашку.
+const FEED_FIRST_MS = 2_000;    // первая попытка реконнекта
+const FEED_MAX_MS = 30_000;     // потолок бэкоффа
+let es = null;                  // текущее соединение (пересоздаётся попытками)
+let lastEsOk = true;            // был onopen после последнего onerror (страховка loadCfg)
+let feedDelay = FEED_FIRST_MS;  // задержка следующей попытки
+let connectTimer = null;        // отложенная попытка; чистится перед новым взводом
+
+// чистая арифметика бэкоффа (selftest гоняет фикстурами): удвоение с потолком
+function feedNextDelay(curMs, maxMs) {
+  return Math.min(curMs * 2, maxMs);
+}
+
+// расписание попытки: плашка с секундами + таймер; старый таймер чистится — дублей нет
+function scheduleFeed() {
+  clearTimeout(connectTimer);
+  const secs = Math.round(feedDelay / 1000);
+  conn.textContent = `нет связи с ботом… переподключаюсь (${secs} сек)`;
+  connectTimer = setTimeout(() => {
+    connectTimer = null;
+    feedDelay = feedNextDelay(feedDelay, FEED_MAX_MS);
+    connectFeed();
+  }, feedDelay);
+}
+
+// живой коннект: каждый вызов — НОВЫЙ EventSource (мёртвую сессию не ждём)
+function connectFeed() {
+  clearTimeout(connectTimer);
+  connectTimer = null;
+  es = new EventSource('/overlay/feed');
+  es.onopen = () => {
+    lastEsOk = true;
+    feedDelay = FEED_FIRST_MS; // связь восстановлена — бэкофф с начала
+    conn.textContent = '';
+  };
+  es.onerror = () => {
+    lastEsOk = false;
+    es.close(); // мёртвую сессию гасим: никакого зомби-автоконнекта
+    scheduleFeed();
+  };
+  es.onmessage = (m) => {
+    try {
+      const ev = JSON.parse(m.data);
+      if (ev.kind === 'chatcfg') {
+        applyCfg(ev);
+        if (!cfgReady) {
+          cfgReady = true;
+          for (const evp of pending.splice(0)) addMessage(evp);
+        }
+        return;
+      }
+      if (ev.kind === 'chat') onChatEvent(ev);
+    } catch {}
+  };
+}
+connectFeed(); // старт: первый коннект
+
+// конфиг каждые 30с; заодно страховка: fetch упал И лента мёртва (onerror без
+// onopen после него) — бот поднимается, не ждём бэкоффа, коннект сейчас
 async function loadCfg() {
+  let ok = false;
   try {
     const r = await fetch('/api/settings');
     const st = await r.json();
+    ok = true;
     applyCfg(st.chatWidget ?? {});
     if (!cfgReady) {
       cfgReady = true;
       for (const ev of pending.splice(0)) addMessage(ev); // Dolina bufer: события, пришедшие раньше конфига
     }
-  } catch {}
+  } catch {
+    if (!ok && !lastEsOk) connectFeed();
+  }
 }
 loadCfg();
 setInterval(loadCfg, 30_000);
-
-const es = new EventSource('/overlay/feed');
-es.onopen = () => { conn.textContent = ''; };
-es.onerror = () => { conn.textContent = 'нет связи с ботом…'; };
-es.onmessage = (m) => {
-  try {
-    const ev = JSON.parse(m.data);
-    if (ev.kind === 'chatcfg') {
-      applyCfg(ev);
-      if (!cfgReady) {
-        cfgReady = true;
-        for (const evp of pending.splice(0)) addMessage(evp);
-      }
-      return;
-    }
-    if (ev.kind === 'chat') onChatEvent(ev);
-  } catch {}
-};
 </script>
 </body>
 </html>
