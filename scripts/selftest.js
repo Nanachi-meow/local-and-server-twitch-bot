@@ -3924,7 +3924,44 @@ ok('obs: ошибка переключения подсказывает дост
         && engineOvSrc.includes('layerOrder(objects).reverse().map((i) =>') && engineOvSrc.includes('draggable="true"')
         && /addEventListener\('drop'[\s\S]*?push\(\);[\s\S]*?objects\[i\]\.z = j \+ 1;[\s\S]*?changed\(\); render\(\); renderProps\(\);/.test(engineOvSrc)
         && !engineOvSrc.includes('ee-zup') && !engineOvSrc.includes('ee-zdown')
-        && engineOvSrc.includes('return { create, layerOrder, compactZ };'));
+        && engineOvSrc.includes('return { create, layerOrder, compactZ, resizeBox };'));
+      // ресайз за края/углы (запрос хозяйки: «взял за край — потянул, за угол — как угодно»)
+      const { resizeBox } = win.EditorEngine;
+      const box0 = { x: 100, y: 100, w: 400, h: 200 };
+      const lim = { minW: 20, minH: 20, maxW: 2500, maxH: 2500 };
+      ok('ресайз: край e/s тянет одну сторону, позиция стоит',
+        eq(resizeBox(box0, 'e', 50, 999, lim), { x: 100, y: 100, w: 450, h: 200 })
+        && eq(resizeBox(box0, 's', 999, 30, lim), { x: 100, y: 100, w: 400, h: 230 }));
+      ok('ресайз: край w/n двигает x/y, противоположный край на месте',
+        eq(resizeBox(box0, 'w', -50, 0, lim), { x: 50, y: 100, w: 450, h: 200 })
+        && eq(resizeBox(box0, 'n', 0, 40, lim), { x: 100, y: 140, w: 400, h: 160 }));
+      ok('ресайз: углы — обе оси свободно (se, nw)',
+        eq(resizeBox(box0, 'se', 100, -50, lim), { x: 100, y: 100, w: 500, h: 150 })
+        && eq(resizeBox(box0, 'nw', 100, 50, lim), { x: 200, y: 150, w: 300, h: 150 }));
+      ok('ресайз: shift на углу держит пропорцию; упор в минимум не сдвигает противоположный край',
+        eq(resizeBox(box0, 'se', 200, 0, { ...lim, keepRatio: true }), { x: 100, y: 100, w: 600, h: 300 })
+        && eq(resizeBox(box0, 'w', 1000, 0, lim), { x: 480, y: 100, w: 20, h: 200 }));
+      ok('ресайз: движок рисует 8 ручек (свой resize у типа — один уголок, как было), shift = пропорция',
+        engineOvSrc.includes("(t?.resize ? ['se'] : ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'])")
+        && engineOvSrc.includes('resizeBox(s, resizeDir, dx, dy, { minW: 20, minH: 20, maxW: mw, maxH: mh, keepRatio: e.shiftKey })'));
+      const styleSrc = fs.readFileSync(new URL('../src/public/style.css', import.meta.url), 'utf8');
+      ok('выделение: выбранный объект на сцене — заметная рамка поверх соседей, чип выбранного подсвечен во всех редакторах',
+        styleSrc.includes('.plp-obj.sel { outline: 2px solid #fff;') && styleSrc.includes('.chip[data-i].sel {')
+        && styleSrc.includes('.ov-widget-mock.sel { overflow: visible;'));
+      // оверлей: рамка раскладки масштабирует виджет
+      const reBoxFit = /function ovBoxFit\(id, w, h, k\) \{[\s\S]*?\n  \}/;
+      ok('раскладка-масштаб: ovBoxFit извлекается и подключён к applyOverlayLayout (scale от левого верха, легаси снимает)',
+        reBoxFit.test(ovSrc) && ovSrc.includes("const fit = ovBoxFit(o.id, Number(o.w), Number(o.h), ovK());")
+        && ovSrc.includes("el.style.transformOrigin = '0 0';") && ovSrc.includes("el.style.transform = el.style.transformOrigin = '';"));
+      if (reBoxFit.test(ovSrc)) {
+        const boxFit = new Function(`return (${ovSrc.match(reBoxFit)[0]})`)();
+        ok('раскладка-масштаб: дефолтные рамки = масштаб 1 (прежний вид), донат-алерты 960×540 → ×0.5, список событий 840×160 → 2×1 (оси независимо)',
+          eq(boxFit('donateAlerts', 1920, 1080, 1), { bw: 1920, bh: 1080, sx: 1, sy: 1 })
+          && eq(boxFit('eventFeed', 420, 160, 1), { bw: 420, bh: 160, sx: 1, sy: 1 })
+          && eq(boxFit('donateAlerts', 960, 540, 1), { bw: 1920, bh: 1080, sx: 0.5, sy: 0.5 })
+          && eq(boxFit('eventFeed', 840, 160, 1), { bw: 420, bh: 160, sx: 2, sy: 1 })
+          && eq(boxFit('alerts', 1280, 720, 1280 / 1920), { bw: 1280, bh: 720, sx: 1, sy: 1 }));
+      }
       // колесо: слои редактора 1..n → оверлей мерит декор относительно колеса (5)
       const reWhSync = /function whSync\(markDirty = true\) \{[\s\S]*?\n\}/;
       const whSyncSrc = panelOvSrc.match(reWhSync)?.[0];

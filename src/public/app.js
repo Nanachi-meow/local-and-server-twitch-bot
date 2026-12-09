@@ -2029,7 +2029,7 @@ const ovEngine = EditorEngine.create({
         const w = OV_WIDGETS.find((x) => x.id === o.id);
         const selfSized = OV_SELF_SIZED.has(o.id);
         return `
-          <p class="hint">${w?.emoji ?? ''} <b>${w?.label ?? o.id}</b>${selfSized ? ' — размер коробки живёт в собственном редакторе виджета, здесь — только позиция' : ''}. Выключение — галка в карточке «🎛 Виджеты на оверлее».</p>
+          <p class="hint">${w?.emoji ?? ''} <b>${w?.label ?? o.id}</b>${selfSized ? ' — размер коробки живёт в собственном редакторе виджета, здесь — только позиция' : ' — тяни рамку за край или угол: виджет на оверлее растянется ровно в неё (shift на углу — с сохранением пропорций)'}. Выключение — галка в карточке «🎛 Виджеты на оверлее».</p>
           <label>позиция, px
             <div class="am-sound-row"><span class="hint">x</span><input type="number" id="ovp-x" value="${Math.round(o.x)}" style="width:90px" /><span class="hint">y</span><input type="number" id="ovp-y" value="${Math.round(o.y)}" style="width:90px" /></div>
           </label>

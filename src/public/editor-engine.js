@@ -49,6 +49,31 @@ window.EditorEngine = (() => {
   }
 
   /**
+   * Ресайз рамки за ручку (чистая, selftest гоняет фикстурами). s — рамка на
+   * старте жеста {x,y,w,h}, dir — n/s/e/w (край: одна сторона) или ne/nw/se/sw
+   * (угол: обе). Тянем левый/верхний край — x/y едут, противоположный край стоит
+   * на месте (и при упоре в минимум тоже). keepRatio (shift на углу) — пропорция
+   * старта, ведёт та ось, что ушла дальше.
+   */
+  function resizeBox(s, dir, dx, dy, { minW = 20, minH = 20, maxW = 2500, maxH = 2500, keepRatio = false } = {}) {
+    const W = dir.includes('w') ? -dx : dir.includes('e') ? dx : 0;
+    const H = dir.includes('n') ? -dy : dir.includes('s') ? dy : 0;
+    let w = s.w + W;
+    let h = s.h + H;
+    if (keepRatio && dir.length === 2 && s.w > 0 && s.h > 0) {
+      const r = s.w / s.h;
+      if (Math.abs(W / s.w) >= Math.abs(H / s.h)) h = w / r; else w = h * r;
+    }
+    w = Math.round(Math.max(minW, Math.min(maxW, w)));
+    h = Math.round(Math.max(minH, Math.min(maxH, h)));
+    return {
+      x: dir.includes('w') ? s.x + s.w - w : s.x,
+      y: dir.includes('n') ? s.y + s.h - h : s.y,
+      w, h,
+    };
+  }
+
+  /**
    * Слои по-человечески: z = 1..n без дыр, в текущем порядке (layerOrder).
    * Мутирует объекты, возвращает true, если что-то поменялось. Движок зовёт
    * это на каждом рендере: дефолты вида 5..46, добавленное «zMax+1», вставка,
@@ -157,9 +182,14 @@ window.EditorEngine = (() => {
         if (o.borderWidth) div.style.border = `${o.borderWidth * kk}px solid ${o.borderColor || '#8b5cf6'}`;
         try { t?.render?.(o, div, api); } catch { /* виджетский рендер не должен ронять движок */ }
         if (selSet.size === 1 && i === sel && (t?.resizable ?? true)) {
-          const h = document.createElement('div');
-          h.className = 'plp-resize';
-          div.appendChild(h);
+          // свой resize у типа (круг, 16:9, квадрат…) — один уголок, как было;
+          // иначе 8 ручек: края тянут одну сторону, углы — обе (shift — с пропорцией)
+          for (const dir of (t?.resize ? ['se'] : ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'])) {
+            const h = document.createElement('div');
+            h.className = `plp-resize ee-h ee-h-${dir}`;
+            h.dataset.dir = dir;
+            div.appendChild(h);
+          }
         }
         stage.appendChild(div);
       }
@@ -221,6 +251,7 @@ window.EditorEngine = (() => {
 
     // ---------- драг/ресайз/рамка/хэндлы ----------
     let mode = null; // 'move' | 'resize' | 'band' | 'custom'
+    let resizeDir = 'se'; // какая ручка: n/s/e/w — край, ne/nw/se/sw — угол
     let idx = -1;
     let grabX = 0, grabY = 0;
     let starts = null;
@@ -279,6 +310,7 @@ window.EditorEngine = (() => {
         hnd.drag?.(o, api, e, 'start');
       } else if (resizeHandle && selSet.size === 1 && (t?.resizable ?? true)) {
         mode = 'resize';
+        resizeDir = resizeHandle.dataset.dir || 'se';
       } else {
         mode = 'move';
       }
@@ -349,8 +381,7 @@ window.EditorEngine = (() => {
           // клампы ресайза по умолчанию: виджет-зона — чуть шире зоны, обычная сцена — 2500
           const mw = zn ? zn.w + 200 : 2500;
           const mh = zn ? zn.h + 200 : 2500;
-          o.w = Math.round(Math.max(20, Math.min(mw, s.w + dx)));
-          o.h = Math.round(Math.max(20, Math.min(mh, s.h + dy)));
+          Object.assign(o, resizeBox(s, resizeDir, dx, dy, { minW: 20, minH: 20, maxW: mw, maxH: mh, keepRatio: e.shiftKey }));
         }
       }
       changed();
@@ -613,5 +644,5 @@ window.EditorEngine = (() => {
     return api;
   }
 
-  return { create, layerOrder, compactZ };
+  return { create, layerOrder, compactZ, resizeBox };
 })();

@@ -803,3 +803,20 @@ code, .copy {
 .chip.ee-dragging { opacity: .45; }
 .chip.ee-drop-before { box-shadow: -3px 0 0 var(--accent); }
 .chip.ee-drop-after { box-shadow: 3px 0 0 var(--accent); }
+
+/* EditorEngine: 8 ручек ресайза — края тянут одну сторону, углы обе */
+.plp-resize.ee-h { right: auto; bottom: auto; width: 12px; height: 12px; z-index: 5; }
+.ee-h-nw { left: -7px; top: -7px; cursor: nwse-resize; }
+.ee-h-se { right: -7px !important; bottom: -7px !important; cursor: nwse-resize; }
+.ee-h-ne { right: -7px !important; top: -7px; cursor: nesw-resize; }
+.ee-h-sw { left: -7px; bottom: -7px !important; cursor: nesw-resize; }
+.ee-h-n { left: calc(50% - 6px); top: -7px; cursor: ns-resize; border-radius: 4px; }
+.ee-h-s { left: calc(50% - 6px); bottom: -7px !important; cursor: ns-resize; border-radius: 4px; }
+.ee-h-w { left: -7px; top: calc(50% - 6px); cursor: ew-resize; border-radius: 4px; }
+.ee-h-e { right: -7px !important; top: calc(50% - 6px); cursor: ew-resize; border-radius: 4px; }
+/* выбранный объект: заметная рамка и поверх соседей (иначе ручки прячутся под
+   полноэкранными коробками), его кнопка-чип — подсвечена во ВСЕХ редакторах */
+.plp-obj.sel { outline: 2px solid #fff; box-shadow: 0 0 0 4px var(--accent), 0 0 18px var(--accent); z-index: 60; }
+.ov-widget-mock.sel { overflow: visible; background: rgba(139, 92, 246, .32); }
+.chip[data-i] { cursor: pointer; }
+.chip[data-i].sel { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 28%, var(--card2)); color: var(--text); font-weight: 600; }
