@@ -1220,13 +1220,15 @@ export function loadSettings() {
       ...(stored.alerts ?? {}),
     },
     redemptions: {
-      enabled: true,
+      // из коробки выключено (правило: новое — off, пользователь включает сам).
+      // У тех, кто уже сохранял настройки, секция лежит в файле целиком — их галки не меняются
+      enabled: false,
       cooldown: 30, // сек между overlay-алертами одного зрителя (лог ведётся всегда)
       mappings: [
-        { rewardName: 'заказать песню', action: 'song', enabled: true },
-        { rewardName: 'мем', action: 'meme', enabled: true },
-        { rewardName: 'колесо', action: 'wheel', enabled: true },
-        { rewardName: 'говорить', action: 'say', enabled: true },
+        { rewardName: 'заказать песню', action: 'song', enabled: false },
+        { rewardName: 'мем', action: 'meme', enabled: false },
+        { rewardName: 'колесо', action: 'wheel', enabled: false },
+        { rewardName: 'говорить', action: 'say', enabled: false },
       ],
       ...(stored.redemptions ?? {}),
     },

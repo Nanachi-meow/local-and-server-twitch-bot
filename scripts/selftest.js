@@ -1468,7 +1468,8 @@ ok('event list: mergeEventList частичный патч держит size, м
   && elGarbage.enabled === true && elGarbage.size === 8);
 
 // ---------- loadSettings: дефолты наград (балльные секции исчезли) ----------
-ok('награды: дефолты в loadSettings', loadSettings().redemptions.enabled === true
+ok('награды: дефолты в loadSettings — из коробки всё выключено (секция и каждый мэппинг)', loadSettings().redemptions.enabled === false
+  && loadSettings().redemptions.mappings.every((m) => m.enabled === false)
   && loadSettings().redemptions.cooldown === 30
   && loadSettings().redemptions.mappings.length === 4);
 ok('награды: дефолтный мэппинг «заказать песню» → song',
