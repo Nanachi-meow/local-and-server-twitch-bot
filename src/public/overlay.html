@@ -303,9 +303,12 @@
         el.style.height = `${Math.max(4, Math.round(Number(o.h) || 4))}px`;
         el.style.maxWidth = 'none';
       }
-      el.style.zIndex = String(Math.max(0, Math.round(Number(o.z) || 0)));
+      // слои раскладки — 1..8 (редактор сжимает), на странице ×10: между соседями
+      // остаётся место декору колеса (его картинки встают под/над колесом, см. whDecorRender)
+      el.style.zIndex = String(Math.max(0, Math.round(Number(o.z) || 0)) * 10);
       el.style.display = o.hidden === true ? 'none' : '';
     }
+    try { whDecorRender(); } catch {} // декор колеса берёт слой колеса — пересчитать
   }
 
   window.addEventListener('resize', () => { if (ovLayoutOn()) ovApplyFit(); });
@@ -1048,13 +1051,17 @@
       (ovLayoutOn() ? document.getElementById('ov-canvas') : document.body)?.appendChild(whDecorEl);
     }
     const k = ovK();
+    // картинки декора: z=5 — уровень колеса, меньше — под колесом, больше — над ним
+    // (редактор колеса сохраняет так). Легаси: колесо z-index 45 → 40+z; с раскладкой
+    // колесо стоит на своём слое раскладки — декор вокруг него
+    const wheelZ = ovLayoutOn() ? (Number(whWidget.style.zIndex) || 45) : 45;
     whDecorEl.innerHTML = '';
     for (const im of (Array.isArray(whCfg.images) ? whCfg.images : [])) {
       if (!im || im.type !== 'image' || !im.image) continue;
       const d = document.createElement('div');
       d.style.cssText = `position:absolute;left:${im.x * k}px;top:${im.y * k}px;width:${(im.w || 400) * k}px;height:${(im.h || 267) * k}px;`
         + `opacity:${((Number(im.opacity) ?? 100) / 100)};border-radius:${(Number(im.radius) || 0) * k}px;`
-        + `z-index:${40 + (Number(im.z) || 0)};background-image:url(/media/${encodeURIComponent(im.image)});background-size:100% 100%;`;
+        + `z-index:${Math.max(0, wheelZ - 5 + (Number(im.z) || 0))};background-image:url(/media/${encodeURIComponent(im.image)});background-size:100% 100%;`;
       if (im.borderWidth) d.style.border = `${Number(im.borderWidth) * k}px solid ${im.borderColor || '#8b5cf6'}`;
       whDecorEl.appendChild(d);
     }

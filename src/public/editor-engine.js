@@ -49,25 +49,17 @@ window.EditorEngine = (() => {
   }
 
   /**
-   * Перераздача слоёв после перетаскивания (чистая, selftest гоняет фикстурами).
-   * zs — текущие z по индексам объектов, order — индексы в новом порядке СНИЗУ
-   * ВВЕРХ. Берём те же значения z, что уже были (диапазон и «чужие» CSS-слои
-   * оверлея не съезжают), раздаём их по новому порядку и делаем строго
-   * возрастающими (равные z иначе решал бы порядок массива — перетаскивание
-   * «не срабатывало» бы). Потолок zMax: упёрлись — прижимаем сверху вниз;
-   * не влезло и так — честные 0..n-1.
+   * Слои по-человечески: z = 1..n без дыр, в текущем порядке (layerOrder).
+   * Мутирует объекты, возвращает true, если что-то поменялось. Движок зовёт
+   * это на каждом рендере: дефолты вида 5..46, добавленное «zMax+1», вставка,
+   * удаление — всё сразу сжимается в 1..n, порядок на сцене не меняется.
    */
-  function restack(zs, order, zMax = 30) {
-    const vals = order.map((i) => Math.max(0, Math.round(Number(zs[i]) || 0))).sort((a, b) => a - b);
-    for (let j = 1; j < vals.length; j++) vals[j] = Math.max(vals[j], vals[j - 1] + 1);
-    if (vals.length && vals[vals.length - 1] > zMax) {
-      vals[vals.length - 1] = zMax;
-      for (let j = vals.length - 2; j >= 0; j--) vals[j] = Math.min(vals[j], vals[j + 1] - 1);
-      if (vals[0] < 0) for (let j = 0; j < vals.length; j++) vals[j] = j;
-    }
-    const out = zs.slice();
-    order.forEach((i, j) => { out[i] = vals[j]; });
-    return out;
+  function compactZ(objects) {
+    let moved = false;
+    layerOrder(objects).forEach((i, j) => {
+      if (objects[i].z !== j + 1) { objects[i].z = j + 1; moved = true; }
+    });
+    return moved;
   }
 
   function create(cfg) {
@@ -135,6 +127,7 @@ window.EditorEngine = (() => {
     function typeOf(o) { return types[o?.type] || null; }
 
     function render() {
+      compactZ(objects); // слои всегда 1..n — что бы ни добавили/вставили/удалили
       const kk = k();
       const zn = zone();
       stage.innerHTML = '';
@@ -415,7 +408,7 @@ window.EditorEngine = (() => {
       return `${t?.label ?? o.type}${o.type === 'image' && o.image ? ` · ${o.image}` : ''}`;
     }
     // чипсы = список слоёв: слева — верхний (как список источников в OBS),
-    // перетаскивание чипа меняет слой (restack перераздаёт z, ▲▼ остались для точечного)
+    // перетаскивание чипа меняет слой; слои всегда 1..n (compactZ), кнопок ▲▼ больше нет
     function renderChips() {
       if (!chipsEl) return;
       chipsEl.innerHTML = layerOrder(objects).reverse().map((i) =>
@@ -462,9 +455,8 @@ window.EditorEngine = (() => {
       const shown = layerOrder(objects).reverse().filter((i) => i !== from);
       const at = shown.indexOf(Number(chip.dataset.i)) + (before ? 0 : 1);
       shown.splice(at, 0, from);
-      const zs = restack(objects.map((o) => o.z), shown.slice().reverse(), zMax);
       push();
-      objects.forEach((o, i) => { o.z = zs[i]; });
+      shown.slice().reverse().forEach((i, j) => { objects[i].z = j + 1; }); // снизу вверх: 1..n
       changed(); render(); renderProps();
     });
     // точечное обновление подписи выделенных чипов — без пересборки Props (фокус жив;
@@ -509,8 +501,6 @@ window.EditorEngine = (() => {
             <div class="am-sound-row"><input type="range" class="ee-op" min="0" max="100" value="${o?.opacity ?? 100}" /><span class="hint ee-op-val">${o?.opacity ?? 100}%</span></div>
           </label>
           <div class="rp-row">
-            <button class="act ghost ee-zup" title="поднять всем">▲ слой</button>
-            <button class="act ghost ee-zdown" title="опустить всем">▼ слой</button>
             ${[...selSet].every((i) => (types[objects[i].type]?.copyable ?? true)) ? '<button class="act ghost ee-del">🗑 удалить выбранное</button>' : '<span class="hint">некоторые объекты — одни на виджет, не удаляются</span>'}
           </div>`;
         propsEl.querySelector('.ee-op')?.addEventListener('input', (ev) => {
@@ -518,14 +508,6 @@ window.EditorEngine = (() => {
           propsEl.querySelector('.ee-op-val').textContent = `${v}%`;
           for (const i of selSet) objects[i].opacity = v;
           render();
-        });
-        propsEl.querySelector('.ee-zup')?.addEventListener('click', () => {
-          for (const i of selSet) objects[i].z = Math.min(zMax, (objects[i].z ?? 1) + 1);
-          changed(); render(); renderProps();
-        });
-        propsEl.querySelector('.ee-zdown')?.addEventListener('click', () => {
-          for (const i of selSet) objects[i].z = Math.max(0, (objects[i].z ?? 1) - 1);
-          changed(); render(); renderProps();
         });
         propsEl.querySelector('.ee-del')?.addEventListener('click', () => {
           push();
@@ -541,15 +523,10 @@ window.EditorEngine = (() => {
       const t = typeOf(o);
       propsEl.innerHTML = (t?.props?.(o) ?? '') + `
         <div class="rp-row">
-          <label class="hint">слой: </label>
-          <button class="act ghost ee-zup" title="поднять слой">▲</button>
-          <span class="hint">z=${o.z ?? 1}</span>
-          <button class="act ghost ee-zdown" title="опустить слой">▼</button>
+          <span class="hint">слой ${o.z ?? 1} из ${objects.length} — перетащи кнопку объекта, чтобы поменять</span>
           ${(t?.copyable ?? true) ? '<button class="act ghost ee-del" title="удалить">🗑 Удалить</button>' : '<span class="hint">один на виджет — не удаляется</span>'}
         </div>`;
       try { t?.bind?.(o, api); } catch { /* виджетский bind не должен ронять движок */ }
-      propsEl.querySelector('.ee-zup')?.addEventListener('click', () => { o.z = Math.min(zMax, (o.z ?? 1) + 1); changed(); render(); renderProps(); });
-      propsEl.querySelector('.ee-zdown')?.addEventListener('click', () => { o.z = Math.max(0, (o.z ?? 1) - 1); changed(); render(); renderProps(); });
       propsEl.querySelector('.ee-del')?.addEventListener('click', () => {
         push();
         objects.splice(sel, 1);
@@ -582,6 +559,7 @@ window.EditorEngine = (() => {
       for (const [n, o] of clipboard.entries()) {
         const c = { ...o, x: o.x + 30, y: o.y + 30 };
         c.id = `${c.type}-${Date.now()}-${n}`;
+        c.z = objects.length + 1; // вставленное — поверх всего (compactZ сожмёт в 1..n)
         objects.push(c);
         pasted.push(objects.length - 1);
       }
@@ -635,5 +613,5 @@ window.EditorEngine = (() => {
     return api;
   }
 
-  return { create, restack, layerOrder };
+  return { create, layerOrder, compactZ };
 })();

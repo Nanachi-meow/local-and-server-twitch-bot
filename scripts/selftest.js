@@ -3903,20 +3903,47 @@ ok('obs: ошибка переключения подсказывает дост
     {
       const win = {};
       new Function('window', engineOvSrc)(win);
-      const { restack, layerOrder } = win.EditorEngine;
+      const { compactZ, layerOrder } = win.EditorEngine;
       const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
       ok('слои: layerOrder — снизу вверх по z, равные z — по порядку массива (как рисуют сцена и оверлеи)',
         eq(layerOrder([{ z: 3 }, { z: 1 }, { z: 3 }, {}]), [3, 1, 0, 2]));
-      ok('слои: restack раздаёт прежние значения z по новому порядку (поднять нижний наверх)',
-        eq(restack([1, 3, 4], [1, 2, 0], 30), [4, 1, 3]));
-      ok('слои: restack делает z строго возрастающими — равные z больше не «глотают» перетаскивание',
-        eq(restack([1, 1, 1], [2, 0, 1], 30), [2, 3, 1]));
-      ok('слои: restack уважает потолок zMax (прижим сверху), не влезло — честные 0..n-1',
-        eq(restack([30, 30, 30], [0, 1, 2], 30), [28, 29, 30]) && eq(restack([5, 5, 5], [0, 1, 2], 1), [0, 1, 2]));
-      ok('слои: чипсы идут сверху вниз, draggable, drop пишет историю (ctrl+z) и шлёт onChange; ▲▼ на месте',
-        engineOvSrc.includes('layerOrder(objects).reverse().map((i) =>') && engineOvSrc.includes('draggable="true"')
-        && /addEventListener\('drop'[\s\S]*?push\(\);[\s\S]*?changed\(\); render\(\); renderProps\(\);/.test(engineOvSrc)
-        && engineOvSrc.includes('ee-zup') && engineOvSrc.includes('return { create, restack, layerOrder };'));
+      // дефолт общего оверлея (z 10/20/45/30/40/5/46/15) → 1..8 в том же порядке
+      const ovDef = [10, 20, 45, 30, 40, 5, 46, 15].map((z) => ({ z }));
+      ok('слои: compactZ — общий оверлей «5..46» становится 1..8, порядок слоёв тот же',
+        compactZ(ovDef) === true && eq(ovDef.map((o) => o.z), [2, 4, 7, 5, 6, 1, 8, 3]));
+      ok('слои: compactZ идемпотентен (повторный рендер ничего не трогает)', compactZ(ovDef) === false);
+      const added = [{ z: 1 }, { z: 2 }, { z: 3 }, { z: 31 }, { z: 0 }]; // картинка zMax+1 сверху, подложка z:0 снизу
+      compactZ(added);
+      ok('слои: добавленные объекты — «zMax+1» встаёт наверх, «z:0» вниз, дыр нет',
+        eq(added.map((o) => o.z), [2, 3, 4, 5, 1]));
+      const del = [{ z: 1 }, { z: 4 }, { z: 9 }]; compactZ(del);
+      ok('слои: после удаления дыры схлопываются', eq(del.map((o) => o.z), [1, 2, 3]));
+      ok('слои: движок сжимает на каждом рендере, вставка кладёт поверх, drop пишет 1..n в историю, кнопок ▲▼ нет',
+        engineOvSrc.includes('compactZ(objects); // слои всегда 1..n')
+        && engineOvSrc.includes('c.z = objects.length + 1;')
+        && engineOvSrc.includes('layerOrder(objects).reverse().map((i) =>') && engineOvSrc.includes('draggable="true"')
+        && /addEventListener\('drop'[\s\S]*?push\(\);[\s\S]*?objects\[i\]\.z = j \+ 1;[\s\S]*?changed\(\); render\(\); renderProps\(\);/.test(engineOvSrc)
+        && !engineOvSrc.includes('ee-zup') && !engineOvSrc.includes('ee-zdown')
+        && engineOvSrc.includes('return { create, layerOrder, compactZ };'));
+      // колесо: слои редактора 1..n → оверлей мерит декор относительно колеса (5)
+      const reWhSync = /function whSync\(markDirty = true\) \{[\s\S]*?\n\}/;
+      const whSyncSrc = panelOvSrc.match(reWhSync)?.[0];
+      ok('слои: whSync извлекается из app.js', Boolean(whSyncSrc));
+      if (whSyncSrc) {
+        const whEd = [
+          { type: 'image', id: 'a', z: 1 }, { type: 'wheel', x: 0, y: 0, w: 400, h: 400, z: 2, arrowAngle: 0, arrowRotate: 0 },
+          { type: 'image', id: 'b', z: 3 }, { type: 'text', x: 0, y: 0, w: 100, h: 20, z: 4 }, { type: 'image', id: 'c', z: 5 },
+        ];
+        const whOverlay = {};
+        new Function('whEd', 'whOverlay', 'editorDirtyOn', `${whSyncSrc}; whSync(false);`)(whEd, whOverlay, () => {});
+        const zOf = (id) => whOverlay.images.find((im) => im.id === id)?.z;
+        ok('слои: колесо — картинка под колесом сохраняется z<5, над колесом — 6,7… (оверлей: 40+z против колеса 45)',
+          zOf('a') === 4 && zOf('b') === 6 && zOf('c') === 7 && whEd[0].z === 1);
+      }
+      ok('слои: оверлей — раскладка ×10, декор колеса встаёт вокруг слоя колеса и пересчитывается после раскладки',
+        ovSrc.includes("String(Math.max(0, Math.round(Number(o.z) || 0)) * 10)")
+        && ovSrc.includes('z-index:${Math.max(0, wheelZ - 5 + (Number(im.z) || 0))};')
+        && ovSrc.includes('try { whDecorRender(); } catch {}'));
     }
     ok('раскладка-панель: один details «🗂 Общий оверлей» (свёрнут по умолчанию) — карточка виджетов + редактор, порядок вкладки цел, канва-селект и кнопка-подсказка про F5 в OBS',
       /<details class="guide-box" id="ov-common-box">/.test(idxOvSrc)

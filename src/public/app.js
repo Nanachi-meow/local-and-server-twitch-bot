@@ -3160,7 +3160,15 @@ function whSync(markDirty = true) {
     whOverlay.textColor = text.color || '#ffffff';
     whOverlay.textOpacity = text.opacity ?? 100;
   }
-  whOverlay.images = images;
+  // слои в редакторе — 1..n (движок сжимает), а оверлей мерит картинки декора
+  // относительно колеса: 5 = колесо, 4,3… — под ним, 6,7… — над ним
+  const wz = wheel?.z ?? 0;
+  const below = images.filter((im) => (im.z ?? 0) < wz).sort((a, b) => (b.z ?? 0) - (a.z ?? 0));
+  const above = images.filter((im) => (im.z ?? 0) >= wz).sort((a, b) => (a.z ?? 0) - (b.z ?? 0));
+  const savedZ = new Map();
+  below.forEach((im, j) => savedZ.set(im, Math.max(0, 4 - j)));
+  above.forEach((im, j) => savedZ.set(im, Math.min(30, 6 + j)));
+  whOverlay.images = images.map((im) => ({ ...im, z: savedZ.get(im) }));
 }
 
 function whTextMockText() {
