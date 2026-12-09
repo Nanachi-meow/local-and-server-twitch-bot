@@ -153,28 +153,30 @@ export function overlayLayoutDefaults(wheelOverlay) {
   const num = (v, dflt) => (Number.isFinite(Number(v)) ? Math.round(Number(v)) : dflt);
   return {
     canvas: { w: 1920, h: 1080 },
+    // геометрия и слои — раскладка хозяйки (экспорт из редактора, 2026-12-09);
+    // комментарии у строк — откуда виджет родом (его легаси-CSS), не текущие числа
     objects: [
       // 🔔 алерты: #stage (flex-колонка сверху по центру); стартовая область — с
       // отступом 40 от краёв канвы (запрос хозяйки: ничего не рождается во всё окно)
-      { id: 'alerts', x: 40, y: 40, w: 1840, h: 1000, z: 10, hidden: false },
+      { id: 'alerts', x: 417, y: 251, w: 507, h: 400, z: 2, hidden: false },
       // 📜 список событий: #events — top:16 right:16, max-width 420
-      { id: 'eventFeed', x: num(1920 - 16 - 420, 1484), y: 16, w: 420, h: 160, z: 20, hidden: false },
+      { id: 'eventFeed', x: 13, y: 4, w: 420, h: 160, z: 4, hidden: false },
       // 🎰 рулетка: #wheel-widget — из wheel.overlay (центр − size/2); CSS z-index:45
-      { id: 'wheel', x: cx - Math.round(size / 2), y: cy - Math.round(size / 2), w: size, h: size, z: 45, hidden: false },
+      { id: 'wheel', ...(wo.x == null && wo.y == null ? { x: 0, y: 680, w: 400, h: 400 } : { x: cx - Math.round(size / 2), y: cy - Math.round(size / 2), w: size, h: size }), z: 7, hidden: false },
       // 📖 слово дня: #wod-widget — угол top-right, карточка 440×180, отступ 24
-      { id: 'wod', x: num(1920 - 24 - 440, 1456), y: 24, w: 440, h: 180, z: 30, hidden: false },
+      { id: 'wod', x: 880, y: 910, w: 442, h: 167, z: 5, hidden: false },
       // ⏱ таймер донатона: карточка 480×170 по центру сверху (top:60); CSS z-index:40
-      { id: 'donatimer', x: num((1920 - 480) / 2, 720), y: 60, w: 480, h: 170, z: 40, hidden: false },
+      { id: 'donatimer', x: 400, y: 910, w: 480, h: 170, z: 6, hidden: false },
       // 📣 шатаут: #so-widget — fixed inset:0 (сцена плашки)
-      { id: 'so', x: 560, y: 40, w: 800, h: 450, z: 5, hidden: false },
+      { id: 'so', x: 705, y: 251, w: 553, h: 472, z: 1, hidden: false },
       // 💰 алерты донатов: #da-widget — fixed inset:0 (сцена 1920×1080); CSS z-index:46
-      { id: 'donateAlerts', x: 560, y: 520, w: 800, h: 450, z: 46, hidden: false },
+      { id: 'donateAlerts', x: 539, y: 253, w: 510, h: 427, z: 8, hidden: false },
       // 🎵 «сейчас играет»: #sr-now — right:24 top:84 (номинальная коробка 360×40)
-      { id: 'nowPlaying', x: num(1920 - 24 - 360, 1536), y: 84, w: 360, h: 40, z: 15, hidden: false },
+      { id: 'nowPlaying', x: 1442, y: 4, w: 464, h: 113, z: 3, hidden: false },
       // 💬 чат (страница /chat внутри оверлея) и 🎵 плеер (/music, со звуком) — новые,
       // по умолчанию НЕ на оверлее (галка в карточке); стартовый размер — свой, с отступом
-      { id: 'chat', x: 1480, y: 260, w: 400, h: 600, z: 50, hidden: true },
-      { id: 'music', x: 40, y: 640, w: 640, h: 360, z: 51, hidden: true },
+      { id: 'chat', x: 1480, y: 260, w: 400, h: 600, z: 9, hidden: true },
+      { id: 'music', x: 40, y: 640, w: 640, h: 360, z: 10, hidden: true },
     ],
   };
 }

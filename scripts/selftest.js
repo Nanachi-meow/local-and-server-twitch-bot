@@ -3778,19 +3778,15 @@ ok('obs: ошибка переключения подсказывает дост
       def.canvas.w === 1920 && def.canvas.h === 1080 && OVERLAY_LAYOUT_WIDGETS.length === 10
       && JSON.stringify(def.objects.map((o) => o.id)) === JSON.stringify(OVERLAY_LAYOUT_WIDGETS));
     const ovById = (list, id) => list.find((o) => o.id === id);
-    ok('раскладка: дефолт-позиции — фактические CSS-факты (events top:16 right:16 → 1484,16; dt по центру сверху → 720,60; sr-now right:24 top:84 → 1536,84)',
-      ovById(def.objects, 'alerts').x === 40 && ovById(def.objects, 'alerts').w === 1840 && ovById(def.objects, 'alerts').h === 1000
-      && ovById(def.objects, 'so').w === 800 && ovById(def.objects, 'so').h === 450 && ovById(def.objects, 'donateAlerts').y === 520 && ovById(def.objects, 'donateAlerts').w === 800
-      && ovById(def.objects, 'eventFeed').x === 1484 && ovById(def.objects, 'eventFeed').y === 16 && ovById(def.objects, 'eventFeed').w === 420
-      && ovById(def.objects, 'donatimer').x === 720 && ovById(def.objects, 'donatimer').y === 60
-      && ovById(def.objects, 'donatimer').w === 480 && ovById(def.objects, 'donatimer').h === 170
-      && ovById(def.objects, 'wod').x === 1456 && ovById(def.objects, 'wod').y === 24 && ovById(def.objects, 'wod').w === 440
-      && ovById(def.objects, 'nowPlaying').x === 1536 && ovById(def.objects, 'nowPlaying').y === 84);
-    ok('раскладка: дефолтные z — факты CSS (wheel 45, donatimer 40, donateAlerts 46); прежние 8 на оверлее, новые чат/плеер — нет (выключены из коробки); коробка рулетки — от её wheel.overlay (960,284,⌀400 → 760,84)',
-      ovById(def.objects, 'wheel').z === 45 && ovById(def.objects, 'donatimer').z === 40
-      && ovById(def.objects, 'donateAlerts').z === 46
+    // дефолт собран хозяйкой в редакторе и прислан экспортом (overlay-layout.json)
+    ok('раскладка: дефолт-позиции — раскладка хозяйки (алерты 417,251 507×400; шатаут 705,251 553×472; донаты 539,253 510×427; таймер 400,910; слово дня 880,910; лента 13,4; «сейчас играет» 1442,4)',
+      JSON.stringify(['alerts', 'so', 'donateAlerts', 'donatimer', 'wod', 'eventFeed', 'nowPlaying'].map((id) => { const o = ovById(def.objects, id); return [o.x, o.y, o.w, o.h, o.z]; }))
+        === JSON.stringify([[417, 251, 507, 400, 2], [705, 251, 553, 472, 1], [539, 253, 510, 427, 8], [400, 910, 480, 170, 6], [880, 910, 442, 167, 5], [13, 4, 420, 160, 4], [1442, 4, 464, 113, 3]]));
+    ok('раскладка: слои дефолта 1..10 без дыр; прежние 8 на оверлее, чат/плеер — нет (выключены из коробки); рулетка — 0,680 ⌀400, а при заданном wheel.overlay — от него (960,284,⌀400 → 760,84)',
+      JSON.stringify(def.objects.map((o) => o.z).sort((x, y) => x - y)) === JSON.stringify([1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
       && def.objects.filter((o) => !['chat', 'music'].includes(o.id)).every((o) => o.hidden === false)
       && ovById(def.objects, 'chat').hidden === true && ovById(def.objects, 'music').hidden === true
+      && ovById(def.objects, 'wheel').x === 0 && ovById(def.objects, 'wheel').y === 680 && ovById(def.objects, 'wheel').w === 400
       && ovById(overlayLayoutDefaults({ x: 960, y: 284, size: 400 }).objects, 'wheel').x === 760
       && ovById(overlayLayoutDefaults({ x: 960, y: 284, size: 400 }).objects, 'wheel').y === 84);
 
@@ -3826,8 +3822,8 @@ ok('obs: ошибка переключения подсказывает дост
     ok('раскладка merge: тощий canvas-патч не трогает объекты (её рулетка жива байт-в-байт); сжатие канвы лишь поджимает клампы, не унося в дефолты',
       thinKept
       && ovById(mgThin.objects, 'wheel').x === 760 && ovById(mgThin.objects, 'wheel').y === 84
-      && ovById(mgThin.objects, 'wod').x === 1430 && ovById(mgThin.objects, 'alerts').w === 1580
-      && ovById(mgThin.objects, 'alerts').h === 1000 && mgThin.objects.length === 10);
+      && ovById(mgThin.objects, 'nowPlaying').x === 1430 && ovById(mgThin.objects, 'wod').y === 870
+      && ovById(mgThin.objects, 'alerts').w === 507 && ovById(mgThin.objects, 'alerts').h === 400 && mgThin.objects.length === 10);
     const mgFresh = {};
     mergeOverlayLayout(mgFresh, { canvas: { w: 1280, h: 720 } }, { wheel: { x: 960, y: 284, size: 400 } });
     ok('раскладка merge: пустой секции патч канвы даёт 10 дефолт-объектов, рулетка — из живого ctx.wheel',
@@ -3841,7 +3837,7 @@ ok('obs: ошибка переключения подсказывает дост
     ], canvas: { w: 1920, h: 1080 } });
     const npJ = ovById(mgJunk.objects, 'nowPlaying');
     ok('раскладка merge: координаты клампятся в канву ±150 (x→−150, y→1230), размер в [20..+300], z в 0..99, скрытие boolean',
-      npJ.x === -150 && npJ.y === 1230 && npJ.w === 360 && npJ.h === 20 && npJ.z === 99 && npJ.hidden === true
+      npJ.x === -150 && npJ.y === 1230 && npJ.w === 464 && npJ.h === 20 && npJ.z === 99 && npJ.hidden === true
       && mgJunk.objects.length === 10 && !mgJunk.objects.some((o) => o.id === 'чужой-ключ'));
 
     // ---- merge: полный PUT + рождение секции, переживает рестарт ----

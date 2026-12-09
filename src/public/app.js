@@ -1874,17 +1874,19 @@ function ovDefaultLayout(wheelOverlay) {
   const size = Math.max(100, Number(wo.size) || 400);
   return {
     canvas: { w: 1920, h: 1080 },
+    // геометрия и слои — раскладка хозяйки (экспорт из редактора, 2026-12-09);
+    // комментарии у строк — откуда виджет родом (его легаси-CSS), не текущие числа
     objects: [
-      { id: 'alerts', x: 40, y: 40, w: 1840, h: 1000, z: 10, hidden: false },        // #stage — область с отступом 40
-      { id: 'eventFeed', x: 1920 - 16 - 420, y: 16, w: 420, h: 160, z: 20, hidden: false }, // #events — top:16 right:16
-      { id: 'wheel', x: cx - Math.round(size / 2), y: cy - Math.round(size / 2), w: size, h: size, z: 45, hidden: false }, // CSS z:45
-      { id: 'wod', x: 1920 - 24 - 440, y: 24, w: 440, h: 180, z: 30, hidden: false }, // угол top-right, 440×180
-      { id: 'donatimer', x: Math.round((1920 - 480) / 2), y: 60, w: 480, h: 170, z: 40, hidden: false }, // центр сверху; CSS z:40
-      { id: 'so', x: 560, y: 40, w: 800, h: 450, z: 5, hidden: false },              // #so-widget — алерт вписывается в рамку: 800×450 сверху по центру
-      { id: 'donateAlerts', x: 560, y: 520, w: 800, h: 450, z: 46, hidden: false },  // #da-widget — то же, 800×450 под шатаутом
-      { id: 'nowPlaying', x: 1920 - 24 - 360, y: 84, w: 360, h: 40, z: 15, hidden: false }, // #sr-now — right:24 top:84
-      { id: 'chat', x: 1480, y: 260, w: 400, h: 600, z: 50, hidden: true },           // 💬 /chat внутри оверлея — по галке
-      { id: 'music', x: 40, y: 640, w: 640, h: 360, z: 51, hidden: true },            // 🎵 /music (со звуком) — по галке
+      { id: 'alerts', x: 417, y: 251, w: 507, h: 400, z: 2, hidden: false },        // #stage — область с отступом 40
+      { id: 'eventFeed', x: 13, y: 4, w: 420, h: 160, z: 4, hidden: false }, // #events — top:16 right:16
+      { id: 'wheel', ...(wo.x == null && wo.y == null ? { x: 0, y: 680, w: 400, h: 400 } : { x: cx - Math.round(size / 2), y: cy - Math.round(size / 2), w: size, h: size }), z: 7, hidden: false }, // CSS z:45
+      { id: 'wod', x: 880, y: 910, w: 442, h: 167, z: 5, hidden: false }, // угол top-right, 440×180
+      { id: 'donatimer', x: 400, y: 910, w: 480, h: 170, z: 6, hidden: false }, // центр сверху; CSS z:40
+      { id: 'so', x: 705, y: 251, w: 553, h: 472, z: 1, hidden: false },              // #so-widget — алерт вписывается в рамку: 800×450 сверху по центру
+      { id: 'donateAlerts', x: 539, y: 253, w: 510, h: 427, z: 8, hidden: false },  // #da-widget — то же, 800×450 под шатаутом
+      { id: 'nowPlaying', x: 1442, y: 4, w: 464, h: 113, z: 3, hidden: false }, // #sr-now — right:24 top:84
+      { id: 'chat', x: 1480, y: 260, w: 400, h: 600, z: 9, hidden: true },           // 💬 /chat внутри оверлея — по галке
+      { id: 'music', x: 40, y: 640, w: 640, h: 360, z: 10, hidden: true },            // 🎵 /music (со звуком) — по галке
     ],
   };
 }
