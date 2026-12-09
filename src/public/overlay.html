@@ -1503,16 +1503,29 @@
   }
   if (PREVIEW) {
     // раскладку шлёт панель (тот же origin) при каждом изменении черновика
-    window.addEventListener('message', (e) => {
-      if (e.origin !== location.origin || e.data?.type !== 'ov-preview') return;
-      ovPreviewLayout = e.data.layout ?? null;
-      applyOverlayLayout(ovPreviewLayout);
+    // Наполнение (примеры, таймер, колесо…) перерисовывается с дебаунсом — оно
+    // тяжёлое; геометрия (applyOverlayLayout) — сразу, в том же кадре, что рамка.
+    let ovPreviewFillT = 0;
+    const ovPreviewFill = () => {
       ovPreviewDemo();
       dtRenderScene();
       wodRenderScene();
       soRenderScene();
       ovPreviewDa();
       try { whRenderScene(); whDrawWheel(ovPreviewDemo.sectors, 0); } catch {}
+    };
+    const ovPreviewApply = (layout) => {
+      ovPreviewLayout = layout ?? null;
+      applyOverlayLayout(ovPreviewLayout);
+      clearTimeout(ovPreviewFillT);
+      ovPreviewFillT = setTimeout(ovPreviewFill, 120);
+    };
+    // Быстрый путь: панель (тот же origin) зовёт это синхронно из своего кадра
+    // анимации — виджет двигается вместе с рамкой, без отставания postMessage
+    window.ovPreviewApply = ovPreviewApply;
+    window.addEventListener('message', (e) => {
+      if (e.origin !== location.origin || e.data?.type !== 'ov-preview') return;
+      ovPreviewApply(e.data.layout);
     });
     try { window.parent?.postMessage({ type: 'ov-preview-ready' }, location.origin); } catch {}
   }

@@ -2130,22 +2130,33 @@ function ovExtUrl(v) {
     ready = true;
     last = '';
   });
-  setInterval(() => {
+  // Синк каждый кадр (rAF), а не раз в 200мс: рамка и виджет под ней — один объект
+  // на глаз. Тот же origin → зовём ovPreviewApply у iframe синхронно (до отрисовки
+  // кадра); postMessage — только запасной путь.
+  const tick = () => {
+    requestAnimationFrame(tick);
     const live = on() && ovEditorOpen();
     stage.classList.toggle('ov-live', on());
     frame.style.display = on() ? '' : 'none';
     if (!live) return;
     if (!frame.getAttribute('src')) frame.setAttribute('src', '/overlay?preview=1');
-    frame.style.width = `${ovEd.canvas.w}px`;
-    frame.style.height = `${ovEd.canvas.h}px`;
-    frame.style.transform = `scale(${stage.clientWidth / ovEd.canvas.w})`;
+    const w = `${ovEd.canvas.w}px`, h = `${ovEd.canvas.h}px`;
+    const tr = `scale(${stage.clientWidth / ovEd.canvas.w})`;
+    if (frame.style.width !== w) frame.style.width = w;
+    if (frame.style.height !== h) frame.style.height = h;
+    if (frame.style.transform !== tr) frame.style.transform = tr;
     if (!ready) return;
-    const layout = ovPayload(ovEd.canvas, ovAll());
-    const j = JSON.stringify(layout);
+    const j = JSON.stringify(ovPayload(ovEd.canvas, ovAll()));
     if (j === last) return;
     last = j;
+    const layout = JSON.parse(j); // своя копия: черновик редактора iframe не трогает
+    try {
+      const fast = frame.contentWindow?.ovPreviewApply;
+      if (typeof fast === 'function') { fast(layout); return; }
+    } catch {}
     try { frame.contentWindow.postMessage({ type: 'ov-preview', layout }, location.origin); } catch {}
-  }, 200);
+  };
+  requestAnimationFrame(tick);
 })();
 
 // ---------------- 🎛 Виджеты на оверлее: галка = «есть на общем оверлее» ----------------

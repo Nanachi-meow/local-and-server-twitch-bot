@@ -3946,7 +3946,12 @@ ok('obs: ошибка переключения подсказывает дост
       ok('превью: панель держит iframe под сценой (вне innerHTML движка), шлёт черновик тем же форматом, что сейв, только своему origin и только при открытом редакторе',
         appP.includes("frame.setAttribute('src', '/overlay?preview=1')") && appP.includes('wrap.insertBefore(frame, stage);')
         && appP.includes("frame.contentWindow.postMessage({ type: 'ov-preview', layout }, location.origin)")
-        && appP.includes('const live = on() && ovEditorOpen();') && appP.includes('const layout = ovPayload(ovEd.canvas, ovAll());'));
+        && appP.includes('const live = on() && ovEditorOpen();') && appP.includes('const j = JSON.stringify(ovPayload(ovEd.canvas, ovAll()));'));
+      // багрепорт: превью отставало от рамки (интервал 200мс) — теперь кадр в кадр
+      ok('превью: синк каждый кадр (rAF, без интервала 200мс), быстрый путь — синхронный вызов ovPreviewApply у iframe того же origin',
+        appP.includes('requestAnimationFrame(tick);') && !/setInterval\(\(\) => \{\n    const live = on\(\)/.test(appP)
+        && appP.includes("const fast = frame.contentWindow?.ovPreviewApply;")
+        && ovP.includes('window.ovPreviewApply = ovPreviewApply;') && ovP.includes('ovPreviewFillT = setTimeout(ovPreviewFill, 120);'));
     }
 
     // ---- overlay.html: формулы масштабирования + SSE-подхват + гейтинг позиций ----
