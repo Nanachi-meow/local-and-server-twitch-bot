@@ -186,6 +186,37 @@ export function overlayLayoutDefaults(wheelOverlay) {
  *  отсутствующий в патче объект сохраняет текущее значение, а если и его нет —
  *  дефолт (миграция «no section → defaults»). ctx = { wheel } — живой wheel.overlay
  *  для дефолта коробки рулетки (его фактическая позиция зависит от его же настроек). */
+/** Именованные раскладки общего оверлея (settings.overlayLayoutPresets): потолок и длина имени. */
+export const OVERLAY_PRESETS_MAX = 20;
+export const OVERLAY_PRESET_NAME_MAX = 40;
+
+/**
+ * Список сохранённых раскладок: патч-массив ЗАМЕНЯЕТ список целиком (панель шлёт
+ * его весь). Имя — обрезанное, непустое, ≤40; дубли имён — побеждает последний;
+ * каждая раскладка проходит тот же mergeOverlayLayout, что и живая (клампы, чужие
+ * id, ссылки внешних). Не массив — ничего не трогаем. → массив предупреждений.
+ */
+export function mergeOverlayPresets(settings, list, ctx = {}) {
+  if (!Array.isArray(list)) return [];
+  const warnings = [];
+  const byName = new Map();
+  for (const p of list) {
+    const name = String(p?.name ?? '').replace(/\s+/g, ' ').trim().slice(0, OVERLAY_PRESET_NAME_MAX);
+    if (!name || !p?.layout || typeof p.layout !== 'object') continue;
+    const layout = {};
+    mergeOverlayLayout(layout, p.layout, ctx);
+    byName.delete(name); // повтор имени — встаёт в конец с новым содержимым
+    byName.set(name, { name, layout });
+  }
+  let out = [...byName.values()];
+  if (out.length > OVERLAY_PRESETS_MAX) {
+    warnings.push(`Раскладок больше ${OVERLAY_PRESETS_MAX} — лишние не сохранены`);
+    out = out.slice(0, OVERLAY_PRESETS_MAX);
+  }
+  settings.overlayLayoutPresets = out;
+  return warnings;
+}
+
 export function mergeOverlayLayout(cur, a, ctx = {}) {
   cur.canvas ??= { w: 1920, h: 1080 };
   cur.objects ??= [];

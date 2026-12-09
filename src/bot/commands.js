@@ -1191,6 +1191,8 @@ export function loadSettings() {
     // живёт старой вёрсткой; рождается первым «💾 Сохранить раскладку» редактора).
     // Поэтому не через всегда-дефолтное поле: иначе сейв любой секции тихо активировал бы раскладку.
     ...(stored.overlayLayout ? { overlayLayout: stored.overlayLayout } : {}),
+    // 🗂 именованные раскладки общего оверлея (список «сохранить как…»)
+    overlayLayoutPresets: Array.isArray(stored.overlayLayoutPresets) ? stored.overlayLayoutPresets : [],
     autoPin: {
       enabled: true,
       mode: 'stream', // 'stream' = до конца стрима, '20' = 20 минут

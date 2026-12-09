@@ -1968,6 +1968,7 @@ function ovCanvasUi() {
 
 // гидратация черновика из настроек: живой (несохранённый) черновик не затираем
 function ovHydrate(st) {
+  try { ovPresetsRender(); } catch {} // список раскладок — всегда, даже при грязном черновике
   if (editorDirty.has('ov')) return;
   const n = ovNorm(st?.overlayLayout);
   ovEd.canvas = n.canvas;
@@ -2311,6 +2312,65 @@ $('#ov-layout-import-file').addEventListener('change', async () => {
   ovEngine.rerender();
   if (ovEd.objects.length) ovEngine.select(0);
   toast('Раскладка загружена в черновик — проверь и нажми «💾 Сохранить раскладку»');
+});
+
+// 🗂 несколько раскладок: settings.overlayLayoutPresets = [{ name, layout }].
+// «Сохранить как…» кладёт ЧЕРНОВИК под имя (оверлей не трогает), «Включить» —
+// грузит выбранную в редактор и сразу сохраняет как живую раскладку.
+const ovPresets = () => (Array.isArray(window.__settings?.overlayLayoutPresets) ? window.__settings.overlayLayoutPresets : []);
+function ovPresetsRender() {
+  const sel = $('#ov-preset-select');
+  if (!sel) return;
+  const keep = sel.value;
+  const list = ovPresets();
+  sel.innerHTML = list.length
+    ? list.map((p) => `<option value="${esc(p.name)}">${esc(p.name)}</option>`).join('')
+    : '<option value="">— пока нет сохранённых —</option>';
+  if (list.some((p) => p.name === keep)) sel.value = keep;
+  $('#ov-preset-apply').disabled = $('#ov-preset-del').disabled = !list.length;
+}
+SETTINGS_SECTION_RENDERERS.overlayLayoutPresets = ovPresetsRender;
+$('#ov-preset-save').addEventListener('click', async () => {
+  const cur = $('#ov-preset-select')?.value || '';
+  const name = String(prompt('Имя раскладки (до 40 символов). Такое же имя — перезапишет.', cur) ?? '').replace(/\s+/g, ' ').trim().slice(0, 40);
+  if (!name) return;
+  const list = ovPresets().filter((p) => p.name !== name);
+  if (ovPresets().some((p) => p.name === name) && !confirm(`Раскладка «${name}» уже есть — перезаписать?`)) return;
+  if (list.length >= 20) { toast('Раскладок уже 20 — удали лишнюю', true); return; }
+  try {
+    await putSettings({ overlayLayoutPresets: [...list, { name, layout: ovPayload(ovEd.canvas, ovAll()) }] });
+    ovPresetsRender();
+    $('#ov-preset-select').value = name;
+    toast(`Раскладка «${name}» запомнена ✅ (на оверлей не ставилась — для этого «▶ Включить»)`);
+  } catch (e) { toast(e.message, true); }
+});
+$('#ov-preset-apply').addEventListener('click', async () => {
+  const name = $('#ov-preset-select')?.value;
+  const p = ovPresets().find((x) => x.name === name);
+  if (!p) return;
+  if (editorDirty.has('ov') && !confirm('В редакторе есть несохранённые правки — они пропадут. Включить раскладку?')) return;
+  try {
+    ovEngine.push(); // ctrl+z вернёт прежний черновик в редактор (на оверлей — только сохранением)
+    const n = ovNorm(p.layout);
+    ovEd.canvas = { ...n.canvas };
+    ovSplit(n.objects);
+    await putSettings({ overlayLayout: ovPayload(ovEd.canvas, ovAll()) });
+    editorDirtyOff('ov');
+    owRender();
+    ovCanvasUi();
+    ovEngine.rerender();
+    if (ovEd.objects.length) ovEngine.select(0);
+    toast(`Раскладка «${name}» на оверлее ✅`);
+  } catch (e) { toast(e.message, true); }
+});
+$('#ov-preset-del').addEventListener('click', async () => {
+  const name = $('#ov-preset-select')?.value;
+  if (!name || !confirm(`Удалить раскладку «${name}» из списка? Оверлей не изменится.`)) return;
+  try {
+    await putSettings({ overlayLayoutPresets: ovPresets().filter((p) => p.name !== name) });
+    ovPresetsRender();
+    toast(`Раскладка «${name}» удалена`);
+  } catch (e) { toast(e.message, true); }
 });
 
 $('#ov-reload-hint').addEventListener('click', () => {

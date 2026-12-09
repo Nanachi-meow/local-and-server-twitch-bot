@@ -637,6 +637,13 @@
               <button class="act ghost" id="ov-reload-hint" title="страница оверлея подхватывает сохранённое сама (SSE) — обновлять ничего не нужно">🔍 обновить страницу оверлея</button>
               <label class="hint" title="под рамками — сам оверлей с примерами (без звука и живых событий); выключи, если панель тормозит"><input type="checkbox" id="ov-live" checked /> 👁 живое превью</label>
             </div>
+            <div class="addrow" id="ov-presets-row">
+              <span class="hint">🗂 раскладки:</span>
+              <select id="ov-preset-select" style="min-width:200px"></select>
+              <button class="act" id="ov-preset-apply" title="поставить выбранную раскладку на оверлей (сохраняется сразу; черновик редактора заменится)">▶ Включить</button>
+              <button class="act ghost" id="ov-preset-save" title="запомнить черновик редактора под именем (на оверлей не влияет)">💾 Сохранить как…</button>
+              <button class="act ghost" id="ov-preset-del" title="удалить выбранную раскладку из списка (оверлей не меняется)">🗑</button>
+            </div>
             <div id="ov-stage"></div>
             <div class="evcard" style="margin-top:10px">
               <div class="chips" id="ov-objects"></div>

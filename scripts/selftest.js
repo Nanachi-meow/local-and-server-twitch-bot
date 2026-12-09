@@ -3840,6 +3840,38 @@ ok('obs: ошибка переключения подсказывает дост
       npJ.x === -150 && npJ.y === 1230 && npJ.w === 464 && npJ.h === 20 && npJ.z === 99 && npJ.hidden === true
       && mgJunk.objects.length === 10 && !mgJunk.objects.some((o) => o.id === 'чужой-ключ'));
 
+    // ---- 🗂 несколько раскладок: settings.overlayLayoutPresets ----
+    {
+      const { mergeOverlayPresets } = await import('../src/bot/settings-merge.js');
+      const st = { overlayLayoutPresets: [{ name: 'старое', layout: { canvas: { w: 1920, h: 1080 }, objects: [] } }] };
+      const w0 = mergeOverlayPresets(st, 'не массив');
+      const keptOld = st.overlayLayoutPresets.length === 1 && w0.length === 0;
+      mergeOverlayPresets(st, [
+        { name: '  игра  ', layout: { canvas: { w: 1280, h: 720 }, objects: [{ id: 'so', x: 5, y: 6, w: 100, h: 50, z: 3 }, { id: 'чужой', x: 1 }], external: [{ id: 'ext-a', url: 'javascript:alert(1)' }] } },
+        { name: '', layout: {} },
+        { name: 'без раскладки' },
+        { name: 'общение', layout: { objects: [] } },
+        { name: 'игра', layout: { canvas: { w: 1920, h: 1080 }, objects: [{ id: 'so', x: 7, y: 8, w: 100, h: 50, z: 3 }] } },
+      ]);
+      const pr = st.overlayLayoutPresets;
+      const game = pr.find((p) => p.name === 'игра');
+      ok('раскладки: список заменяется целиком, пустые/без раскладки выкинуты, имя обрезано, дубль имени — последний, каждая раскладка прошла mergeOverlayLayout (10 объектов, без чужих id и опасных ссылок)',
+        keptOld && pr.length === 2 && pr[0].name === 'общение' && pr[1].name === 'игра'
+        && game.layout.objects.length === 10 && game.layout.objects.find((o) => o.id === 'so').x === 7
+        && !JSON.stringify(pr).includes('чужой') && !JSON.stringify(pr).includes('javascript:'));
+      const big = { };
+      const wBig = mergeOverlayPresets(big, Array.from({ length: 25 }, (_, i) => ({ name: `р${i}`, layout: { objects: [] } })));
+      ok('раскладки: потолок 20 с предупреждением, имя ≤40', big.overlayLayoutPresets.length === 20 && wBig.length === 1
+        && (() => { const t = {}; mergeOverlayPresets(t, [{ name: 'я'.repeat(80), layout: { objects: [] } }]); return t.overlayLayoutPresets[0].name.length === 40; })());
+      const idxSrc = fs.readFileSync(new URL('../src/index.js', import.meta.url), 'utf8');
+      const appSrc = fs.readFileSync(new URL('../src/public/app.js', import.meta.url), 'utf8');
+      ok('раскладки: PUT принимает overlayLayoutPresets (предупреждения в ответ), loadSettings отдаёт [] по умолчанию, панель: «Сохранить как» не трогает оверлей, «Включить» сохраняет живую раскладку',
+        idxSrc.includes('warnings.push(...mergeOverlayPresets(settings, patch.overlayLayoutPresets, { wheel: settings.wheel?.overlay }));')
+        && Array.isArray(loadSettings().overlayLayoutPresets) && loadSettings().overlayLayoutPresets.length === 0
+        && appSrc.includes("await putSettings({ overlayLayoutPresets: [...list, { name, layout: ovPayload(ovEd.canvas, ovAll()) }] });")
+        && appSrc.includes("await putSettings({ overlayLayout: ovPayload(ovEd.canvas, ovAll()) });"));
+    }
+
     // ---- merge: полный PUT + рождение секции, переживает рестарт ----
     const mgFull = {};
     mergeOverlayLayout(mgFull, { canvas: { w: 1920, h: 1080 }, objects: OVERLAY_LAYOUT_WIDGETS.map((id, i) => ({ id, x: 10, y: 20, w: 30, h: 40, z: 7, hidden: i === 0 })) });

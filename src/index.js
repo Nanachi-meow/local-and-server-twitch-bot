@@ -27,7 +27,7 @@ import { ModuleWriter } from './bot/module-writer.js';
 import { McpServer } from './bot/mcp.js';
 import { randomBytes } from 'node:crypto';
 // мердж-слой секций настроек: тонкий PUT обязан сохранять неспомянутые поля (слёт настроек)
-import { mergeSongs, mergeDonaTimer, mergeDonations, mergeDonateAlerts, mergeProxy, mergeVod, mergeAgent, mergeModuleWriter, mergeWordOfDay, mergeUpdates, mergeOverlayLayout, mergeChatWidgetThemes, mergeTtsSilero, normalizeAutoShoutoutUsers, donaTimerBackupSlice, donaTimerRestorePicks } from './bot/settings-merge.js';
+import { mergeSongs, mergeDonaTimer, mergeDonations, mergeDonateAlerts, mergeProxy, mergeVod, mergeAgent, mergeModuleWriter, mergeWordOfDay, mergeUpdates, mergeOverlayLayout, mergeOverlayPresets, mergeChatWidgetThemes, mergeTtsSilero, normalizeAutoShoutoutUsers, donaTimerBackupSlice, donaTimerRestorePicks } from './bot/settings-merge.js';
 import { CoreRunner, parseSubscription, parseProxyLink } from './bot/proxy-cores.js';
 import { setCoreAddress, httpRequest, probeSocksPortWithRetries } from './bot/proxy.js';
 import { loadJson, DONATIMER_FILE, botPointsBalance, CONFIG_FILE, MODULES_DIR } from './store.js';
@@ -1053,6 +1053,10 @@ const app = {
       // страница /overlay подхватывает раскладку сразу: достаточно пинга —
       // loadCfg перечитает /api/settings и применит applyOverlayLayout
       try { overlay.push({ kind: 'ovlayout' }); } catch {}
+    }
+    // 🗂 именованные раскладки («сохранить как…»): список целиком; на оверлей не влияет
+    if (Array.isArray(patch.overlayLayoutPresets)) {
+      warnings.push(...mergeOverlayPresets(settings, patch.overlayLayoutPresets, { wheel: settings.wheel?.overlay }));
     }
     // награды канала (редемпции): таблица мэппингов + кулдаун
     if (patch.redemptions && typeof patch.redemptions === 'object') {
