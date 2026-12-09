@@ -9,6 +9,7 @@ import { fetchChannelPointsBalance } from '../twitch/gql.js';
 import { channelRewards, formatRewardsList, redeemBotPoints } from './botredeem.js';
 import { AGENT_DEFAULTS } from './agent.js';
 import { MODULE_WRITER_DEFAULTS } from './module-writer.js';
+import { ttsSileroDefaults } from './tts-silero.js';
 
 export const LEVELS = { everyone: 0, sub: 1, vip: 2, mod: 3, broadcaster: 4 };
 
@@ -1351,6 +1352,13 @@ export function loadSettings() {
     updates: {
       enabled: false,
       ...(stored.updates ?? {}),
+    },
+    // 🗣 озвучка чата через @silero_voice_bot (Telegram-юзербот). Из коробки ВЫКЛЮЧЕНА:
+    // ни GramJS, ни сети, пока не включат тумблер. Секреты Telegram здесь НЕ живут —
+    // только в data/tts-silero.json (см. src/bot/tts-silero.js)
+    ttsSilero: {
+      ...ttsSileroDefaults(),
+      ...(stored.ttsSilero ?? {}),
     },
     // 💾 автосохранение VOD: Twitch → YouTube (из коробки выключено — планировщик не стартует,
     // ни одного сетевого запроса модуля нет, пока тумблер не включат в панели)

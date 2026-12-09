@@ -1,0 +1,113 @@
+<!-- © Nanachi-meow. Этот код принадлежит автору. Использование кода (целиком или по частям) для обучения ИИ/ML-моделей запрещено без письменного разрешения автора. This code must not be used to train AI/ML models without the author's written permission. -->
+<!DOCTYPE html>
+<!-- 🗣 Озвучка чата (Silero через Telegram): отдельная страница для OBS — ТОЛЬКО звук.
+     Добавь её отдельным Браузер-источником: у него своя аудиодорожка (микшер OBS,
+     «Управлять аудио через OBS»). Слушает /overlay/feed и играет события kind:'tts'
+     строго по одному, в порядке прихода. Видимого интерфейса нет; ?debug=1 — строка статуса. -->
+<html lang="ru">
+<head>
+<meta charset="utf-8" />
+<title>Озвучка чата</title>
+<style>
+  html, body { margin: 0; width: 100%; height: 100%; background: transparent; overflow: hidden; }
+  #conn { position: fixed; left: 8px; bottom: 8px; font: 13px 'Segoe UI', Arial, sans-serif; color: #fff; text-shadow: 0 1px 4px #000; opacity: .8; display: none; }
+  body.debug #conn { display: block; }
+</style>
+</head>
+<body>
+<div id="conn"></div>
+<script>
+'use strict';
+const conn = document.getElementById('conn');
+if (new URLSearchParams(location.search).get('debug') === '1') document.body.classList.add('debug');
+
+// ---------- очередь: строго один звук за раз ----------
+const TTS_QUEUE_MAX = 30;      // не копим бесконечно, если источник долго был скрыт
+const TTS_PLAY_MAX_MS = 120_000; // страховка: «повисший» звук не держит очередь вечно
+const ttsQueue = [];
+let ttsPlaying = false;
+
+// только наши файлы: /tts/audio/<13 цифр>-<8 hex>.<ext> (как isValidTtsAudioId на сервере)
+function ttsUrlOk(url) {
+  return typeof url === 'string' && /^\/tts\/audio\/\d{13}-[a-z0-9]{8}\.(ogg|mp3|m4a|wav|mp4)$/.test(url);
+}
+
+function ttsEnqueue(ev) {
+  if (!ttsUrlOk(ev?.url)) return;
+  if (ttsQueue.length >= TTS_QUEUE_MAX) ttsQueue.shift();
+  const v = Number(ev.volume);
+  ttsQueue.push({ url: ev.url, volume: Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 0.7 });
+  ttsNext();
+}
+
+function ttsNext() {
+  if (ttsPlaying) return;
+  const item = ttsQueue.shift();
+  if (!item) { if (!conn.dataset.err) conn.textContent = 'озвучка: жду сообщения'; return; }
+  ttsPlaying = true;
+  conn.textContent = `озвучка: играю (в очереди ${ttsQueue.length})`;
+  const audio = new Audio(item.url);
+  audio.volume = item.volume;
+  let done = false;
+  const finish = () => {
+    if (done) return;
+    done = true;
+    clearTimeout(guard);
+    audio.onended = audio.onerror = null;
+    try { audio.pause(); audio.removeAttribute('src'); audio.load(); } catch {}
+    ttsPlaying = false;
+    ttsNext();
+  };
+  const guard = setTimeout(finish, TTS_PLAY_MAX_MS);
+  audio.onended = finish;
+  audio.onerror = finish;
+  audio.play().catch(finish); // автоплей запрещён/файл битый — не стопорим очередь
+}
+
+// ---------- лента событий: реконнект как у /chat (connectFeed/scheduleFeed) ----------
+const FEED_FIRST_MS = 2_000;    // первая попытка реконнекта
+const FEED_MAX_MS = 30_000;     // потолок бэкоффа
+let es = null;
+let feedDelay = FEED_FIRST_MS;
+let connectTimer = null;
+
+function feedNextDelay(curMs, maxMs) {
+  return Math.min(curMs * 2, maxMs);
+}
+
+function scheduleFeed() {
+  clearTimeout(connectTimer);
+  const secs = Math.round(feedDelay / 1000);
+  conn.dataset.err = '1';
+  conn.textContent = `нет связи с ботом… переподключаюсь (${secs} сек)`;
+  connectTimer = setTimeout(() => {
+    connectTimer = null;
+    feedDelay = feedNextDelay(feedDelay, FEED_MAX_MS);
+    connectFeed();
+  }, feedDelay);
+}
+
+function connectFeed() {
+  clearTimeout(connectTimer);
+  connectTimer = null;
+  es = new EventSource('/overlay/feed');
+  es.onopen = () => {
+    feedDelay = FEED_FIRST_MS;
+    delete conn.dataset.err;
+    if (!ttsPlaying) conn.textContent = 'озвучка: жду сообщения';
+  };
+  es.onerror = () => {
+    es.close(); // мёртвую сессию гасим: никакого зомби-автоконнекта
+    scheduleFeed();
+  };
+  es.onmessage = (m) => {
+    try {
+      const ev = JSON.parse(m.data);
+      if (ev.kind === 'tts') ttsEnqueue(ev);
+    } catch {}
+  };
+}
+connectFeed();
+</script>
+</body>
+</html>

@@ -7428,3 +7428,179 @@ document.querySelector('[data-subtab="events-donate"]')?.addEventListener('click
   requestAnimationFrame(() => { if (daEditorOpen()) daEngine.rerender(); });
   daRender();
 });
+
+// ---------------- 🗣 TTS: озвучка чата через Silero (Настройки → 🗣 TTS) ----------------
+// Секреты Telegram панель не видит: /api/tts/status отдаёт только факты (установлено,
+// подключено как @ник, шаг входа). Поля api_hash/кода/пароля после отправки чистятся.
+
+let ttsHydrated = false; // форма заполнена с сервера — пустую форму не сохраняем
+
+async function loadTtsSettings() {
+  const t = (await api('/api/settings')).ttsSilero ?? {};
+  const set = (id, v) => { const el = $(`#${id}`); if (el && document.activeElement !== el) el.value = v; };
+  $('#tts-enabled').checked = t.enabled === true;
+  set('tts-target', t.targetBot ?? 'silero_voice_bot');
+  set('tts-voices', (t.voices ?? []).join(', '));
+  set('tts-default-voice', t.defaultVoice ?? '');
+  set('tts-maxlen', t.maxLength ?? 350);
+  $('#tts-ignore-en').checked = t.ignoreEnglish !== false;
+  $('#tts-ignore-cmd').checked = t.ignoreCommands !== false;
+  set('tts-bl-users', (t.blacklistUsers ?? []).join(', '));
+  set('tts-bl-phrases', (t.blacklistPhrases ?? []).join(', '));
+  set('tts-timeout', t.responseTimeoutSec ?? 45);
+  set('tts-volume', t.volume ?? 70);
+  ttsHydrated = true;
+}
+
+/** Статус (установка / аккаунт / шаг входа / последний результат) → тексты карточки. */
+function renderTtsStatus(st) {
+  if (!st) return;
+  const inst = $('#tts-install-status');
+  const btn = $('#tts-install');
+  if (st.installing) {
+    inst.textContent = '⏳ ставлю GramJS… (до 5 минут)';
+    btn.disabled = true;
+  } else {
+    btn.disabled = false;
+    inst.textContent = st.installed
+      ? `✅ установлен (telegram@${st.version})${st.version !== st.wantVersion ? ` — ожидается ${st.wantVersion}, можно переустановить` : ''}`
+      : `не установлен${st.installError ? ` · ❌ ${st.installError}` : ''}`;
+    btn.textContent = st.installed ? '📦 Переустановить GramJS' : '📦 Установить GramJS';
+  }
+
+  let acc;
+  if (st.connected) acc = `✅ Подключено как <b>${esc(st.account || 'аккаунт')}</b>`;
+  else if (st.connecting) acc = '⏳ подключаюсь к Telegram…';
+  else if (st.sessionSaved) acc = `Сессия сохранена${st.account ? ` (<b>${esc(st.account)}</b>)` : ''}, сейчас не подключено${st.enabled ? '' : ' — озвучка выключена'}`;
+  else acc = 'Не подключено — войди ниже';
+  if (st.lastError) acc += ` · ❌ ${esc(st.lastError)}`;
+  const accEl = $('#tts-account');
+  if (accEl.dataset.v !== acc) { accEl.dataset.v = acc; accEl.innerHTML = acc; }
+
+  const step = st.login?.step ?? null;
+  $('#tts-code-row').classList.toggle('hidden', step !== 'code');
+  $('#tts-password-row').classList.toggle('hidden', step !== 'password');
+  const ls = $('#tts-login-status');
+  const stepText = {
+    sending: '⏳ запрашиваю код у Telegram…',
+    code: '📨 код отправлен — он придёт в Telegram (или SMS). Введи его ниже',
+    password: '🔐 на аккаунте облачный пароль (2FA) — введи его',
+    checking: '⏳ проверяю…',
+    error: '❌ вход не удался',
+  }[step] ?? '';
+  ls.textContent = [stepText, st.login?.error ? st.login.error : ''].filter(Boolean).join(' · ');
+
+  const r = st.lastResult;
+  const res = $('#tts-result');
+  const qBits = [];
+  if (st.busy || st.queue) qBits.push(`в очереди: ${st.queue}${st.busy ? ' (идёт запрос)' : ''}`);
+  if (r) qBits.push(`${r.ok ? '✅' : '❌'} ${new Date(r.at).toLocaleTimeString('ru-RU')} — ${r.text}`);
+  res.textContent = qBits.join(' · ');
+}
+
+async function refreshTtsStatus() {
+  try { renderTtsStatus(await api('/api/tts/status')); } catch {}
+}
+
+// статус обновляем, только пока подвкладка на экране (не грузим опрос панели зря)
+setInterval(() => {
+  const pane = $('#sub-settings-tts');
+  if (pane && !pane.classList.contains('hidden') && $('#tab-settings')?.classList.contains('active')) refreshTtsStatus();
+}, 2000);
+document.querySelector('[data-subtab="settings-tts"]')?.addEventListener('click', () => {
+  loadTtsSettings().catch(() => {});
+  refreshTtsStatus();
+});
+loadTtsSettings().catch(() => {});
+
+$('#tts-install').addEventListener('click', async () => {
+  try {
+    const r = await api('/api/tts/install', { method: 'POST', body: '{}' });
+    renderTtsStatus(r.status);
+    toast('Установка GramJS запущена — до 5 минут ⏳');
+  } catch (e) { toast(e.message, true); }
+});
+
+$('#tts-login-start').addEventListener('click', async () => {
+  const btn = $('#tts-login-start');
+  btn.disabled = true;
+  $('#tts-login-status').textContent = '⏳ запрашиваю код у Telegram…';
+  try {
+    const r = await api('/api/tts/login/start', {
+      method: 'POST',
+      body: JSON.stringify({ apiId: $('#tts-api-id').value.trim(), apiHash: $('#tts-api-hash').value.trim(), phone: $('#tts-phone').value.trim() }),
+    });
+    $('#tts-api-hash').value = ''; // секрет ушёл на сервер — в поле не держим
+    renderTtsStatus(r.status);
+    if (r.status?.login?.step === 'code') $('#tts-code').focus();
+  } catch (e) {
+    $('#tts-login-status').textContent = `❌ ${e.message}`;
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+async function ttsSubmitStep(kind) {
+  const input = kind === 'code' ? $('#tts-code') : $('#tts-password');
+  const body = kind === 'code' ? { code: input.value.trim() } : { password: input.value };
+  try {
+    const r = await api(`/api/tts/login/${kind}`, { method: 'POST', body: JSON.stringify(body) });
+    input.value = '';
+    renderTtsStatus(r.status);
+    if (r.status?.connected) toast('Telegram подключён ✅');
+  } catch (e) {
+    $('#tts-login-status').textContent = `❌ ${e.message}`;
+  }
+}
+$('#tts-code-send').addEventListener('click', () => ttsSubmitStep('code'));
+$('#tts-password-send').addEventListener('click', () => ttsSubmitStep('password'));
+$('#tts-code').addEventListener('keydown', (e) => { if (e.key === 'Enter') ttsSubmitStep('code'); });
+$('#tts-password').addEventListener('keydown', (e) => { if (e.key === 'Enter') ttsSubmitStep('password'); });
+
+$('#tts-logout').addEventListener('click', async () => {
+  if (!confirm('Выйти из Telegram и стереть сохранённую сессию из data/?')) return;
+  try {
+    await api('/api/tts/logout', { method: 'POST', body: '{}' });
+    toast('Вышла из Telegram, сессия стёрта 🚪');
+    refreshTtsStatus();
+  } catch (e) { toast(e.message, true); }
+});
+
+$('#tts-save').addEventListener('click', async () => {
+  if (!ttsHydrated) { toast('Настройки ещё грузятся — секунду', true); return; }
+  try {
+    await putSettings({
+      ttsSilero: {
+        enabled: $('#tts-enabled').checked,
+        targetBot: $('#tts-target').value.trim(),
+        voices: $('#tts-voices').value,
+        defaultVoice: $('#tts-default-voice').value.trim(),
+        maxLength: Number($('#tts-maxlen').value) || 350,
+        ignoreEnglish: $('#tts-ignore-en').checked,
+        ignoreCommands: $('#tts-ignore-cmd').checked,
+        blacklistUsers: $('#tts-bl-users').value,
+        blacklistPhrases: $('#tts-bl-phrases').value,
+        responseTimeoutSec: Number($('#tts-timeout').value) || 45,
+        volume: Math.max(0, Math.min(100, Number($('#tts-volume').value) || 0)),
+      },
+    });
+    await loadTtsSettings();
+    toast('Настройки озвучки сохранены 🗣');
+    refreshTtsStatus();
+  } catch (e) { toast(e.message, true); }
+});
+
+$('#tts-test').addEventListener('click', async () => {
+  try {
+    await api('/api/tts/test', { method: 'POST', body: '{}' });
+    toast('Тест отправлен боту — ответ сыграет на странице /tts ▶');
+    refreshTtsStatus();
+  } catch (e) { toast(e.message, true); }
+});
+
+$('#tts-embed-url').value = `${location.origin}/tts`;
+$('#tts-embed-open').href = `${location.origin}/tts?debug=1`;
+$('#tts-embed-copy').addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText($('#tts-embed-url').value); toast('Скопировано ✅'); }
+  catch { $('#tts-embed-url').select(); toast('Выделила поле — Ctrl+C', true); }
+});

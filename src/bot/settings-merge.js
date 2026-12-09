@@ -21,6 +21,7 @@
 import { sanitizeAlertsList, sanitizePresetsList } from './donatealerts.js';
 import { sanitizeChannel, sanitizePrivacy, sanitizeIntervalHours, sanitizeDailyHoursLimit } from './vod.js';
 import { normalizeTheme } from './chatwidget.js';
+import { normalizeVoiceList, normalizeVoiceName, normalizeTextList, normalizeTargetBot } from './tts-silero.js';
 
 const num = (v, min, max, dflt) => {
   const n = Number(v);
@@ -465,6 +466,37 @@ export function mergeVod(cur, a) {
   if (a.deleteAfterUpload !== undefined) cur.deleteAfterUpload = Boolean(a.deleteAfterUpload);
   if (a.clientId !== undefined) cur.clientId = String(a.clientId).trim().slice(0, 300);
   if (a.clientSecret !== undefined && String(a.clientSecret ?? '') !== '') cur.clientSecret = String(a.clientSecret).trim().slice(0, 300);
+}
+
+/** 🗣 озвучка чата через Silero (Telegram): только настройки поведения.
+ *  Секретов (api_id/api_hash/сессия) в секции НЕТ и панель их сюда прислать не может —
+ *  они живут в data/tts-silero.json и пишутся только входом из панели (/api/tts/login/*).
+ *  Мусор не применяется: прежнее значение остаётся, причина — в warnings. */
+export function mergeTtsSilero(cur, a, warnings = []) {
+  if (a.enabled !== undefined) cur.enabled = Boolean(a.enabled);
+  if (a.targetBot !== undefined) {
+    const t = normalizeTargetBot(a.targetBot);
+    if (t) cur.targetBot = t;
+    else warnings.push('TTS: ник бота-синтезатора не принят (4–32 символа: латиница, цифры, _)');
+  }
+  if (a.voices !== undefined) {
+    const v = normalizeVoiceList(a.voices);
+    if (v.length) cur.voices = v;
+    else warnings.push('TTS: список голосов пуст — оставлен прежний');
+  }
+  if (a.defaultVoice !== undefined) {
+    const d = normalizeVoiceName(a.defaultVoice);
+    const list = Array.isArray(cur.voices) ? cur.voices : [];
+    if (d && (!list.length || list.includes(d))) cur.defaultVoice = d;
+    else warnings.push('TTS: голос по умолчанию должен быть из списка голосов');
+  }
+  if (a.maxLength !== undefined) cur.maxLength = num(a.maxLength, 10, 1000, cur.maxLength ?? 350);
+  if (a.ignoreEnglish !== undefined) cur.ignoreEnglish = Boolean(a.ignoreEnglish);
+  if (a.ignoreCommands !== undefined) cur.ignoreCommands = Boolean(a.ignoreCommands);
+  if (a.blacklistUsers !== undefined) cur.blacklistUsers = normalizeTextList(a.blacklistUsers, { lower: true, stripAt: true, maxLen: 25 });
+  if (a.blacklistPhrases !== undefined) cur.blacklistPhrases = normalizeTextList(a.blacklistPhrases, { lower: true });
+  if (a.responseTimeoutSec !== undefined) cur.responseTimeoutSec = num(a.responseTimeoutSec, 10, 180, cur.responseTimeoutSec ?? 45);
+  if (a.volume !== undefined) cur.volume = num(a.volume, 0, 100, cur.volume ?? 70);
 }
 
 /** 🤖 ИИ-агент чата: провайдер/ключ/триггеры/круг/кулдаун.

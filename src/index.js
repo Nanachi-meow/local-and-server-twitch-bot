@@ -16,6 +16,8 @@ import { DonaTimer } from './bot/donatimer.js';
 import { DonateAlerts } from './bot/donatealerts.js';
 import { ChatWidget, normalizeTheme } from './bot/chatwidget.js';
 import { VodAutoSave } from './bot/vod.js';
+// 🗣 озвучка чата через @silero_voice_bot (Telegram-юзербот, GramJS — необязательная зависимость)
+import { TtsSilero } from './bot/tts-silero.js';
 // 📣 уведомления об обновлениях: GitHub-релизы против package.json, без автоскачивания
 import { UpdateCheck } from './bot/updates.js';
 // 🤖 ИИ-агент чата + MCP-реестр инструментов: ассистент с доступом к функциям бота.
@@ -25,7 +27,7 @@ import { ModuleWriter } from './bot/module-writer.js';
 import { McpServer } from './bot/mcp.js';
 import { randomBytes } from 'node:crypto';
 // мердж-слой секций настроек: тонкий PUT обязан сохранять неспомянутые поля (слёт настроек)
-import { mergeSongs, mergeDonaTimer, mergeDonations, mergeDonateAlerts, mergeProxy, mergeVod, mergeAgent, mergeModuleWriter, mergeWordOfDay, mergeUpdates, mergeOverlayLayout, mergeChatWidgetThemes, normalizeAutoShoutoutUsers, donaTimerBackupSlice, donaTimerRestorePicks } from './bot/settings-merge.js';
+import { mergeSongs, mergeDonaTimer, mergeDonations, mergeDonateAlerts, mergeProxy, mergeVod, mergeAgent, mergeModuleWriter, mergeWordOfDay, mergeUpdates, mergeOverlayLayout, mergeChatWidgetThemes, mergeTtsSilero, normalizeAutoShoutoutUsers, donaTimerBackupSlice, donaTimerRestorePicks } from './bot/settings-merge.js';
 import { CoreRunner, parseSubscription, parseProxyLink } from './bot/proxy-cores.js';
 import { setCoreAddress, httpRequest, probeSocksPortWithRetries } from './bot/proxy.js';
 import { loadJson, DONATIMER_FILE, botPointsBalance, CONFIG_FILE, MODULES_DIR } from './store.js';
@@ -186,6 +188,22 @@ process.on('exit', () => { try { coreRunner.proc?.kill(); } catch {} }); // де
 // 💬 чат-виджет: сообщения чата на стриме (страница /chat, редактор в Оверлеях)
 const chatWidget = new ChatWidget({ settings, helix, log: (m, l) => logSystem(m, l) });
 
+// 🗣 озвучка чата через Silero (Telegram). Из коробки выключена (settings.ttsSilero.enabled=false):
+// GramJS не грузится, в сеть не ходим. Включена + есть сохранённая сессия — переподключаемся при старте.
+const ttsSilero = new TtsSilero({
+  settings,
+  overlay,
+  log: (m, l) => logSystem(m, l),
+  // ответы на !voice — в тот же канал, откуда пришла команда
+  say: async (broadcasterId, text) => {
+    if (!broadcasterId || !auth.tokens?.userId || !text) return;
+    try {
+      await helix.sendMessage({ broadcasterId, senderId: auth.tokens.userId, text: String(text).slice(0, 480) });
+    } catch { /* чат недоступен — озвучка важнее, ответ тихо пропускаем */ }
+  },
+});
+ttsSilero.apply();
+
 // 🔌 локальные ядра прокси (sing-box / Xray): поднимаются по настройкам, трафик — только бота
 /** (Пере)поднять ядро по текущим настройкам; выключенный/ненастроенный тип — погасить. */
 async function syncProxyCore() {
@@ -309,6 +327,8 @@ const onSubEvent = async (type, event) => {
     // 🧬 генератор модулей: свой триггер «модуль» и свои гейты — вне конвейера,
     // void+catch по тому же паттерну (сбой генератора не роняет чат)
     void moduleWriter.handleChat(event).catch(() => {});
+    // 🗣 озвучка Silero: фильтры/!voice/очередь внутри; void+catch — сбой не роняет чат
+    void ttsSilero.handleChat(event, { botUserId: auth.tokens?.userId }).catch((e) => logSystem(`🗣 TTS: сообщение не обработано (${e?.message ?? e})`, 'warn'));
   }
   if (type === 'channel.channel_points_custom_reward_redemption.add') {
     const r = redemptions.handle(event); // награды канала: лента + оверлей
@@ -663,6 +683,7 @@ const app = {
   mcp,   // 🤖 MCP-реестр инструментов (POST /mcp)
   agent, // 🤖 ИИ-агент чата
   moduleWriter, // 🧬 генератор модулей (экшен modulewritertest)
+  ttsSilero, // 🗣 озвучка чата через Silero (эндпоинты /api/tts/*, аудио /tts/audio/<id>)
   get broadcasterSocket() { return broadcasterSocket; }, // сокет наград (создаётся при входе стримера)
   logs,
   settings,
@@ -1105,6 +1126,11 @@ const app = {
         settings.agent.moduleWriter ??= { enabled: false, provider: '', model: '', apiKey: '', baseUrl: '', triggerWord: 'модуль', users: { streamer: true, mods: false, vips: false, all: false, list: [] }, maxTokens: 4096, maxModuleKb: 32 };
         mergeModuleWriter(settings.agent.moduleWriter, mw, warnings);
       }
+    }
+    // 🗣 озвучка Silero: только поведение (секреты Telegram — в data/tts-silero.json, не здесь)
+    if (patch.ttsSilero !== undefined && patch.ttsSilero !== null && typeof patch.ttsSilero === 'object') {
+      mergeTtsSilero(settings.ttsSilero ??= {}, patch.ttsSilero, warnings);
+      ttsSilero.apply(); // тумблер: подключиться сохранённой сессией / отключиться сразу
     }
     saveJson(SETTINGS_FILE, settings);
     if (warnings.length) logSystem(`Часть настроек не принята: ${warnings.join('; ')}`, 'warn');
@@ -1606,6 +1632,7 @@ const shutdown = async () => {
   obs.stop();
   vod.stop(); // 💾 VOD: снять таймеры планировщика (идущие этапы завершатся сами)
   updates.stop(); // 📣 обновления: погасить автопериод
+  await ttsSilero.stop().catch(() => {}); // 🗣 TTS: закрыть соединение с Telegram
   broadcaster.stopAutoRefresh();
   await broadcasterSocket?.stop(); // сокет стримера гасим первым
   await socket.stop();

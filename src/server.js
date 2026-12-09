@@ -9,6 +9,7 @@ import { httpRequest } from './bot/proxy.js';
 import { validateImportSchema, importBytesFit, IMPORT_MAX_BYTES } from './bot/donatealerts.js';
 import { DONATION_WEBHOOK_PATH } from './bot/donatimer.js';
 import { stripDaTokensForPanel } from './bot/settings-merge.js';
+import { isValidTtsAudioId, TTS_AUDIO_TYPES } from './bot/tts-silero.js';
 
 const STATIC = {
   '/': { file: 'index.html', type: 'text/html; charset=utf-8' },
@@ -19,6 +20,7 @@ const STATIC = {
   '/dtimer': { file: 'overlay.html', type: 'text/html; charset=utf-8' }, // отдельная страница «только таймер донатона»
   '/wod': { file: 'overlay.html', type: 'text/html; charset=utf-8' }, // отдельная страница «только слово дня»
   '/chat': { file: 'chat.html', type: 'text/html; charset=utf-8' }, // отдельная страница «чат-виджет» (сообщения поверх стрима)
+  '/tts': { file: 'tts.html', type: 'text/html; charset=utf-8' }, // 🗣 отдельная страница «озвучка чата Silero» (только звук, своя аудиодорожка в OBS)
   '/sr-player.js': { file: 'sr-player.js', type: 'text/javascript; charset=utf-8' }, // надпись «сейчас играет» в оверлее
   '/editor-engine.js': { file: 'editor-engine.js', type: 'text/javascript; charset=utf-8' }, // движок редакторов раскладки (как у плеера музыки)
 };
@@ -243,6 +245,20 @@ export function createHttpServer({ app }) {
       try {
         const body = fs.readFileSync(full);
         send(res, 200, body, { 'Content-Type': type, 'Cache-Control': 'no-store' });
+      } catch {
+        send(res, 404, 'not found');
+      }
+      return;
+    }
+
+    // ---------- 🗣 аудио озвучки Silero: /tts/audio/<id> из data/tts-cache ----------
+    // id строго «<13 цифр>-<8 hex>.<ext>» — никаких путей/точек-точек (isValidTtsAudioId)
+    if (route.startsWith('/tts/audio/') && req.method === 'GET') {
+      const id = route.slice('/tts/audio/'.length);
+      const full = isValidTtsAudioId(id) ? app.ttsSilero?.audioPath(id) : null;
+      if (!full) { send(res, 404, 'not found'); return; }
+      try {
+        send(res, 200, fs.readFileSync(full), { 'Content-Type': TTS_AUDIO_TYPES[path.extname(id).slice(1)], 'Cache-Control': 'no-store' });
       } catch {
         send(res, 404, 'not found');
       }
@@ -545,6 +561,46 @@ export function createHttpServer({ app }) {
       const r = app.saveSettings(body);
       // warnings (что не применилось) едут рядом с настройками — панель покажет тостом
       sendJson(res, 200, { ...stripDaTokensForPanel(app.settings), ...((r?.warnings?.length ?? 0) ? { warnings: r.warnings } : {}) });
+      return;
+    }
+
+    // ---------- 🗣 озвучка Silero: установка GramJS, вход в Telegram, тест ----------
+    // Секреты (api_hash, сессия, код, пароль) наружу не отдаются: status() — только факты.
+    if (route === '/api/tts/status' && req.method === 'GET') {
+      sendJson(res, 200, app.ttsSilero.status());
+      return;
+    }
+    if (route === '/api/tts/install' && req.method === 'POST') {
+      const r = app.ttsSilero.startInstall(); // команда npm — константа, ввод панели не участвует
+      sendJson(res, r.ok ? 200 : 409, { ...r, status: app.ttsSilero.status() });
+      return;
+    }
+    if (route === '/api/tts/login/start' && req.method === 'POST') {
+      const body = await readJsonBody(req, 4_000);
+      const r = await app.ttsSilero.loginStart({ apiId: body?.apiId, apiHash: body?.apiHash, phone: body?.phone });
+      sendJson(res, r.ok ? 200 : 400, r);
+      return;
+    }
+    if (route === '/api/tts/login/code' && req.method === 'POST') {
+      const body = await readJsonBody(req, 4_000);
+      const r = await app.ttsSilero.loginCode(body?.code);
+      sendJson(res, r.ok ? 200 : 400, r);
+      return;
+    }
+    if (route === '/api/tts/login/password' && req.method === 'POST') {
+      const body = await readJsonBody(req, 4_000);
+      const r = await app.ttsSilero.loginPassword(body?.password);
+      sendJson(res, r.ok ? 200 : 400, r);
+      return;
+    }
+    if (route === '/api/tts/logout' && req.method === 'POST') {
+      sendJson(res, 200, await app.ttsSilero.logout());
+      return;
+    }
+    if (route === '/api/tts/test' && req.method === 'POST') {
+      const body = await readJsonBody(req, 4_000);
+      const r = app.ttsSilero.test(String(body?.text ?? '').slice(0, 300));
+      sendJson(res, r.ok ? 200 : 400, r);
       return;
     }
 

@@ -5878,6 +5878,417 @@ ${fence}`;
     chatSrc.includes('overflow-wrap: anywhere; word-break: break-word; max-width: 100%'));
 }
 
+// ---- 🗣 TTS: озвучка чата через Silero (Telegram-юзербот, GramJS — необязательная зависимость) ----
+{
+  const tts = await import('../src/bot/tts-silero.js');
+  const { mergeTtsSilero } = await import('../src/bot/settings-merge.js');
+  const { loadSettings: loadSettingsTts } = await import('../src/bot/commands.js');
+  const { EventEmitter } = await import('node:events');
+  const http = await import('node:http');
+
+  // числа → слова
+  const nw = tts.numToWordsRu;
+  ok('TTS числа: 0/1/2/11/21/101 словами',
+    nw(0) === 'ноль' && nw(1) === 'один' && nw(2) === 'два' && nw(11) === 'одиннадцать' && nw(21) === 'двадцать один' && nw(101) === 'сто один');
+  ok('TTS числа: тысячи женского рода и формы (одна тысяча / две тысячи / пять тысяч / двадцать одна тысяча / одиннадцать тысяч)',
+    nw(1000) === 'одна тысяча' && nw(2000) === 'две тысячи' && nw(5000) === 'пять тысяч' && nw(21000) === 'двадцать одна тысяча' && nw(11000) === 'одиннадцать тысяч');
+  ok('TTS числа: миллионы/миллиарды/триллионы и составное число',
+    nw(2_000_000) === 'два миллиона' && nw(5_000_000_000) === 'пять миллиардов' && nw(1_000_000_000_000) === 'один триллион'
+    && nw(1234567) === 'один миллион двести тридцать четыре тысячи пятьсот шестьдесят семь');
+  ok('TTS числа: отрицательные — «минус», строка/bigint принимаются',
+    nw(-5) === 'минус пять' && nw('-1000') === 'минус одна тысяча' && nw(12n) === 'двенадцать');
+  ok('TTS числа: вне диапазона/мусор → null (цифры останутся как есть)',
+    nw(10n ** 15n) === null && nw('12a') === null && nw(1.5) === null && nw('') === null);
+  ok('TTS числа в тексте: v2 не трогаем, «5-6» — дефис, «-3» — минус',
+    tts.replaceNumbersRu('мне 25 лет, v2 и 5-6 и -3') === 'мне двадцать пять лет, v2 и пять-шесть и минус три');
+  ok('TTS числа в тексте: 16+ цифр остаются цифрами',
+    tts.replaceNumbersRu('код 1234567890123456') === 'код 1234567890123456');
+
+  // фильтр и подготовка текста
+  const cfgT = tts.ttsSileroDefaults();
+  ok('TTS дефолты: выключено, бот silero_voice_bot, 6 голосов, bandit, 350, 45 сек, громкость 70',
+    cfgT.enabled === false && cfgT.targetBot === 'silero_voice_bot' && cfgT.voices.length === 6 && cfgT.defaultVoice === 'bandit'
+    && cfgT.maxLength === 350 && cfgT.responseTimeoutSec === 45 && cfgT.volume === 70
+    && cfgT.blacklistUsers.includes('nightbot') && cfgT.blacklistPhrases.includes('https://'));
+  ok('TTS дефолты: копия не делит массивы с константой',
+    tts.ttsSileroDefaults().voices !== tts.ttsSileroDefaults().voices);
+  ok('TTS текст: @упоминания и английские слова вырезаются, числа словами',
+    tts.ttsPrepareText('vasya', '@bob привет hello мир 42', cfgT) === 'привет мир сорок два');
+  ok('TTS текст: ignoreEnglish=false — латиница остаётся',
+    tts.ttsPrepareText('vasya', 'привет hello', { ...cfgT, ignoreEnglish: false }) === 'привет hello');
+  ok('TTS фильтр: ЧС ников (регистр/@ не важны), команды !/ , ЧС фраз',
+    tts.ttsPrepareText('NightBot', 'привет', cfgT) === null
+    && tts.ttsPrepareText('a', '!discord привет', cfgT) === null
+    && tts.ttsPrepareText('a', '/me привет', cfgT) === null
+    && tts.ttsPrepareText('a', 'смотри HTTPS://x.ru', cfgT) === null);
+  ok('TTS фильтр: ignoreCommands=false — «!» в начале озвучивается',
+    tts.ttsPrepareText('a', '!привет всем', { ...cfgT, ignoreCommands: false }) === '!привет всем');
+  ok('TTS фильтр: только английский / только знаки / пусто → null',
+    tts.ttsPrepareText('a', 'hello world', cfgT) === null && tts.ttsPrepareText('a', '?!...', cfgT) === null && tts.ttsPrepareText('a', '   ', cfgT) === null);
+  ok('TTS фильтр: длиннее maxLength → null',
+    tts.ttsPrepareText('a', 'а'.repeat(400), cfgT) === null && tts.ttsPrepareText('a', 'а'.repeat(20), { ...cfgT, maxLength: 10 }) === null
+    && tts.ttsPrepareText('a', 'а'.repeat(300), cfgT) === 'а'.repeat(300));
+  ok('TTS запрос к Silero: «<голос> <текст>»', tts.buildSileroRequest('geralt', 'привет') === 'geralt привет');
+
+  // голоса и команда !voice
+  ok('TTS голоса: нормализация списка (строка, регистр, дубли, мусор)',
+    JSON.stringify(tts.normalizeVoiceList('Bandit, geralt\ngeralt, ../x, ')) === JSON.stringify(['bandit', 'geralt']));
+  ok('TTS голос по умолчанию: не из списка → первый из списка',
+    tts.ttsDefaultVoice({ voices: ['a1', 'b2'], defaultVoice: 'zzz' }) === 'a1' && tts.ttsDefaultVoice({ voices: ['a1', 'b2'], defaultVoice: 'b2' }) === 'b2');
+  ok('TTS !voice: разбор set/list/current/reset, алиас !голос, русские действия, не команда → null',
+    JSON.stringify(tts.parseVoiceCommand('!voice set Geralt')) === JSON.stringify({ action: 'set', value: 'geralt' })
+    && tts.parseVoiceCommand('!голос список').action === 'list'
+    && tts.parseVoiceCommand('!VOICE current').action === 'current'
+    && tts.parseVoiceCommand('!voice сброс').action === 'reset'
+    && tts.parseVoiceCommand('!voice').action === 'help'
+    && tts.parseVoiceCommand('!voicex set a') === null
+    && tts.parseVoiceCommand('привет') === null);
+  const mem = new Map();
+  const memStore = { get: (l) => mem.get(l) ?? null, set: (l, v) => { mem.set(l, v); return true; }, reset: (l) => { mem.delete(l); return true; } };
+  const hv = (login, text) => tts.handleVoiceCommand(login, text, cfgT, memStore);
+  ok('TTS !voice set: разрешённый голос сохраняется, неизвестный — отказ без записи',
+    /geralt/.test(hv('vasya', '!voice set geralt').reply) && mem.get('vasya') === 'geralt'
+    && /нет/.test(hv('petya', '!voice set nope').reply) && !mem.has('petya'));
+  ok('TTS !voice current/list/reset',
+    /geralt/.test(hv('vasya', '!voice current').reply) && /по умолчанию/.test(hv('petya', '!voice current').reply)
+    && hv('vasya', '!voice list').reply.includes('bandit, arthas')
+    && /bandit/.test(hv('vasya', '!voice reset').reply) && !mem.has('vasya'));
+  ok('TTS !voice: ЧС-ник — handled без ответа; обычный текст — не команда',
+    hv('nightbot', '!voice list').handled === true && hv('nightbot', '!voice list').reply === null
+    && hv('vasya', 'привет').handled === false);
+  mem.set('olduser', 'removedvoice');
+  ok('TTS голос зрителя: сохранённый голос, которого больше нет в списке → по умолчанию',
+    tts.ttsVoiceForUser('olduser', cfgT, memStore).voice === 'bandit' && tts.ttsVoiceForUser('olduser', cfgT, memStore).source === 'default');
+  const vFile = path.join(process.env.BOT_DATA_DIR, 'tts-voices-test.json');
+  const vs1 = new tts.TtsVoiceStore({ file: vFile });
+  vs1.set('Vasya', 'Geralt');
+  vs1.set('bad/login', 'bandit');
+  const vs2 = new tts.TtsVoiceStore({ file: vFile });
+  ok('TTS хранилище голосов: data/-файл переживает перезапуск, кривые логины не пишутся',
+    vs2.get('vasya') === 'geralt' && vs2.get('bad/login') === null && JSON.parse(fs.readFileSync(vFile, 'utf8')).vasya === 'geralt');
+
+  // аудио-кэш
+  ok('TTS аудио id: валидный проходит; пути/точки/слэши/чужие расширения — нет',
+    tts.isValidTtsAudioId('1700000000000-abcdef12.ogg')
+    && !tts.isValidTtsAudioId('../1700000000000-abcdef12.ogg')
+    && !tts.isValidTtsAudioId('1700000000000-abcdef12.ogg/..')
+    && !tts.isValidTtsAudioId('..%2Fsettings.json')
+    && !tts.isValidTtsAudioId('1700000000000-abcdef12.js')
+    && !tts.isValidTtsAudioId('settings.json')
+    && !tts.isValidTtsAudioId(null));
+  ok('TTS аудио id: newTtsAudioId всегда проходит строгую проверку',
+    [0, 1, Date.now()].every((t) => tts.isValidTtsAudioId(tts.newTtsAudioId('mp3', t))));
+  const pad = (s) => Buffer.concat([Buffer.from(s, 'latin1'), Buffer.alloc(16)]);
+  ok('TTS сигнатуры аудио: OggS / ID3 / MPEG-кадр / RIFF-WAVE / ftyp (m4a или mp4 по mime) / мусор',
+    tts.sniffTtsAudioExt(pad('OggS')) === 'ogg' && tts.sniffTtsAudioExt(pad('ID3\x04')) === 'mp3'
+    && tts.sniffTtsAudioExt(Buffer.from([0xff, 0xfb, 0x90, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])) === 'mp3'
+    && tts.sniffTtsAudioExt(Buffer.concat([Buffer.from('RIFF\0\0\0\0WAVE', 'latin1'), Buffer.alloc(8)])) === 'wav'
+    && tts.sniffTtsAudioExt(pad('\0\0\0\x18ftypM4A ')) === 'm4a' && tts.sniffTtsAudioExt(pad('\0\0\0\x18ftypisom'), 'video/mp4') === 'mp4'
+    && tts.sniffTtsAudioExt(pad('<html>')) === null && tts.sniffTtsAudioExt(Buffer.from('Og')) === null);
+  const nowC = 10_000_000;
+  const filesC = [
+    { name: 'a', size: 10, mtimeMs: nowC - 1000 }, { name: 'b', size: 10, mtimeMs: nowC - 900 },
+    { name: 'c', size: 10, mtimeMs: nowC - 800 }, { name: 'old', size: 1, mtimeMs: nowC - 10_000_000 },
+  ];
+  ok('TTS кэш: старше maxAge — долой; сверх лимита штук — самые старые',
+    JSON.stringify(tts.pickTtsCacheEvictions(filesC, { maxFiles: 2, maxBytes: 1e9, maxAgeMs: 3_600_000, now: nowC })) === JSON.stringify(['old', 'a']));
+  ok('TTS кэш: лимит байт вытесняет старые; всё влезает — ничего не удаляем',
+    JSON.stringify(tts.pickTtsCacheEvictions(filesC.slice(0, 3), { maxFiles: 10, maxBytes: 15, maxAgeMs: 1e12, now: nowC })) === JSON.stringify(['a', 'b'])
+    && tts.pickTtsCacheEvictions(filesC.slice(0, 3), { maxFiles: 10, maxBytes: 100, maxAgeMs: 1e12, now: nowC }).length === 0);
+
+  // npm, ошибки Telegram, валидация
+  const winSpec = tts.npmInstallSpec('win32');
+  const linSpec = tts.npmInstallSpec('linux');
+  ok('TTS npm: Windows — npm.cmd + shell:true; прочие — npm без shell; аргументы — константа с пином 2.26.22',
+    winSpec.cmd === 'npm.cmd' && winSpec.shell === true && linSpec.cmd === 'npm' && linSpec.shell === false
+    && JSON.stringify(winSpec.args) === JSON.stringify(['install', 'telegram@2.26.22', '--no-save', '--no-package-lock', '--ignore-scripts', '--omit=dev'])
+    && Object.isFrozen(tts.TTS_NPM_ARGS) && tts.TTS_GRAMJS_VERSION === '2.26.22');
+  ok('TTS npm-вывод: домашняя папка → ~, токены → ***',
+    tts.sanitizeInstallOutput('ERR at /home/alice/bot authToken=abc123', '/home/alice') === 'ERR at ~/bot authToken=***');
+  ok('TTS FloodWait: секунды из FloodWaitError.seconds и из FLOOD_WAIT_X; прочее — null',
+    tts.floodWaitSeconds({ errorMessage: 'FLOOD', seconds: 17 }) === 17 && tts.floodWaitSeconds({ errorMessage: 'FLOOD_WAIT_42' }) === 42
+    && tts.floodWaitSeconds({ errorMessage: 'PHONE_CODE_INVALID' }) === null && tts.floodWaitSeconds(null) === null);
+  ok('TTS ошибки Telegram → человеческий текст, номер телефона не просачивается',
+    /неверный/.test(tts.humanizeTgError({ errorMessage: 'PHONE_CODE_INVALID' }))
+    && /подождать 42/.test(tts.humanizeTgError({ errorMessage: 'FLOOD_WAIT_42' }))
+    && !tts.humanizeTgError(new Error('weird +79991234567')).includes('9991234567'));
+  ok('TTS вход: повторяемые ошибки — неверный код/пароль; прочие — нет',
+    tts.isRetryableLoginError({ errorMessage: 'PHONE_CODE_INVALID' }) && tts.isRetryableLoginError({ errorMessage: 'PASSWORD_HASH_INVALID' })
+    && !tts.isRetryableLoginError({ errorMessage: 'PHONE_CODE_EXPIRED' }));
+  ok('TTS вход: валидация api_id/api_hash/телефона',
+    tts.validateLoginInput({ apiId: '12345', apiHash: 'a'.repeat(32), phone: '+7 (999) 123-45-67' }) === null
+    && tts.validateLoginInput({ apiId: 'x', apiHash: 'a'.repeat(32), phone: '+79991234567' }) !== null
+    && tts.validateLoginInput({ apiId: '12345', apiHash: 'short', phone: '+79991234567' }) !== null
+    && tts.validateLoginInput({ apiId: '12345', apiHash: 'a'.repeat(32), phone: 'abc' }) !== null);
+  ok('TTS ответ Silero: voice/audio/кружок/документ audio/* — аудио; текст/картинка — нет',
+    tts.isSileroAudioMessage({ voice: {} }) && tts.isSileroAudioMessage({ audio: {} }) && tts.isSileroAudioMessage({ videoNote: {} })
+    && tts.isSileroAudioMessage({ document: { mimeType: 'audio/ogg' } })
+    && !tts.isSileroAudioMessage({ document: { mimeType: 'image/png' } }) && !tts.isSileroAudioMessage({ message: 'текст' }));
+
+  // мердж-слой настроек
+  const curM = tts.ttsSileroDefaults();
+  const warnM = [];
+  mergeTtsSilero(curM, { volume: 55 }, warnM);
+  ok('TTS мердж: тощий патч {volume} не трогает соседей',
+    curM.volume === 55 && curM.voices.length === 6 && curM.targetBot === 'silero_voice_bot' && curM.enabled === false && warnM.length === 0);
+  mergeTtsSilero(curM, { targetBot: 'bad bot!', voices: '', defaultVoice: 'nope', maxLength: 99999, responseTimeoutSec: 1 }, warnM);
+  ok('TTS мердж: мусор не применяется (прежнее значение + warning), числа клампятся',
+    curM.targetBot === 'silero_voice_bot' && curM.voices.length === 6 && curM.defaultVoice === 'bandit'
+    && curM.maxLength === 1000 && curM.responseTimeoutSec === 10 && warnM.length === 3);
+  mergeTtsSilero(curM, { enabled: true, targetBot: '@My_Silero', voices: 'Aa, bb', defaultVoice: 'bb', blacklistUsers: '@NightBot, x', blacklistPhrases: 'HTTP, ' }, warnM);
+  ok('TTS мердж: валидные значения, @ и регистр нормализуются; списки из строки',
+    curM.enabled === true && curM.targetBot === 'My_Silero' && JSON.stringify(curM.voices) === '["aa","bb"]' && curM.defaultVoice === 'bb'
+    && JSON.stringify(curM.blacklistUsers) === '["nightbot","x"]' && JSON.stringify(curM.blacklistPhrases) === '["http"]');
+  mergeTtsSilero(curM, { session: 'S', apiHash: 'H', apiId: 1 }, []);
+  ok('TTS мердж: секреты Telegram через настройки не принимаются',
+    !('session' in curM) && !('apiHash' in curM) && !('apiId' in curM));
+  const stTts = loadSettingsTts();
+  ok('TTS loadSettings: секция ttsSilero есть и из коробки выключена',
+    stTts.ttsSilero?.enabled === false && stTts.ttsSilero?.defaultVoice === 'bandit' && stTts.ttsSilero?.targetBot === 'silero_voice_bot');
+
+  // рантайм с подменённым GramJS: вход (неверный код → повтор → 2FA), очередь, аудио на /tts
+  const ttsDir = path.join(process.env.BOT_DATA_DIR, 'tts-rt');
+  const ttsRoot = path.join(process.env.BOT_DATA_DIR, 'tts-root');
+  fs.mkdirSync(ttsRoot, { recursive: true });
+  ok('TTS GramJS: без node_modules/telegram — «не установлен»', tts.installedGramVersion(ttsRoot) === null);
+  const sent = [];
+  let floodOnce = 0;
+  class FakeClient {
+    constructor(session, apiId, apiHash, opts) {
+      this.sessionIn = session.value; this.apiId = apiId; this.apiHash = apiHash; this.opts = opts;
+      this.session = { save: () => 'SESSION-SECRET-XYZ' };
+      this.handlers = [];
+      this.destroyed = false;
+      FakeClient.last = this;
+    }
+    async start(p) {
+      this.phone = typeof p.phoneNumber === 'string' ? p.phoneNumber : '';
+      for (;;) {
+        const code = await p.phoneCode(true);
+        if (code === '11111') return this._pw(p);
+        if (await p.onError(Object.assign(new Error('x'), { errorMessage: 'PHONE_CODE_INVALID' }))) throw new Error('AUTH_USER_CANCEL');
+      }
+    }
+    async _pw(p) {
+      const pw = await p.password('hint');
+      if (pw !== 'pw-ok') throw new Error('bad pw');
+    }
+    async connect() {}
+    async checkAuthorization() { return this.sessionIn === 'SESSION-SECRET-XYZ'; }
+    async getMe() { return { username: 'tts_tester' }; }
+    async getEntity(name) { this.entityAsked = name; return { id: 777n }; }
+    addEventHandler(fn, ev) { this.handlers.push({ fn, ev }); }
+    async sendMessage(to, { message }) {
+      if (message.includes('флуд') && floodOnce++ === 0) throw Object.assign(new Error('flood'), { errorMessage: 'FLOOD_WAIT_0', seconds: 0 });
+      sent.push({ to, message });
+      setTimeout(() => {
+        const msg = message.includes('отказ')
+          ? { senderId: 777n, isPrivate: true, message: 'Оформите подписку' }
+          : { senderId: 777n, isPrivate: true, voice: {}, document: { mimeType: 'audio/ogg' } };
+        for (const h of this.handlers) h.fn({ message: msg, isPrivate: true });
+        // чужое сообщение в тот же момент не должно сбить ожидание
+        for (const h of this.handlers) h.fn({ message: { senderId: 5n, voice: {} }, isPrivate: true });
+      }, 5);
+    }
+    async downloadMedia() { return Buffer.concat([Buffer.from('OggS', 'latin1'), Buffer.alloc(64)]); }
+    async invoke() { this.loggedOut = true; }
+    async destroy() { this.destroyed = true; }
+  }
+  let gramLoads = 0;
+  const fakeGram = async () => {
+    gramLoads += 1;
+    return {
+      TelegramClient: FakeClient,
+      StringSession: class { constructor(v) { this.value = v; } },
+      NewMessage: class { constructor(o) { this.opts = o; } },
+      Logger: class { constructor(l) { this.level = l; } },
+      Api: { auth: { LogOut: class {} } },
+    };
+  };
+  const pushes = [];
+  const said = [];
+  const settingsRt = { ttsSilero: tts.ttsSileroDefaults() };
+  const rt = new tts.TtsSilero({
+    settings: settingsRt,
+    overlay: { push: (p) => pushes.push(p) },
+    log: () => {},
+    say: async (bid, text) => { said.push({ bid, text }); },
+    dataDir: ttsDir,
+    root: ttsRoot,
+    loadGram: fakeGram,
+  });
+  await step('TTS выключено: чат не трогает GramJS', rt.handleChat({ chatter_user_login: 'vasya', message: { text: 'привет' } }));
+  ok('TTS выключено по умолчанию: сообщение чата не грузит GramJS и не встаёт в очередь',
+    gramLoads === 0 && rt.queue.length === 0 && rt.status().enabled === false && rt.status().connected === false);
+  rt.apply();
+  ok('TTS apply() при выключенной фиче: подключения нет', gramLoads === 0 && rt.connecting === false);
+
+  const badStart = await step('TTS вход: кривая форма', rt.loginStart({ apiId: 'x', apiHash: 'y', phone: 'z' }));
+  ok('TTS вход: кривая форма отклоняется до GramJS', badStart.ok === false && gramLoads === 0);
+  const ls = await step('TTS вход: старт', rt.loginStart({ apiId: '12345', apiHash: 'ab'.repeat(16), phone: '+7 999 123-45-67' }));
+  ok('TTS вход: старт → шаг «code», телефон нормализован, клиент без сессии',
+    ls.ok === true && ls.status.login?.step === 'code' && FakeClient.last.phone === '+79991234567' && FakeClient.last.sessionIn === '' && FakeClient.last.apiId === 12345);
+  const lc1 = await step('TTS вход: неверный код', rt.loginCode('22222'));
+  ok('TTS вход: неверный код → снова «code» с понятной ошибкой',
+    lc1.ok === true && lc1.status.login?.step === 'code' && /неверный/i.test(lc1.status.login?.error ?? ''));
+  const lpEarly = await step('TTS вход: пароль не вовремя', rt.loginPassword('pw-ok'));
+  ok('TTS вход: пароль, когда ждём код, — отказ', lpEarly.ok === false);
+  const lc2 = await step('TTS вход: верный код', rt.loginCode('11111'));
+  ok('TTS вход: верный код → шаг «password» (2FA)', lc2.ok === true && lc2.status.login?.step === 'password');
+  const lp = await step('TTS вход: пароль', rt.loginPassword('pw-ok'));
+  ok('TTS вход: пароль → подключено как @ник; фича выключена — сессия сохранена, соединение закрыто',
+    lp.ok === true && lp.status.login === null && lp.status.account === '@tts_tester' && lp.status.sessionSaved === true && lp.status.connected === false);
+  const secretsFile = path.join(ttsDir, 'tts-silero.json');
+  const sec = JSON.parse(fs.readFileSync(secretsFile, 'utf8'));
+  ok('TTS секреты: api_id/api_hash/сессия — в data/tts-silero.json',
+    sec.session === 'SESSION-SECRET-XYZ' && sec.apiHash === 'ab'.repeat(16) && sec.apiId === '12345');
+  const stJson = JSON.stringify(rt.status());
+  ok('TTS статус для панели: ни сессии, ни api_hash, ни api_id, ни телефона',
+    !stJson.includes('SESSION-SECRET') && !stJson.includes('ab'.repeat(16)) && !stJson.includes('12345') && !stJson.includes('9991234567'));
+  ok('TTS тест без GramJS в node_modules — честный отказ', rt.test().ok === false && /не установлен/.test(rt.test().error));
+
+  // «установка» подменённым spawn: проверяем команду и одну установку за раз
+  const spawnCalls = [];
+  rt.spawnFn = (cmd, args, opts) => {
+    spawnCalls.push({ cmd, args, opts });
+    const p = new EventEmitter();
+    p.stdout = new EventEmitter();
+    p.stderr = new EventEmitter();
+    setTimeout(() => {
+      fs.mkdirSync(path.join(ttsRoot, 'node_modules', 'telegram'), { recursive: true });
+      fs.writeFileSync(path.join(ttsRoot, 'node_modules', 'telegram', 'package.json'), JSON.stringify({ name: 'telegram', version: '2.26.22' }));
+      p.emit('close', 0);
+    }, 20);
+    return p;
+  };
+  const inst1 = rt.startInstall();
+  const inst2 = rt.startInstall();
+  ok('TTS установка: одна за раз, cwd — корень бота, аргументы — константа',
+    inst1.ok === true && inst2.ok === false && spawnCalls.length === 1 && spawnCalls[0].opts.cwd === ttsRoot
+    && JSON.stringify(spawnCalls[0].args) === JSON.stringify([...tts.TTS_NPM_ARGS]) && rt.status().installing === true);
+  await step('TTS установка: ждём close', new Promise((r) => setTimeout(r, 80)));
+  ok('TTS установка: после успеха — установлен, версия видна, ошибки нет',
+    rt.status().installing === false && rt.status().installed === true && rt.status().version === '2.26.22' && rt.status().installError === null);
+  ok('TTS тест при выключенной фиче — просит включить', /выключена/.test(rt.test().error ?? ''));
+
+  // включаем: apply() подключает сохранённую сессию
+  settingsRt.ttsSilero.enabled = true;
+  rt.apply();
+  await step('TTS подключение сохранённой сессией', (async () => { for (let i = 0; i < 50 && !rt.connected; i++) await new Promise((r) => setTimeout(r, 10)); })());
+  ok('TTS включено: переподключение сохранённой сессией, бот найден по нику',
+    rt.connected === true && FakeClient.last.sessionIn === 'SESSION-SECRET-XYZ' && FakeClient.last.entityAsked === 'silero_voice_bot' && rt.botId === '777');
+
+  // !voice → ответ в чат, без озвучки
+  await step('TTS !voice set', rt.handleChat({ chatter_user_login: 'vasya', chatter_user_id: '42', broadcaster_user_id: 'b1', message: { text: '!голос set geralt' } }, { botUserId: '99' }));
+  ok('TTS !voice в чате: голос сохранён в data/, ответ ушёл в тот же канал, синтеза нет',
+    said.length === 1 && said[0].bid === 'b1' && /@vasya .*geralt/.test(said[0].text) && sent.length === 0
+    && JSON.parse(fs.readFileSync(path.join(ttsDir, 'tts-voices.json'), 'utf8')).vasya === 'geralt');
+  await step('TTS сообщение бота', rt.handleChat({ chatter_user_login: 'mybot', chatter_user_id: '99', message: { text: 'спасибо за фоллоу' } }, { botUserId: '99' }));
+  ok('TTS: сообщения самого бота не озвучиваются', rt.queue.length === 0 && sent.length === 0);
+
+  // сообщение → Silero → аудио → /tts
+  await step('TTS сообщение зрителя', rt.handleChat({ chatter_user_login: 'vasya', chatter_user_id: '42', message: { text: 'привет 2 hello' } }, { botUserId: '99' }));
+  await step('TTS ждём синтез', (async () => { for (let i = 0; i < 100 && (rt.working || !pushes.length); i++) await new Promise((r) => setTimeout(r, 10)); })());
+  ok('TTS конвейер: голос зрителя + текст ушли боту-синтезатору',
+    sent.length === 1 && sent[0].to === 'silero_voice_bot' && sent[0].message === 'geralt привет два');
+  const pushed = pushes[0] ?? {};
+  const audioId = String(pushed.url ?? '').replace('/tts/audio/', '');
+  ok('TTS конвейер: аудио сохранено в data/tts-cache и отправлено на /tts (kind tts, громкость 0.7)',
+    pushed.kind === 'tts' && tts.isValidTtsAudioId(audioId) && pushed.volume === 0.7
+    && rt.audioPath(audioId) === path.join(ttsDir, 'tts-cache', audioId) && rt.lastResult?.ok === true);
+  ok('TTS аудио-путь: обход каталога и чужие имена → null',
+    rt.audioPath('../tts-silero.json') === null && rt.audioPath('..') === null && rt.audioPath('1700000000000-abcdef12.ogg') === null);
+
+  // отказ текстом, FloodWait с повтором, «▶ Тест»
+  rt.enqueue('bandit отказ');
+  await step('TTS отказ текстом', (async () => { for (let i = 0; i < 100 && (rt.working || rt.queue.length); i++) await new Promise((r) => setTimeout(r, 10)); })());
+  ok('TTS: бот ответил текстом — честная ошибка, звук не отправлен',
+    rt.lastResult?.ok === false && /текстом/.test(rt.lastResult.text) && pushes.length === 1);
+  rt.enqueue('bandit флуд');
+  await step('TTS FloodWait', (async () => { for (let i = 0; i < 300 && (rt.working || rt.queue.length); i++) await new Promise((r) => setTimeout(r, 10)); })(), 10_000);
+  ok('TTS FloodWait: подождали и повторили один раз — запрос ушёл, звук пришёл',
+    floodOnce === 2 && sent.at(-1).message === 'bandit флуд' && pushes.length === 2 && rt.lastResult?.ok === true);
+  const tr = rt.test();
+  await step('TTS тест-кнопка', (async () => { for (let i = 0; i < 100 && (rt.working || rt.queue.length); i++) await new Promise((r) => setTimeout(r, 10)); })());
+  ok('TTS «▶ Тест»: фраза голосом по умолчанию через весь конвейер, событие помечено test',
+    tr.ok === true && /^bandit проверка связи/i.test(sent.at(-1).message) && pushes.at(-1).test === true);
+
+  // ожидание ответа: таймаут без ответа → null
+  const waitNull = await step('TTS таймаут ответа', rt._awaitResponse(30));
+  ok('TTS: нет ответа бота за таймаут → null, ожидание снято', waitNull === null && rt.waiter === null);
+
+  // HTTP: /tts, /tts/audio/<id>, /api/tts/status
+  const { createHttpServer } = await import('../src/server.js');
+  const srv = createHttpServer({ app: { port: 0, ttsSilero: rt } });
+  await step('TTS http listen', new Promise((r) => srv.listen(0, '127.0.0.1', r)));
+  const portT = srv.address().port;
+  const getT = (p) => new Promise((resolve, reject) => {
+    http.get({ host: '127.0.0.1', port: portT, path: p }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => resolve({ status: res.statusCode, type: res.headers['content-type'], body: Buffer.concat(chunks) }));
+    }).on('error', reject);
+  });
+  const rPage = await step('TTS GET /tts', getT('/tts'));
+  const rAudio = await step('TTS GET аудио', getT(`/tts/audio/${audioId}`));
+  const rTrav = await step('TTS GET обход', getT('/tts/audio/..%2F..%2Fsettings.json'));
+  const rTrav2 = await step('TTS GET обход 2', getT('/tts/audio/../tts-silero.json'));
+  const rStat = await step('TTS GET статус', getT('/api/tts/status'));
+  srv.close();
+  ok('TTS http: /tts отдаёт страницу озвучки', rPage.status === 200 && /text\/html/.test(rPage.type) && rPage.body.toString().includes("ev.kind === 'tts'"));
+  ok('TTS http: /tts/audio/<id> отдаёт файл с audio/ogg', rAudio.status === 200 && rAudio.type === 'audio/ogg' && rAudio.body.subarray(0, 4).toString('latin1') === 'OggS');
+  ok('TTS http: обход каталога → 404', rTrav.status === 404 && rTrav2.status === 404);
+  const statBody = rStat.body.toString();
+  ok('TTS http: /api/tts/status — факты без секретов',
+    rStat.status === 200 && JSON.parse(statBody).connected === true && !statBody.includes('SESSION-SECRET') && !statBody.includes('ab'.repeat(16)));
+
+  // выход: сессия завершается и стирается
+  const lo = await step('TTS выход', rt.logout());
+  ok('TTS выход: LogOut в Telegram, соединение закрыто, data/tts-silero.json удалён',
+    lo.ok === true && FakeClient.last.loggedOut === true && FakeClient.last.destroyed === true && !fs.existsSync(secretsFile) && rt.status().sessionSaved === false);
+  await rt.stop();
+
+  // проводка: index.js / server.js / панель / страница /tts / package.json
+  const idxT = fs.readFileSync(new URL('../src/index.js', import.meta.url), 'utf8');
+  ok('TTS проводка index.js: чат → ttsSilero.handleChat через void+catch, мердж секции, apply, stop',
+    idxT.includes('void ttsSilero.handleChat(event, { botUserId: auth.tokens?.userId }).catch(')
+    && idxT.includes('mergeTtsSilero(settings.ttsSilero ??= {}, patch.ttsSilero, warnings)')
+    && idxT.includes('ttsSilero.apply();') && idxT.includes('await ttsSilero.stop()'));
+  ok('TTS проводка index.js: GramJS не импортируется статически (только динамический import в tts-silero.js)',
+    !/from 'telegram/.test(idxT) && !/from 'telegram/.test(fs.readFileSync(new URL('../src/bot/tts-silero.js', import.meta.url), 'utf8')));
+  const srvT = fs.readFileSync(new URL('../src/server.js', import.meta.url), 'utf8');
+  ok('TTS проводка server.js: /tts в STATIC + эндпоинты установки/входа/выхода/теста',
+    srvT.includes("'/tts': { file: 'tts.html'")
+    && ['/api/tts/status', '/api/tts/install', '/api/tts/login/start', '/api/tts/login/code', '/api/tts/login/password', '/api/tts/logout', '/api/tts/test'].every((r) => srvT.includes(`'${r}'`)));
+  const htmlT = fs.readFileSync(new URL('../src/public/index.html', import.meta.url), 'utf8');
+  ok('TTS панель: подвкладка «🗣 TTS» и её блок',
+    htmlT.includes('data-subtab="settings-tts">🗣 TTS</button>') && htmlT.includes('id="sub-settings-tts" class="hidden"'));
+  ok('TTS панель: честные предупреждения — не основной аккаунт, подписка Silero, риски на пользователе, автоматизация аккаунта',
+    htmlT.includes('Лучше НЕ использовать свой основной аккаунт Telegram') && htmlT.includes('активная подписка')
+    && htmlT.includes('Все риски — на тебе') && htmlT.includes('автоматизацию пользовательского аккаунта Telegram'));
+  ok('TTS панель: установка, вход (код/2FA), настройки, «▶ Тест», ссылка /tts',
+    ['tts-install', 'tts-login-start', 'tts-code-send', 'tts-password-send', 'tts-logout', 'tts-save', 'tts-test', 'tts-embed-url', 'tts-embed-copy'].every((id) => htmlT.includes(`id="${id}"`)));
+  const appT = fs.readFileSync(new URL('../src/public/app.js', import.meta.url), 'utf8');
+  ok('TTS панель app.js: эндпоинты и сохранение только своей секции',
+    appT.includes("api('/api/tts/install'") && appT.includes("api('/api/tts/login/start'") && appT.includes('`/api/tts/login/${kind}`')
+    && appT.includes("api('/api/tts/test'") && appT.includes('ttsSilero: {') && appT.includes("`${location.origin}/tts`"));
+  const pageT = fs.readFileSync(new URL('../src/public/tts.html', import.meta.url), 'utf8');
+  const pageScripts = [...pageT.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
+  let pageParses = pageScripts.length === 1;
+  try { for (const sc of pageScripts) new Function(sc); } catch { pageParses = false; }
+  ok('TTS страница /tts: инлайн-скрипт синтаксически цел', pageParses);
+  ok('TTS страница /tts: реконнект как у /chat (connectFeed/scheduleFeed) и строго по одному звуку',
+    pageT.includes('function connectFeed()') && pageT.includes('function scheduleFeed()') && pageT.includes("new EventSource('/overlay/feed')")
+    && pageT.includes('if (ttsPlaying) return;') && pageT.includes('audio.onended = finish'));
+  const ttsUrlOkSrc = pageT.match(/function ttsUrlOk\(url\) \{[\s\S]*?\n\}/);
+  const ttsUrlOk = ttsUrlOkSrc ? new Function(`${ttsUrlOkSrc[0]}; return ttsUrlOk;`)() : null;
+  ok('TTS страница /tts: играет только свои /tts/audio/<id> (чужие URL — мимо)',
+    ttsUrlOk && ttsUrlOk(`/tts/audio/${audioId}`) && !ttsUrlOk('https://evil.example/a.mp3') && !ttsUrlOk('/tts/audio/../x.ogg') && !ttsUrlOk(null));
+  const pkgT = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  ok('TTS: package.json без зависимостей — GramJS остаётся необязательным',
+    !pkgT.dependencies && !pkgT.optionalDependencies);
+}
+
 // ---- selfcheck watchdog-а (№8): лёгкий — читаем свой исходник, 20 минут не ждём ----
 {
   const src = fs.readFileSync(new URL(import.meta.url), 'utf8');
