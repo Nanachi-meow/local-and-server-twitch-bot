@@ -3640,8 +3640,8 @@ ok('obs: ошибка переключения подсказывает дост
     const domMap = ovSrc.match(/const OV_WIDGET_DOM = \{([\s\S]*?)\};/)?.[1] ?? '';
     const ids = [...domMap.matchAll(/'([a-z-]+)'/g)].map((m) => m[1]).filter((id) => id !== 'wod-widget');
     const hideLine = ovSrc.match(/hideCss\.textContent = '([^']+)'/)?.[1] ?? '';
-    ok('/wod: скрыты все 7 чужих контейнеров OV_WIDGET_DOM, карточка слова дня и плашка связи — нет',
-      ids.length === 7 && ids.every((id) => hideLine.includes(`#${id}`))
+    ok('/wod: скрыты все 9 чужих контейнеров OV_WIDGET_DOM (с чатом и плеером), карточка слова дня и плашка связи — нет',
+      ids.length === 9 && ids.every((id) => hideLine.includes(`#${id}`))
       && !hideLine.includes('#wod-widget') && !hideLine.includes('#conn')
       && hideLine.includes('display: none !important'));
     ok('/wod: в разделе «📖 Слово дня» панели — ссылка встраивания (поле + Скопировать + Открыть) с origin панели',
@@ -3684,7 +3684,9 @@ ok('obs: ошибка переключения подсказывает дост
         return { els, box, document, renders };
       };
       const run = (env) => new Function('document', 'OV_WIDGET_DOM', 'ovApplyFit', 'dtRenderScene', 'wodRenderScene', 'whRenderScene', 'location',
-        `let ovLayout = null; const ovLayoutOn = () => Boolean(ovLayout) && location.pathname === '/overlay'; return (${ovSrc.match(reApply)[0]})`)(
+        `let ovLayout = null; const ovLayoutOn = () => Boolean(ovLayout) && location.pathname === '/overlay';
+         const OV_FRAME_SRC = {}; const ovFrameSync = () => {}; const ovExternalSync = () => {};
+         return (${ovSrc.match(reApply)[0]})`)(
         env.document,
         { alerts: 'stage', eventFeed: 'events', wheel: 'wheel-widget', wod: 'wod-widget', donatimer: 'donatimer-widget', so: 'so-widget', donateAlerts: 'da-widget', nowPlaying: 'sr-now' },
         () => {}, () => env.renders.push('dt'), () => env.renders.push('wod'), () => env.renders.push('wh'), { pathname: '/dtimer' });
@@ -3771,20 +3773,22 @@ ok('obs: ошибка переключения подсказывает дост
 
     // ---- дефолт-генератор: чистая функция из CSS-констант overlay.html ----
     const def = overlayLayoutDefaults(null);
-    ok('раскладка: дефолт — канва 1920×1080, ровно 8 объектов каноническим порядком',
-      def.canvas.w === 1920 && def.canvas.h === 1080 && OVERLAY_LAYOUT_WIDGETS.length === 8
+    ok('раскладка: дефолт — канва 1920×1080, ровно 10 объектов каноническим порядком (8 виджетов + чат + плеер)',
+      def.canvas.w === 1920 && def.canvas.h === 1080 && OVERLAY_LAYOUT_WIDGETS.length === 10
       && JSON.stringify(def.objects.map((o) => o.id)) === JSON.stringify(OVERLAY_LAYOUT_WIDGETS));
     const ovById = (list, id) => list.find((o) => o.id === id);
     ok('раскладка: дефолт-позиции — фактические CSS-факты (events top:16 right:16 → 1484,16; dt по центру сверху → 720,60; sr-now right:24 top:84 → 1536,84)',
-      ovById(def.objects, 'alerts').x === 0 && ovById(def.objects, 'alerts').w === 1920 && ovById(def.objects, 'alerts').h === 1080
+      ovById(def.objects, 'alerts').x === 40 && ovById(def.objects, 'alerts').w === 1840 && ovById(def.objects, 'alerts').h === 1000
       && ovById(def.objects, 'eventFeed').x === 1484 && ovById(def.objects, 'eventFeed').y === 16 && ovById(def.objects, 'eventFeed').w === 420
       && ovById(def.objects, 'donatimer').x === 720 && ovById(def.objects, 'donatimer').y === 60
       && ovById(def.objects, 'donatimer').w === 480 && ovById(def.objects, 'donatimer').h === 170
       && ovById(def.objects, 'wod').x === 1456 && ovById(def.objects, 'wod').y === 24 && ovById(def.objects, 'wod').w === 440
       && ovById(def.objects, 'nowPlaying').x === 1536 && ovById(def.objects, 'nowPlaying').y === 84);
-    ok('раскладка: дефолтные z — факты CSS (wheel 45, donatimer 40, donateAlerts 46), все не скрыты; коробка рулетки — от её wheel.overlay (960,284,⌀400 → 760,84)',
+    ok('раскладка: дефолтные z — факты CSS (wheel 45, donatimer 40, donateAlerts 46); прежние 8 на оверлее, новые чат/плеер — нет (выключены из коробки); коробка рулетки — от её wheel.overlay (960,284,⌀400 → 760,84)',
       ovById(def.objects, 'wheel').z === 45 && ovById(def.objects, 'donatimer').z === 40
-      && ovById(def.objects, 'donateAlerts').z === 46 && def.objects.every((o) => o.hidden === false)
+      && ovById(def.objects, 'donateAlerts').z === 46
+      && def.objects.filter((o) => !['chat', 'music'].includes(o.id)).every((o) => o.hidden === false)
+      && ovById(def.objects, 'chat').hidden === true && ovById(def.objects, 'music').hidden === true
       && ovById(overlayLayoutDefaults({ x: 960, y: 284, size: 400 }).objects, 'wheel').x === 760
       && ovById(overlayLayoutDefaults({ x: 960, y: 284, size: 400 }).objects, 'wheel').y === 84);
 
@@ -3803,7 +3807,7 @@ ok('obs: ошибка переключения подсказывает дост
     const mgCanvas = {};
     mergeOverlayLayout(mgCanvas, { canvas: { w: 'мусор', h: 'мусор' } });
     ok('раскладка merge: мусорная канва → дефолт 1920×1080, объекты уже при первом патче есть (миграция дефолтами)',
-      mgCanvas.canvas.w === 1920 && mgCanvas.canvas.h === 1080 && mgCanvas.objects.length === 8);
+      mgCanvas.canvas.w === 1920 && mgCanvas.canvas.h === 1080 && mgCanvas.objects.length === 10);
     mergeOverlayLayout(mgCanvas, { canvas: { w: 100, h: 5000 } });
     mergeOverlayLayout(mgCanvas, { canvas: { w: 2560, h: 1440 } });
     ok('раскладка merge: анти-дурак клампит 100×5000 в 640×2160; легальные 2560×1440 проходят ровно, соседние объекты не тронуты',
@@ -3821,11 +3825,11 @@ ok('obs: ошибка переключения подсказывает дост
       thinKept
       && ovById(mgThin.objects, 'wheel').x === 760 && ovById(mgThin.objects, 'wheel').y === 84
       && ovById(mgThin.objects, 'wod').x === 1430 && ovById(mgThin.objects, 'alerts').w === 1580
-      && ovById(mgThin.objects, 'alerts').h === 1020 && mgThin.objects.length === 8);
+      && ovById(mgThin.objects, 'alerts').h === 1000 && mgThin.objects.length === 10);
     const mgFresh = {};
     mergeOverlayLayout(mgFresh, { canvas: { w: 1280, h: 720 } }, { wheel: { x: 960, y: 284, size: 400 } });
-    ok('раскладка merge: пустой секции патч канвы даёт 8 дефолт-объектов, рулетка — из живого ctx.wheel',
-      mgFresh.objects.length === 8 && ovById(mgFresh.objects, 'wheel').x === 760 && ovById(mgFresh.objects, 'wheel').y === 84);
+    ok('раскладка merge: пустой секции патч канвы даёт 10 дефолт-объектов, рулетка — из живого ctx.wheel',
+      mgFresh.objects.length === 10 && ovById(mgFresh.objects, 'wheel').x === 760 && ovById(mgFresh.objects, 'wheel').y === 84);
 
     // ---- merge: координатные клампы (канва ±150), фильтр чужих id, boolean-скрытие ----
     const mgJunk = { canvas: { w: 1920, h: 1080 }, objects: [{ id: 'nowPlaying', x: 100, y: 200, w: 300, h: 40, z: 3, hidden: false }] };
@@ -3836,13 +3840,13 @@ ok('obs: ошибка переключения подсказывает дост
     const npJ = ovById(mgJunk.objects, 'nowPlaying');
     ok('раскладка merge: координаты клампятся в канву ±150 (x→−150, y→1230), размер в [20..+300], z в 0..99, скрытие boolean',
       npJ.x === -150 && npJ.y === 1230 && npJ.w === 360 && npJ.h === 20 && npJ.z === 99 && npJ.hidden === true
-      && mgJunk.objects.length === 8 && !mgJunk.objects.some((o) => o.id === 'чужой-ключ'));
+      && mgJunk.objects.length === 10 && !mgJunk.objects.some((o) => o.id === 'чужой-ключ'));
 
     // ---- merge: полный PUT + рождение секции, переживает рестарт ----
     const mgFull = {};
     mergeOverlayLayout(mgFull, { canvas: { w: 1920, h: 1080 }, objects: OVERLAY_LAYOUT_WIDGETS.map((id, i) => ({ id, x: 10, y: 20, w: 30, h: 40, z: 7, hidden: i === 0 })) });
-    ok('раскладка merge: полный PUT — все 8 пишутся, ключи объекта ровно {id,x,y,w,h,z,hidden}, одна скрытая',
-      mgFull.objects.length === 8 && mgFull.objects.every((o) => o.x === 10 && o.y === 20 && o.w === 30 && o.h === 40 && o.z === 7)
+    ok('раскладка merge: полный PUT — все 10 пишутся, ключи объекта ровно {id,x,y,w,h,z,hidden}, одна скрытая',
+      mgFull.objects.length === 10 && mgFull.objects.every((o) => o.x === 10 && o.y === 20 && o.w === 30 && o.h === 40 && o.z === 7)
       && mgFull.objects.filter((o) => o.hidden).length === 1
       && mgFull.objects.every((o) => JSON.stringify(Object.keys(o)) === JSON.stringify(['id', 'x', 'y', 'w', 'h', 'z', 'hidden'])));
     ok('раскладка: loadSettings НЕ создаёт секцию сама (легаси у всех, сейвы чужих секций не активируют); после первого сейва переживает рестарт, чужие секции целы',
@@ -3851,8 +3855,73 @@ ok('obs: ошибка переключения подсказывает дост
         const ovWorld = loadSettings();
         mergeOverlayLayout(ovWorld.overlayLayout ??= {}, { canvas: { w: 1920, h: 1080 } }, { wheel: ovWorld.wheel?.overlay });
         saveJson(SETTINGS_FILE, ovWorld); // первый «💾 Сохранить раскладку»
-        return loadSettings().overlayLayout?.objects?.length === 8 && typeof loadSettings().so?.template === 'string';
+        return loadSettings().overlayLayout?.objects?.length === 10 && typeof loadSettings().so?.template === 'string';
       })());
+
+    // ---- 🌐 внешние виджеты по ссылке + чат/плеер внутри оверлея ----
+    {
+      const { overlayExternalUrl, OVERLAY_EXTERNAL_MAX } = await import('../src/bot/settings-merge.js');
+      ok('внешние: ссылка — только http(s) или свой путь «/…»; javascript:/data:/«//чужой» отбрасываются',
+        overlayExternalUrl('https://streamlabs.com/alert-box/v3/abc') === 'https://streamlabs.com/alert-box/v3/abc'
+        && overlayExternalUrl(' /chat ') === '/chat' && overlayExternalUrl('javascript:alert(1)') === ''
+        && overlayExternalUrl('data:text/html,x') === '' && overlayExternalUrl('//evil.example') === ''
+        && overlayExternalUrl('file:///C:/x') === '' && overlayExternalUrl('') === '');
+      const mgExt = {};
+      mergeOverlayLayout(mgExt, { external: [
+        { id: 'ext-a1', url: 'https://a.example/w', label: 'донаты', x: 10, y: 20, w: 300, h: 200, z: 3, hidden: false },
+        { id: 'ext-bad', url: 'javascript:alert(1)' }, { id: 'не-тот', url: 'https://b.example' },
+        { id: 'ext-a1', url: 'https://dup.example' },
+      ] });
+      ok('внешние: merge берёт валидные, режет мусор и дубли id, ключи объекта ровно {id,url,label,x,y,w,h,z,hidden}',
+        mgExt.external.length === 1 && mgExt.external[0].url === 'https://a.example/w' && mgExt.external[0].label === 'донаты'
+        && JSON.stringify(Object.keys(mgExt.external[0])) === JSON.stringify(['id', 'url', 'label', 'x', 'y', 'w', 'h', 'z', 'hidden']));
+      mergeOverlayLayout(mgExt, { canvas: { w: 1920, h: 1080 } });
+      ok('внешние: патч без поля external список не трогает (галка карточки/канва не сносят внешние)', mgExt.external.length === 1);
+      mergeOverlayLayout(mgExt, { external: Array.from({ length: 20 }, (_, i) => ({ id: `ext-n${i}`, url: 'https://c.example' })) });
+      ok('внешние: потолок 12 штук; пустой список = удалить все',
+        mgExt.external.length === OVERLAY_EXTERNAL_MAX && OVERLAY_EXTERNAL_MAX === 12
+        && (mergeOverlayLayout(mgExt, { external: [] }), mgExt.external.length === 0));
+      const panelSrcX = fs.readFileSync(new URL('../src/public/app.js', import.meta.url), 'utf8');
+      const reExtUrl = /function ovExtUrl\(v\) \{[\s\S]*?\n\}/;
+      const ovExtUrl = reExtUrl.test(panelSrcX) ? new Function(`return (${panelSrcX.match(reExtUrl)[0]})`)() : null;
+      ok('внешние: панельная проверка ссылки — двойник серверной (те же ответы на фикстурах)',
+        ovExtUrl !== null && ['https://x.example/a?b=1', '/music', 'javascript:x', '//e.example', 'ftp://x', ' http://y.example '].every((u) => ovExtUrl(u) === overlayExternalUrl(u)));
+      const rePayload = /function ovPayload\(canvas, all\) \{[\s\S]*?\n\}/;
+      const ovPayload = rePayload.test(panelSrcX) ? new Function(`return (${panelSrcX.match(rePayload)[0]})`)() : null;
+      const pl = ovPayload?.({ w: 1920, h: 1080 }, [
+        { id: 'chat', type: 'widget', x: 1.4, y: 2, w: 400, h: 600, z: 3, hidden: true },
+        { id: 'ext-q', type: 'ext', url: 'https://q.example', label: 'q', x: 5, y: 6, w: 7, h: 8, z: 1, hidden: false },
+      ]);
+      ok('галки/сейв: черновик → секция — встроенные в objects (скрытые помнят место), внешние в external',
+        pl && pl.objects.length === 1 && pl.objects[0].id === 'chat' && pl.objects[0].hidden === true && pl.objects[0].x === 1
+        && pl.external.length === 1 && pl.external[0].url === 'https://q.example' && !('type' in pl.external[0]));
+      ok('галки: карточка строится из черновика (ovAll), снятый уходит в stash и пропадает из редактора, сохраняется только hidden этого объекта',
+        panelSrcX.includes('function owRender()') && panelSrcX.includes('function owToggleDraft(id, show)')
+        && panelSrcX.includes('ovEd.stash.push(inObj);') && panelSrcX.includes('target.hidden = !show;')
+        && panelSrcX.includes('await putSettings({ overlayLayout: ovPayload(saved.canvas, saved.objects) });')
+        && !panelSrcX.includes('OW_HANDLERS'));
+      // overlay.html: iframe-коробки на фейковом DOM
+      const ovSrcF = fs.readFileSync(new URL('../src/public/overlay.html', import.meta.url), 'utf8');
+      const reFrame = /function ovFrameSync\(el, src, show\) \{[\s\S]*?\n  \}/;
+      ok('чат/плеер: ovFrameSync извлекается', reFrame.test(ovSrcF));
+      if (reFrame.test(ovSrcF)) {
+        let made = 0;
+        const document = { createElement: () => { made++; const f = { attrs: {}, setAttribute(k, v) { this.attrs[k] = v; }, getAttribute(k) { return this.attrs[k] ?? null; }, remove() { box.kids = box.kids.filter((x) => x !== f); } }; return f; } };
+        const box = { kids: [], style: {}, querySelector() { return this.kids[0] ?? null; }, appendChild(f) { this.kids.push(f); } };
+        const sync = new Function('document', `return (${ovSrcF.match(reFrame)[0]})`)(document);
+        sync(box, '/chat', true); sync(box, '/chat', true); // минутная перечитка — тот же адрес
+        const kept = made === 1 && box.kids.length === 1 && box.style.display === 'block' && !box.kids[0].attrs.sandbox;
+        sync(box, '/chat', false);
+        const gone = box.kids.length === 0 && box.style.display === 'none';
+        sync(box, 'https://ext.example/w', true);
+        ok('чат/плеер: iframe рождается при показе, повтор с тем же адресом не перезагружает, скрытие убирает целиком (плеер не играет впустую); внешний — в песочнице',
+          kept && gone && box.kids[0].attrs.sandbox === 'allow-scripts allow-same-origin' && box.kids[0].attrs.allow === 'autoplay');
+      }
+      ok('чат/плеер: на странице коробки #ov-chat/#ov-music, адреса /chat и /music, без раскладки — выключены, внешние живут в канве',
+        ovSrcF.includes('<div id="ov-chat" class="ov-frame"></div>') && ovSrcF.includes("const OV_FRAME_SRC = { chat: '/chat', music: '/music' };")
+        && ovSrcF.includes("ovFrameSync(document.getElementById('ov-music'), OV_FRAME_SRC.music, false);")
+        && ovSrcF.includes('ovExternalSync(ovLayout.external, box);'));
+    }
 
     // ---- overlay.html: формулы масштабирования + SSE-подхват + гейтинг позиций ----
     const ovSrc = fs.readFileSync(new URL('../src/public/overlay.html', import.meta.url), 'utf8');
@@ -3895,7 +3964,7 @@ ok('obs: ошибка переключения подсказывает дост
     ok('раскладка-редактор: сцена EditorEngine (stage/чипсы/пропсы), копипаст заглушен, zMax 99, движок допатчен (зона-функция, zMax дефолт 30 прежний), дефолт-кнопка пересевает черновик',
       panelOvSrc.includes("stage: $('#ov-stage')") && panelOvSrc.includes("chips: $('#ov-objects')")
       && panelOvSrc.includes("props: $('#ov-props')") && panelOvSrc.includes('copyable: false')
-      && panelOvSrc.includes('zMax: 99') && panelOvSrc.includes('ovEd.objects.push(...n.objects)')
+      && panelOvSrc.includes('zMax: 99') && panelOvSrc.includes('ovSplit([...n.objects, ...ext])')
       && panelOvSrc.includes('ov-layout-save') && panelOvSrc.includes('ov-layout-reset')
       && engineOvSrc.includes("typeof zoneRaw === 'function'") && engineOvSrc.includes('cfg.zMax ?? 30'));
 

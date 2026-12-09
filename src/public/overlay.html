@@ -136,6 +136,9 @@
   #donatimer-widget .dt-obj-image { background-size: 100% 100%; background-position: center; }
   /* 💰 алерт доната: сцена 1920×1080, играют по одному (очередь капом 5) */
   #da-widget { position: fixed; inset: 0; pointer-events: none; opacity: 0; z-index: 46; }
+  /* чат/плеер/внешние виджеты по ссылке — страницы в iframe внутри раскладки */
+  .ov-frame { position: fixed; display: none; pointer-events: none; }
+  .ov-frame iframe { width: 100%; height: 100%; border: 0; background: transparent; display: block; }
   #da-widget .da-obj { position: absolute; box-sizing: border-box; }
   #da-widget .da-obj-text {
     color: #fff; font-weight: 700; white-space: pre-wrap; overflow: hidden;
@@ -154,6 +157,10 @@
   <div id="events" hidden></div>
   <div id="donatimer-widget"></div>
   <div id="da-widget"></div>
+  <!-- 💬 чат / 🎵 плеер внутри общего оверлея: только с раскладкой и галкой «на оверлее»,
+       iframe рождается при показе и умирает при скрытии (плеер не играет впустую) -->
+  <div id="ov-chat" class="ov-frame"></div>
+  <div id="ov-music" class="ov-frame"></div>
   <div id="conn">…</div>
 <script src="/sr-player.js"></script>
 <script>
@@ -183,7 +190,7 @@
   const SOLO_WOD = location.pathname === '/wod';
   if (SOLO_WOD) {
     const hideCss = document.createElement('style');
-    hideCss.textContent = '#stage, #sr-now, #events, #donatimer-widget, #da-widget, #so-widget, #wheel-widget { display: none !important; }';
+    hideCss.textContent = '#stage, #sr-now, #events, #donatimer-widget, #da-widget, #so-widget, #wheel-widget, #ov-chat, #ov-music { display: none !important; }';
     document.head.appendChild(hideCss);
   }
 
@@ -237,7 +244,58 @@
   const OV_WIDGET_DOM = {
     alerts: 'stage', eventFeed: 'events', wheel: 'wheel-widget', wod: 'wod-widget',
     donatimer: 'donatimer-widget', so: 'so-widget', donateAlerts: 'da-widget', nowPlaying: 'sr-now',
+    chat: 'ov-chat', music: 'ov-music',
   };
+
+  // страницы-виджеты внутри раскладки: свой адрес у чата/плеера
+  const OV_FRAME_SRC = { chat: '/chat', music: '/music' };
+
+  /** Держать iframe в коробке: show=true — вставить (или оставить, если адрес тот
+   *  же: минутная перечитка не перезагружает чат/плеер), false — убрать целиком. */
+  function ovFrameSync(el, src, show) {
+    if (!el) return;
+    const cur = el.querySelector('iframe');
+    if (!show) {
+      if (cur) cur.remove();
+      el.style.display = 'none';
+      return;
+    }
+    if (!cur || cur.getAttribute('src') !== src) {
+      cur?.remove();
+      const f = document.createElement('iframe');
+      f.setAttribute('src', src);
+      f.setAttribute('allow', 'autoplay');
+      f.setAttribute('scrolling', 'no');
+      // внешний сайт — в песочнице: свои скрипты да, навигация страницы оверлея нет
+      if (!src.startsWith('/')) f.setAttribute('sandbox', 'allow-scripts allow-same-origin');
+      el.appendChild(f);
+    }
+    el.style.display = 'block';
+  }
+
+  /** Внешние виджеты по ссылке (overlayLayout.external): коробки ov-ext-<id> в канве. */
+  function ovExternalSync(list, box) {
+    const want = new Map((box && Array.isArray(list) ? list : []).filter((o) => o && !o.hidden && o.url).map((o) => [`ov-ext-${o.id}`, o]));
+    for (const el of [...document.querySelectorAll('.ov-ext')]) {
+      if (!want.has(el.id)) el.remove();
+    }
+    for (const [domId, o] of want) {
+      let el = document.getElementById(domId);
+      if (!el) {
+        el = document.createElement('div');
+        el.id = domId;
+        el.className = 'ov-frame ov-ext';
+        box.appendChild(el);
+      }
+      el.style.position = 'absolute';
+      el.style.left = `${Math.round(Number(o.x) || 0)}px`;
+      el.style.top = `${Math.round(Number(o.y) || 0)}px`;
+      el.style.width = `${Math.max(20, Math.round(Number(o.w) || 640))}px`;
+      el.style.height = `${Math.max(20, Math.round(Number(o.h) || 360))}px`;
+      el.style.zIndex = String(Math.max(0, Math.round(Number(o.z) || 0)) * 10);
+      ovFrameSync(el, String(o.url), true);
+    }
+  }
 
   function ovApplyFit() {
     const box = document.getElementById('ov-canvas');
@@ -260,6 +318,10 @@
       // /dtimer таймер раз в минуту моргал — loadCfg (каждые 60с) стирал тут
       // left/top/width/height, которые таймер/колесо/слово дня ставят себе сами,
       // и виджет до следующего тика прыгал в угол. Без обёртки снимать нечего.
+      // чат/плеер/внешние живут только в раскладке: без неё их нет
+      ovFrameSync(document.getElementById('ov-chat'), OV_FRAME_SRC.chat, false);
+      ovFrameSync(document.getElementById('ov-music'), OV_FRAME_SRC.music, false);
+      ovExternalSync([], null);
       if (box) {
         for (const id of Object.values(OV_WIDGET_DOM)) {
           const el = document.getElementById(id);
@@ -309,7 +371,13 @@
       // остаётся место декору колеса (его картинки встают под/над колесом, см. whDecorRender)
       el.style.zIndex = String(Math.max(0, Math.round(Number(o.z) || 0)) * 10);
       el.style.display = o.hidden === true ? 'none' : '';
+      if (OV_FRAME_SRC[o.id]) ovFrameSync(el, OV_FRAME_SRC[o.id], o.hidden !== true);
     }
+    // объекта чата/плеера нет в старой сохранёнке — значит, на оверлее их нет
+    for (const id of Object.keys(OV_FRAME_SRC)) {
+      if (!ovLayout.objects.some((o) => o?.id === id)) ovFrameSync(document.getElementById(OV_WIDGET_DOM[id]), OV_FRAME_SRC[id], false);
+    }
+    ovExternalSync(ovLayout.external, box);
     try { whDecorRender(); } catch {} // декор колеса берёт слой колеса — пересчитать
   }
 

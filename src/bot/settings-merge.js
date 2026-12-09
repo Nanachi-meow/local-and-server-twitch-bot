@@ -125,7 +125,20 @@ export function mergeSongs(cur, a, ctx = {}, warnings = []) {
  * Канва: клампы 640×360…3840×2160. Координаты объектов — в px канвы, разумные
  * границы канвы +150 (чуть за краем — можно, чтобы виджет выглядывал).
  */
-export const OVERLAY_LAYOUT_WIDGETS = ['alerts', 'eventFeed', 'wheel', 'wod', 'donatimer', 'so', 'donateAlerts', 'nowPlaying'];
+export const OVERLAY_LAYOUT_WIDGETS = ['alerts', 'eventFeed', 'wheel', 'wod', 'donatimer', 'so', 'donateAlerts', 'nowPlaying', 'chat', 'music'];
+/** Внешние виджеты по ссылке (settings.overlayLayout.external): потолок штук и длины. */
+export const OVERLAY_EXTERNAL_MAX = 12;
+
+/** Ссылка внешнего виджета: только http(s) или свой путь «/…» (страницы бота).
+ *  Остальное (javascript:, data:, file:…) — пустая строка = не принято. */
+export function overlayExternalUrl(v) {
+  const s = String(v ?? '').trim().slice(0, 600);
+  if (/^\/(?!\/)[^\s]*$/.test(s)) return s;
+  try {
+    const u = new URL(s);
+    return (u.protocol === 'http:' || u.protocol === 'https:') ? u.href : '';
+  } catch { return ''; }
+}
 
 /** Дефолтная раскладка — чистая функция из CSS-констант overlay.html.
  *  wheelOverlay — живые настройки wheel.overlay (центр x/y + диаметр): коробка
@@ -140,8 +153,9 @@ export function overlayLayoutDefaults(wheelOverlay) {
   return {
     canvas: { w: 1920, h: 1080 },
     objects: [
-      // 🔔 алерты: #stage — fixed inset:0 (flex-колонка сверху по центру)
-      { id: 'alerts', x: 0, y: 0, w: 1920, h: 1080, z: 10, hidden: false },
+      // 🔔 алерты: #stage (flex-колонка сверху по центру); стартовая область — с
+      // отступом 40 от краёв канвы (запрос хозяйки: ничего не рождается во всё окно)
+      { id: 'alerts', x: 40, y: 40, w: 1840, h: 1000, z: 10, hidden: false },
       // 📜 список событий: #events — top:16 right:16, max-width 420
       { id: 'eventFeed', x: num(1920 - 16 - 420, 1484), y: 16, w: 420, h: 160, z: 20, hidden: false },
       // 🎰 рулетка: #wheel-widget — из wheel.overlay (центр − size/2); CSS z-index:45
@@ -151,11 +165,15 @@ export function overlayLayoutDefaults(wheelOverlay) {
       // ⏱ таймер донатона: карточка 480×170 по центру сверху (top:60); CSS z-index:40
       { id: 'donatimer', x: num((1920 - 480) / 2, 720), y: 60, w: 480, h: 170, z: 40, hidden: false },
       // 📣 шатаут: #so-widget — fixed inset:0 (сцена плашки)
-      { id: 'so', x: 0, y: 0, w: 1920, h: 1080, z: 5, hidden: false },
+      { id: 'so', x: 40, y: 40, w: 1840, h: 1000, z: 5, hidden: false },
       // 💰 алерты донатов: #da-widget — fixed inset:0 (сцена 1920×1080); CSS z-index:46
-      { id: 'donateAlerts', x: 0, y: 0, w: 1920, h: 1080, z: 46, hidden: false },
+      { id: 'donateAlerts', x: 40, y: 40, w: 1840, h: 1000, z: 46, hidden: false },
       // 🎵 «сейчас играет»: #sr-now — right:24 top:84 (номинальная коробка 360×40)
       { id: 'nowPlaying', x: num(1920 - 24 - 360, 1536), y: 84, w: 360, h: 40, z: 15, hidden: false },
+      // 💬 чат (страница /chat внутри оверлея) и 🎵 плеер (/music, со звуком) — новые,
+      // по умолчанию НЕ на оверлее (галка в карточке); стартовый размер — свой, с отступом
+      { id: 'chat', x: 1480, y: 260, w: 400, h: 600, z: 50, hidden: true },
+      { id: 'music', x: 40, y: 640, w: 640, h: 360, z: 51, hidden: true },
     ],
   };
 }
@@ -188,9 +206,28 @@ export function mergeOverlayLayout(cur, a, ctx = {}) {
       w: num(src.w, 20, cur.canvas.w + 300, defaults.get(id).w),
       h: num(src.h, 20, cur.canvas.h + 300, defaults.get(id).h),
       z: num(src.z, 0, 99, defaults.get(id).z),
-      hidden: Boolean(src.hidden), // скрытие на раскладке ХРАНИТСЯ, но галки в редакторе нет (без второй правды)
+      hidden: Boolean(src.hidden), // «есть ли на общем оверлее» — галка карточки (сам виджет не выключается)
     };
   });
+  // 🌐 внешние виджеты по ссылке: список целиком приходит в патче (редактор шлёт
+  // всё) — нет поля в патче = список не трогаем; битая ссылка = объект отброшен
+  if (Array.isArray(a.external)) {
+    const seen = new Set();
+    cur.external = a.external.filter(Boolean).map((o) => {
+      const id = String(o.id ?? '');
+      const url = overlayExternalUrl(o.url);
+      if (!/^ext-[a-z0-9]{1,24}$/.test(id) || !url || seen.has(id)) return null;
+      seen.add(id);
+      return {
+        id, url, label: String(o.label ?? '').trim().slice(0, 60),
+        x: cLim(o.x, cur.canvas.w, 40), y: cLim(o.y, cur.canvas.h, 40),
+        w: num(o.w, 20, cur.canvas.w + 300, 640), h: num(o.h, 20, cur.canvas.h + 300, 360),
+        z: num(o.z, 0, 99, 60), hidden: Boolean(o.hidden),
+      };
+    }).filter(Boolean).slice(0, OVERLAY_EXTERNAL_MAX);
+  } else {
+    cur.external ??= [];
+  }
 }
 
 /** 📣 автошатауты: нормализация списка людей. Потолок 50 снят (было slice(0,50));
