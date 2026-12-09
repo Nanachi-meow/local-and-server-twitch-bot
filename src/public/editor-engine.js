@@ -42,6 +42,34 @@
 window.EditorEngine = (() => {
   const SNAP = 14; // зона магнита, px сцены
 
+  /** Индексы объектов снизу вверх — тем же правилом, что рисуют сцена и оверлеи
+   *  (сортировка по z, при равных z — порядок массива). */
+  function layerOrder(objects) {
+    return objects.map((o, i) => ({ z: o?.z ?? 0, i })).sort((a, b) => a.z - b.z || a.i - b.i).map((x) => x.i);
+  }
+
+  /**
+   * Перераздача слоёв после перетаскивания (чистая, selftest гоняет фикстурами).
+   * zs — текущие z по индексам объектов, order — индексы в новом порядке СНИЗУ
+   * ВВЕРХ. Берём те же значения z, что уже были (диапазон и «чужие» CSS-слои
+   * оверлея не съезжают), раздаём их по новому порядку и делаем строго
+   * возрастающими (равные z иначе решал бы порядок массива — перетаскивание
+   * «не срабатывало» бы). Потолок zMax: упёрлись — прижимаем сверху вниз;
+   * не влезло и так — честные 0..n-1.
+   */
+  function restack(zs, order, zMax = 30) {
+    const vals = order.map((i) => Math.max(0, Math.round(Number(zs[i]) || 0))).sort((a, b) => a - b);
+    for (let j = 1; j < vals.length; j++) vals[j] = Math.max(vals[j], vals[j - 1] + 1);
+    if (vals.length && vals[vals.length - 1] > zMax) {
+      vals[vals.length - 1] = zMax;
+      for (let j = vals.length - 2; j >= 0; j--) vals[j] = Math.min(vals[j], vals[j + 1] - 1);
+      if (vals[0] < 0) for (let j = 0; j < vals.length; j++) vals[j] = j;
+    }
+    const out = zs.slice();
+    order.forEach((i, j) => { out[i] = vals[j]; });
+    return out;
+  }
+
   function create(cfg) {
     const stage = cfg.stage;
     if (!stage) throw new Error('EditorEngine: нет stage');
@@ -386,12 +414,59 @@ window.EditorEngine = (() => {
       const t = typeOf(o);
       return `${t?.label ?? o.type}${o.type === 'image' && o.image ? ` · ${o.image}` : ''}`;
     }
+    // чипсы = список слоёв: слева — верхний (как список источников в OBS),
+    // перетаскивание чипа меняет слой (restack перераздаёт z, ▲▼ остались для точечного)
     function renderChips() {
       if (!chipsEl) return;
-      chipsEl.innerHTML = objects.map((o, i) =>
-        `<span class="chip${selSet.has(i) ? ' sel' : ''}" data-i="${i}">${chipLabel(o)}</span>`
+      chipsEl.innerHTML = layerOrder(objects).reverse().map((i) =>
+        `<span class="chip${selSet.has(i) ? ' sel' : ''}" data-i="${i}" draggable="true" title="перетащи, чтобы поменять слой: левее — выше">${chipLabel(objects[i])}</span>`
       ).join('') || '<span class="hint">объектов нет</span>';
     }
+    let dragFrom = -1;
+    function clearDropMarks() {
+      for (const c of chipsEl.querySelectorAll('.ee-drop-before, .ee-drop-after')) c.classList.remove('ee-drop-before', 'ee-drop-after');
+    }
+    chipsEl?.addEventListener('dragstart', (e) => {
+      const chip = e.target.closest?.('.chip[data-i]');
+      if (!chip) return;
+      dragFrom = Number(chip.dataset.i);
+      chip.classList.add('ee-dragging');
+      try { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', String(dragFrom)); } catch {}
+    });
+    chipsEl?.addEventListener('dragover', (e) => {
+      if (dragFrom < 0) return;
+      const chip = e.target.closest?.('.chip[data-i]');
+      e.preventDefault();
+      clearDropMarks();
+      if (!chip || Number(chip.dataset.i) === dragFrom) return;
+      const r = chip.getBoundingClientRect();
+      chip.classList.add(e.clientX < r.left + r.width / 2 ? 'ee-drop-before' : 'ee-drop-after');
+    });
+    chipsEl?.addEventListener('dragleave', (e) => { if (!chipsEl.contains(e.relatedTarget)) clearDropMarks(); });
+    chipsEl?.addEventListener('dragend', () => {
+      dragFrom = -1;
+      clearDropMarks();
+      for (const c of chipsEl.querySelectorAll('.ee-dragging')) c.classList.remove('ee-dragging');
+    });
+    chipsEl?.addEventListener('drop', (e) => {
+      if (dragFrom < 0) return;
+      e.preventDefault();
+      const chip = e.target.closest?.('.chip[data-i]');
+      const from = dragFrom;
+      dragFrom = -1;
+      clearDropMarks();
+      if (!chip || Number(chip.dataset.i) === from) { renderChips(); return; }
+      const r = chip.getBoundingClientRect();
+      const before = e.clientX < r.left + r.width / 2;
+      // порядок на экране: сверху вниз (слева направо); переставляем и раздаём z снизу вверх
+      const shown = layerOrder(objects).reverse().filter((i) => i !== from);
+      const at = shown.indexOf(Number(chip.dataset.i)) + (before ? 0 : 1);
+      shown.splice(at, 0, from);
+      const zs = restack(objects.map((o) => o.z), shown.slice().reverse(), zMax);
+      push();
+      objects.forEach((o, i) => { o.z = zs[i]; });
+      changed(); render(); renderProps();
+    });
     // точечное обновление подписи выделенных чипов — без пересборки Props (фокус жив;
     // паттерн dtChipText/wodChipText из app.js)
     function refreshChipText() {
@@ -423,7 +498,7 @@ window.EditorEngine = (() => {
       renderChips();
       if (!propsEl) return;
       if (!selSet.size) {
-        propsEl.innerHTML = '<p class="hint">Клик — выделить объект · shift+клик — несколько · потяни по пустому месту — рамка, как на рабочем столе.<br>Хоткеи: <b>ctrl+z</b> отменить · <b>ctrl+y</b> вернуть · <b>ctrl+c/x/v</b> копировать/вырезать/вставить.</p>' + (cfg.propsHint || '');
+        propsEl.innerHTML = '<p class="hint">Клик — выделить объект · shift+клик — несколько · потяни по пустому месту — рамка, как на рабочем столе.<br>Слои: кнопки объектов идут сверху вниз (левее — выше), <b>перетащи кнопку</b>, чтобы поменять слой.<br>Хоткеи: <b>ctrl+z</b> отменить · <b>ctrl+y</b> вернуть · <b>ctrl+c/x/v</b> копировать/вырезать/вставить.</p>' + (cfg.propsHint || '');
         return;
       }
       if (selSet.size > 1) {
@@ -560,5 +635,5 @@ window.EditorEngine = (() => {
     return api;
   }
 
-  return { create };
+  return { create, restack, layerOrder };
 })();

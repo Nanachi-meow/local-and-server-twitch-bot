@@ -797,3 +797,9 @@ code, .copy {
 /* текущий трек — первой строкой очереди с пометкой */
 .sg-now-row td { background: rgba(147, 51, 234, .16); }
 .sg-now-row td:first-child { color: #c084fc; font-weight: 800; }
+
+/* EditorEngine: чипсы-слои перетаскиваются (левее — выше) */
+.chip[draggable="true"] { cursor: grab; }
+.chip.ee-dragging { opacity: .45; }
+.chip.ee-drop-before { box-shadow: -3px 0 0 var(--accent); }
+.chip.ee-drop-after { box-shadow: 3px 0 0 var(--accent); }

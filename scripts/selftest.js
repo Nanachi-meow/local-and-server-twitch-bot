@@ -3898,6 +3898,26 @@ ok('obs: ошибка переключения подсказывает дост
       && panelOvSrc.includes('zMax: 99') && panelOvSrc.includes('ovEd.objects.push(...n.objects)')
       && panelOvSrc.includes('ov-layout-save') && panelOvSrc.includes('ov-layout-reset')
       && engineOvSrc.includes("typeof zoneRaw === 'function'") && engineOvSrc.includes('cfg.zMax ?? 30'));
+
+    // ---- слои перетаскиванием чипсов (запрос хозяйки: «почему слой кнопками, а не перетаскиванием») ----
+    {
+      const win = {};
+      new Function('window', engineOvSrc)(win);
+      const { restack, layerOrder } = win.EditorEngine;
+      const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+      ok('слои: layerOrder — снизу вверх по z, равные z — по порядку массива (как рисуют сцена и оверлеи)',
+        eq(layerOrder([{ z: 3 }, { z: 1 }, { z: 3 }, {}]), [3, 1, 0, 2]));
+      ok('слои: restack раздаёт прежние значения z по новому порядку (поднять нижний наверх)',
+        eq(restack([1, 3, 4], [1, 2, 0], 30), [4, 1, 3]));
+      ok('слои: restack делает z строго возрастающими — равные z больше не «глотают» перетаскивание',
+        eq(restack([1, 1, 1], [2, 0, 1], 30), [2, 3, 1]));
+      ok('слои: restack уважает потолок zMax (прижим сверху), не влезло — честные 0..n-1',
+        eq(restack([30, 30, 30], [0, 1, 2], 30), [28, 29, 30]) && eq(restack([5, 5, 5], [0, 1, 2], 1), [0, 1, 2]));
+      ok('слои: чипсы идут сверху вниз, draggable, drop пишет историю (ctrl+z) и шлёт onChange; ▲▼ на месте',
+        engineOvSrc.includes('layerOrder(objects).reverse().map((i) =>') && engineOvSrc.includes('draggable="true"')
+        && /addEventListener\('drop'[\s\S]*?push\(\);[\s\S]*?changed\(\); render\(\); renderProps\(\);/.test(engineOvSrc)
+        && engineOvSrc.includes('ee-zup') && engineOvSrc.includes('return { create, restack, layerOrder };'));
+    }
     ok('раскладка-панель: один details «🗂 Общий оверлей» (свёрнут по умолчанию) — карточка виджетов + редактор, порядок вкладки цел, канва-селект и кнопка-подсказка про F5 в OBS',
       /<details class="guide-box" id="ov-common-box">/.test(idxOvSrc)
       && idxOvSrc.includes('🗂 Общий оверлей')
