@@ -3650,6 +3650,9 @@ ok('obs: ошибка переключения подсказывает дост
       && idxHtml.includes('id="wod-embed-copy"') && idxHtml.includes('id="wod-embed-open"')
       && appSrc.includes("$('#wod-embed-url').value = `${location.origin}/wod`;")
       && appSrc.includes("$('#wod-embed-open').href = `${location.origin}/wod`;"));
+    ok('оверлей: неудачная перечитка настроек (fetch упал) не снимает раскладку — виджеты не прыгают туда-обратно',
+      ovSrc.includes('if (st !== null) applyOverlayLayout(st.overlayLayout);')
+      && !ovSrc.includes('applyOverlayLayout(st?.overlayLayout)'));
     const reSoloK = /function wodSoloK\(winW, winH\) \{[\s\S]*?\n  \}/;
     ok('/wod: масштаб вписывания извлекается и подключён (на /wod без отступа, ресайз перерисовывает)',
       reSoloK.test(ovSrc)
@@ -3866,7 +3869,7 @@ ok('obs: ошибка переключения подсказывает дост
       && ovInnerK(true, 1280, undefined) === 1280 / 1920
       && ovInnerK(true, 1920, 777) === 1);
     ok('раскладка: страница слушает ovlayout-пуш (SSE), применяет секцию в loadCfg, скрывает inline-display, гейтит самопозиционирование dt/рулетки/слова дня',
-      ovSrc.includes("ev.kind === 'ovlayout'") && ovSrc.includes('applyOverlayLayout(st?.overlayLayout)')
+      ovSrc.includes("ev.kind === 'ovlayout'") && ovSrc.includes('if (st !== null) applyOverlayLayout(st.overlayLayout);')
       && ovSrc.includes("el.style.display = o.hidden === true ? 'none' : ''")
       && (ovSrc.match(/if \(!ovLayoutOn\(\)\) \{/g) ?? []).length >= 3
       && ovSrc.includes("return Boolean(ovLayout) && location.pathname === '/overlay'"));

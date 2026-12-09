@@ -201,7 +201,9 @@
     }
     applyEventListCfg();
     soRenderScene();
-    applyOverlayLayout(st?.overlayLayout);
+    // перечитка не удалась (бот моргнул, fetch упал) — раскладку НЕ снимаем: иначе
+    // виджеты на минуту съезжают в легаси-позиции и возвращаются на следующей удаче
+    if (st !== null) applyOverlayLayout(st.overlayLayout);
   }
   setInterval(loadCfg, 60_000);
 
