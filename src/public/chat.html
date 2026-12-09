@@ -410,6 +410,17 @@ async function loadCfg() {
 }
 loadCfg();
 setInterval(loadCfg, 30_000);
+// /chat?demo=1 — превью для редактора раскладки в панели: пара тестовых сообщений
+// (ev.test — показываются и при выключенном виджете); живая лента работает как обычно
+if (new URLSearchParams(location.search).get('demo') === '1') {
+  const demo = [
+    { user: 'ТестовыйЗритель', login: 'test_viewer', color: '#8b5cf6', role: 'viewer', text: 'привет! это пример сообщения 👋' },
+    { user: 'ТестовыйМодер', login: 'test_mod', color: '#10b981', role: 'mod', text: 'так выглядит модератор' },
+    { user: 'ТестовыйСаб', login: 'test_sub', color: '#ec4899', role: 'vip', sub: true, text: 'а длинное сообщение переносится на несколько строк и всё равно влезает в окно чата' },
+  ];
+  const fire = () => { for (const d of demo) onChatEvent({ kind: 'chat', test: true, parts: [{ type: 'text', text: d.text }], ...d }); };
+  setTimeout(fire, 600);
+}
 // OBS-источник растянули/сузили без перезагрузки страницы: ширина колонки
 // пересчитывается сразу от нового окна, а не ждёт ближайший loadCfg (30с)
 window.addEventListener('resize', () => applyCfg(cfg));

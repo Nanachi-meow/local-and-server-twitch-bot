@@ -820,3 +820,17 @@ code, .copy {
 .ov-widget-mock.sel { overflow: visible; background: rgba(139, 92, 246, .32); }
 .chip[data-i] { cursor: pointer; }
 .chip[data-i].sel { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 28%, var(--card2)); color: var(--text); font-weight: 600; }
+
+/* 👁 живое превью общего оверлея под рамками редактора: сама страница
+   /overlay?preview=1 в iframe (канва в родных px, scale до ширины сцены) */
+.ov-stage-wrap {
+  position: relative; border-radius: 12px; overflow: hidden;
+  background: repeating-conic-gradient(rgba(255,255,255,.05) 0% 25%, rgba(0,0,0,.25) 0% 50%) 0 0 / 24px 24px;
+}
+.ov-preview-frame { position: absolute; left: 0; top: 0; border: 0; transform-origin: 0 0; pointer-events: none; background: transparent; }
+#ov-stage.ov-live { background: transparent; }
+#ov-stage.ov-live .ov-widget-mock {
+  background: transparent; border: 1px dashed rgba(255, 255, 255, .55);
+  align-items: flex-start; justify-content: flex-start; padding: 2px 6px; font-size: 11px;
+}
+#ov-stage.ov-live .ov-widget-mock.sel { background: rgba(139, 92, 246, .14); }

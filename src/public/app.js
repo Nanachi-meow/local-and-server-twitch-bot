@@ -2105,6 +2105,49 @@ function ovExtUrl(v) {
   } catch { return ''; }
 }
 
+// ---------------- 👁 живое превью под рамками редактора ----------------
+// Под сценой — сама страница /overlay?preview=1 (iframe): виджеты с примерами,
+// без звука и живой ленты. Черновик раскладки летит туда postMessage'ем при
+// каждом изменении (тот же формат, что у сейва), так что рамка и виджет под ней
+// двигаются вместе. Грузится только при открытом редакторе.
+(() => {
+  const stage = $('#ov-stage');
+  if (!stage) return;
+  const wrap = document.createElement('div');
+  wrap.className = 'ov-stage-wrap';
+  stage.parentNode.insertBefore(wrap, stage);
+  wrap.appendChild(stage);
+  const frame = document.createElement('iframe');
+  frame.className = 'ov-preview-frame';
+  frame.title = 'превью общего оверлея';
+  frame.setAttribute('scrolling', 'no');
+  wrap.insertBefore(frame, stage);
+  let ready = false;
+  let last = '';
+  const on = () => $('#ov-live')?.checked !== false;
+  window.addEventListener('message', (e) => {
+    if (e.origin !== location.origin || e.source !== frame.contentWindow || e.data?.type !== 'ov-preview-ready') return;
+    ready = true;
+    last = '';
+  });
+  setInterval(() => {
+    const live = on() && ovEditorOpen();
+    stage.classList.toggle('ov-live', on());
+    frame.style.display = on() ? '' : 'none';
+    if (!live) return;
+    if (!frame.getAttribute('src')) frame.setAttribute('src', '/overlay?preview=1');
+    frame.style.width = `${ovEd.canvas.w}px`;
+    frame.style.height = `${ovEd.canvas.h}px`;
+    frame.style.transform = `scale(${stage.clientWidth / ovEd.canvas.w})`;
+    if (!ready) return;
+    const layout = ovPayload(ovEd.canvas, ovAll());
+    const j = JSON.stringify(layout);
+    if (j === last) return;
+    last = j;
+    try { frame.contentWindow.postMessage({ type: 'ov-preview', layout }, location.origin); } catch {}
+  }, 200);
+})();
+
 // ---------------- 🎛 Виджеты на оверлее: галка = «есть на общем оверлее» ----------------
 // Запрос хозяйки: галка не выключает виджет, а переключает его присутствие на
 // /overlay. Снятый пропадает из редактора (ovEd.stash), но помнит место/размер.

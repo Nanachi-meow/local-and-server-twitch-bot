@@ -188,12 +188,18 @@
   // /wod — отдельная страница «только слово дня»: все события, кроме wordofday, игнорируются,
   // контейнеры остальных виджетов скрыты целиком (их загрузчики живут, но на экран не попадают)
   const SOLO_WOD = location.pathname === '/wod';
+  // /overlay?preview=1 — живое превью для редактора раскладки в панели: раскладку
+  // присылает панель (postMessage), ленты событий нет (ни звуков, ни озвучки, ни
+  // живых алертов), виджеты показаны с примерами, плеер — заглушкой без звука
+  const PREVIEW = location.pathname === '/overlay' && params.get('preview') === '1';
+  let ovPreviewLayout = null;
   if (SOLO_WOD) {
     const hideCss = document.createElement('style');
     hideCss.textContent = '#stage, #sr-now, #events, #donatimer-widget, #da-widget, #so-widget, #wheel-widget, #ov-chat, #ov-music { display: none !important; }';
     document.head.appendChild(hideCss);
   }
 
+  let ovPreviewSettings = null; // последний срез настроек (превью берёт из него донат-алерт)
   async function loadCfg() {
     let st = null;
     try {
@@ -204,13 +210,17 @@
     } catch {
       // страховка (как в /chat): и конфиг мимо, и лента мёртва (onerror без
       // onopen после него) — бот поднимается, не ждём бэкоффа, коннект сейчас
-      if (st === null && !lastEsOk) connectFeed();
+      if (st === null && !lastEsOk && !PREVIEW) connectFeed();
     }
     applyEventListCfg();
     soRenderScene();
     // перечитка не удалась (бот моргнул, fetch упал) — раскладку НЕ снимаем: иначе
     // виджеты на минуту съезжают в легаси-позиции и возвращаются на следующей удаче
-    if (st !== null) applyOverlayLayout(st.overlayLayout);
+    if (st !== null) {
+      ovPreviewSettings = st;
+      applyOverlayLayout(PREVIEW ? ovPreviewLayout : st.overlayLayout);
+      if (PREVIEW) ovPreviewDemo();
+    }
   }
   setInterval(loadCfg, 60_000);
 
@@ -371,7 +381,10 @@
       // остаётся место декору колеса (его картинки встают под/над колесом, см. whDecorRender)
       el.style.zIndex = String(Math.max(0, Math.round(Number(o.z) || 0)) * 10);
       el.style.display = o.hidden === true ? 'none' : '';
-      if (OV_FRAME_SRC[o.id]) ovFrameSync(el, OV_FRAME_SRC[o.id], o.hidden !== true);
+      if (OV_FRAME_SRC[o.id]) {
+        if (PREVIEW && o.id === 'music') ovPreviewMusic(el, o.hidden !== true); // без звука в панели
+        else ovFrameSync(el, PREVIEW ? `${OV_FRAME_SRC[o.id]}?demo=1` : OV_FRAME_SRC[o.id], o.hidden !== true);
+      }
     }
     // объекта чата/плеера нет в старой сохранёнке — значит, на оверлее их нет
     for (const id of Object.keys(OV_FRAME_SRC)) {
@@ -881,7 +894,7 @@
       dtWidget.classList.remove('on');
       return;
     }
-    const show = dtWidgetVisible(dtCfg, SOLO_TIMER);
+    const show = PREVIEW || dtWidgetVisible(dtCfg, SOLO_TIMER);
     if (dtRenderScene.key !== key || orphan) {
       dtRenderScene.key = key;
       dtWidget.innerHTML = '';
@@ -1042,7 +1055,7 @@
       } catch {}
     };
   }
-  connectFeed(); // старт: первый коннект
+  if (!PREVIEW) connectFeed(); // старт: первый коннект (превью ленту не слушает)
 
   // ---------- рулетка-колесо: оригинальный виджет, наш дизайн ----------
   const whWidget = document.createElement('div');
@@ -1358,7 +1371,7 @@
     wodWidget.style.overflow = 'visible';
     const key = JSON.stringify(wodCfg.objects.map((o) => [o.id, o.type, o.image, o.z]));
     const orphan = wodCfg.objects.some((o) => !wodNodes.get(o.id));
-    const show = wodWidgetVisible(wodCfg, wodEv, SOLO_WOD);
+    const show = PREVIEW || wodWidgetVisible(wodCfg, wodEv, SOLO_WOD);
     if (wodRenderScene.key !== key || orphan) {
       wodRenderScene.key = key;
       wodWidget.innerHTML = '';
@@ -1429,6 +1442,80 @@
     } catch {}
   }
   wodLoad();
+
+  // ---------- превью для редактора раскладки ----------
+  function ovPreviewMusic(el, show) {
+    if (!el) return;
+    el.style.display = show ? 'flex' : 'none';
+    if (show && !el.dataset.stub) {
+      el.dataset.stub = '1';
+      el.style.alignItems = 'center';
+      el.style.justifyContent = 'center';
+      el.style.background = 'rgba(0, 0, 0, .75)';
+      el.style.color = '#fff';
+      el.style.font = '600 28px system-ui, sans-serif';
+      el.textContent = '🎵 плеер музыки (в превью без звука)';
+    }
+  }
+  /** Примеры во всех виджетах — один раз, без звуков/озвучки (чистый DOM). */
+  function ovPreviewDemo() {
+    if (ovPreviewDemo.done) return;
+    ovPreviewDemo.done = true;
+    // 🔔 алерт события — статичная карточка той же разметки
+    const al = document.createElement('div');
+    al.className = 'alert k-follow';
+    al.innerHTML = `<div class="emoji">${EMOJI.follow}</div><div class="text">ТестовыйЗритель<small>${SUBLINE.follow}</small></div>`;
+    document.getElementById('stage').appendChild(al);
+    // 📜 список событий
+    eventsOn = true;
+    document.getElementById('events').hidden = false;
+    for (const ev of [{ kind: 'raid', user: 'ТестовыйРейдер', viewers: 42 }, { kind: 'sub', user: 'ТестовыйСаб' }, { kind: 'follow', user: 'ТестовыйЗритель' }]) eventsPush(ev);
+    // 🎶 плашка «сейчас играет»
+    const np = document.getElementById('sr-now');
+    np.innerHTML = '<span class="sr-icon">🎵</span> Тестовый трек — заказал ТестовыйЗритель';
+    np.classList.remove('hidden');
+    // 📣 шатаут
+    soEv = { text: 'Заходите к ТестовыйДруг — классный стример!', avatar: '', banner: '' };
+    soRenderScene();
+    soWidget.classList.add('on');
+    // 🎰 колесо — статично, без вращения и тиков
+    const demoSectors = ovPreviewDemo.sectors = ['вариант 1', 'вариант 2', 'вариант 3', 'вариант 4', 'вариант 5', 'вариант 6'].map((label, i) => ({ label, weight: 1, color: ['#8b5cf6', '#ec4899', '#f59e0b', '#10b981', '#6366f1', '#ef4444'][i] }));
+    try { whRenderScene(); whWidget.classList.add('on'); whDrawWheel(demoSectors, 0); } catch {}
+    // 📖 слово дня — пример, если слова пока нет
+    if (!wodEv.word) { wodEv = { word: 'пример', count: 3 }; }
+    wodRenderScene();
+    dtRenderScene();
+    ovPreviewDa();
+  }
+  // 💰 донат-алерт — первый алерт из настроек (картинки/текст; видео и звук пропущены);
+  // перерисовывается при каждой раскладке: масштаб сцены зависит от канвы
+  function ovPreviewDa() {
+    const da = (ovPreviewSettings?.donateAlerts?.alerts ?? [])[0];
+    const layout = Array.isArray(da?.layout) && da.layout.length
+      ? da.layout
+      : [{ type: 'text', x: 560, y: 460, w: 800, h: 120, z: 1, text: '💸 {user} — {amount}₽', color: '#ffd9a0', fontSize: 62 }];
+    daWidget.innerHTML = '';
+    for (const o of [...layout].sort((a, b) => (a.z ?? 1) - (b.z ?? 1))) {
+      if (!o || o.visible === false || o.type === 'sound' || o.type === 'video') continue;
+      try { daAppendObject(o, { user: 'ТестовыйДонатер', amount: '500', message: 'привет со стрима!' }, ovK()); } catch {}
+    }
+    daWidget.style.opacity = '1';
+  }
+  if (PREVIEW) {
+    // раскладку шлёт панель (тот же origin) при каждом изменении черновика
+    window.addEventListener('message', (e) => {
+      if (e.origin !== location.origin || e.data?.type !== 'ov-preview') return;
+      ovPreviewLayout = e.data.layout ?? null;
+      applyOverlayLayout(ovPreviewLayout);
+      ovPreviewDemo();
+      dtRenderScene();
+      wodRenderScene();
+      soRenderScene();
+      ovPreviewDa();
+      try { whRenderScene(); whDrawWheel(ovPreviewDemo.sectors, 0); } catch {}
+    });
+    try { window.parent?.postMessage({ type: 'ov-preview-ready' }, location.origin); } catch {}
+  }
   if (params.get('test')) {
     loadCfg().then(() => setTimeout(() => {
       const testEv = { kind: params.get('test'), channel: 'твой канал', user: 'ТестовыйЗритель', viewers: 42, months: 12, recipient: 'ТестовыйДруг' };

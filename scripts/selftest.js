@@ -3651,7 +3651,7 @@ ok('obs: ошибка переключения подсказывает дост
       && appSrc.includes("$('#wod-embed-url').value = `${location.origin}/wod`;")
       && appSrc.includes("$('#wod-embed-open').href = `${location.origin}/wod`;"));
     ok('оверлей: неудачная перечитка настроек (fetch упал) не снимает раскладку — виджеты не прыгают туда-обратно',
-      ovSrc.includes('if (st !== null) applyOverlayLayout(st.overlayLayout);')
+      /if \(st !== null\) \{[\s\S]{0,80}applyOverlayLayout\(PREVIEW \? ovPreviewLayout : st\.overlayLayout\);/.test(ovSrc)
       && !ovSrc.includes('applyOverlayLayout(st?.overlayLayout)'));
     const reSoloK = /function wodSoloK\(winW, winH\) \{[\s\S]*?\n  \}/;
     ok('/wod: масштаб вписывания извлекается и подключён (на /wod без отступа, ресайз перерисовывает)',
@@ -3712,7 +3712,7 @@ ok('obs: ошибка переключения подсказывает дост
     }
     const reWodVis = /function wodWidgetVisible\(cfg, ev, soloWod\) \{[\s\S]*?\n  \}/;
     ok('/wod: логика «показывать?» извлекается из overlay.html и подключена в рендер, пустой счётчик без «×0»',
-      reWodVis.test(ovSrc) && ovSrc.includes('const show = wodWidgetVisible(wodCfg, wodEv, SOLO_WOD);')
+      reWodVis.test(ovSrc) && ovSrc.includes('const show = PREVIEW || wodWidgetVisible(wodCfg, wodEv, SOLO_WOD);')
       && ovSrc.includes("const countText = wodEv.word ? `×${wodEv.count}` : '';"));
     if (reWodVis.test(ovSrc)) {
       const vis = new Function(`return (${ovSrc.match(reWodVis)[0]})`)();
@@ -3923,6 +3923,31 @@ ok('obs: ошибка переключения подсказывает дост
         && ovSrcF.includes('ovExternalSync(ovLayout.external, box);'));
     }
 
+    // ---- 👁 живое превью раскладки ----
+    {
+      const ovP = fs.readFileSync(new URL('../src/public/overlay.html', import.meta.url), 'utf8');
+      const chatP = fs.readFileSync(new URL('../src/public/chat.html', import.meta.url), 'utf8');
+      const appP = fs.readFileSync(new URL('../src/public/app.js', import.meta.url), 'utf8');
+      ok('превью: /overlay?preview=1 не слушает ленту (ни звуков, ни озвучки, ни живых алертов), реконнект-страховка тоже молчит',
+        ovP.includes("const PREVIEW = location.pathname === '/overlay' && params.get('preview') === '1';")
+        && ovP.includes('if (!PREVIEW) connectFeed();') && ovP.includes('if (st === null && !lastEsOk && !PREVIEW) connectFeed();'));
+      ok('превью: раскладку берёт ТОЛЬКО из postMessage своего origin, минутная перечитка не подменяет её сохранённой',
+        ovP.includes("if (e.origin !== location.origin || e.data?.type !== 'ov-preview') return;")
+        && ovP.includes('applyOverlayLayout(PREVIEW ? ovPreviewLayout : st.overlayLayout);'));
+      ok('превью: примеры без звука — донат-алерт пропускает sound/video, плеер заглушкой (без /music), чат с ?demo=1, таймер/слово дня видны',
+        ovP.includes("o.type === 'sound' || o.type === 'video') continue;")
+        && ovP.includes("if (PREVIEW && o.id === 'music') ovPreviewMusic(el, o.hidden !== true);")
+        && ovP.includes('`${OV_FRAME_SRC[o.id]}?demo=1`')
+        && ovP.includes('const show = PREVIEW || dtWidgetVisible(dtCfg, SOLO_TIMER);')
+        && ovP.includes('const show = PREVIEW || wodWidgetVisible(wodCfg, wodEv, SOLO_WOD);'));
+      ok('превью: /chat?demo=1 подкладывает тестовые сообщения (ev.test), без параметра — как раньше',
+        chatP.includes("if (new URLSearchParams(location.search).get('demo') === '1') {") && chatP.includes("onChatEvent({ kind: 'chat', test: true,"));
+      ok('превью: панель держит iframe под сценой (вне innerHTML движка), шлёт черновик тем же форматом, что сейв, только своему origin и только при открытом редакторе',
+        appP.includes("frame.setAttribute('src', '/overlay?preview=1')") && appP.includes('wrap.insertBefore(frame, stage);')
+        && appP.includes("frame.contentWindow.postMessage({ type: 'ov-preview', layout }, location.origin)")
+        && appP.includes('const live = on() && ovEditorOpen();') && appP.includes('const layout = ovPayload(ovEd.canvas, ovAll());'));
+    }
+
     // ---- overlay.html: формулы масштабирования + SSE-подхват + гейтинг позиций ----
     const ovSrc = fs.readFileSync(new URL('../src/public/overlay.html', import.meta.url), 'utf8');
     const reFc = /function ovFitScale\(canvasW, innerW\) \{[\s\S]*?\n  \}/;
@@ -3938,7 +3963,7 @@ ok('obs: ошибка переключения подсказывает дост
       && ovInnerK(true, 1280, undefined) === 1280 / 1920
       && ovInnerK(true, 1920, 777) === 1);
     ok('раскладка: страница слушает ovlayout-пуш (SSE), применяет секцию в loadCfg, скрывает inline-display, гейтит самопозиционирование dt/рулетки/слова дня',
-      ovSrc.includes("ev.kind === 'ovlayout'") && ovSrc.includes('if (st !== null) applyOverlayLayout(st.overlayLayout);')
+      ovSrc.includes("ev.kind === 'ovlayout'") && ovSrc.includes('applyOverlayLayout(PREVIEW ? ovPreviewLayout : st.overlayLayout);')
       && ovSrc.includes("el.style.display = o.hidden === true ? 'none' : ''")
       && (ovSrc.match(/if \(!ovLayoutOn\(\)\) \{/g) ?? []).length >= 3
       && ovSrc.includes("return Boolean(ovLayout) && location.pathname === '/overlay'"));
@@ -5726,7 +5751,7 @@ ${fence}`;
 
   // песочница: мок EventSource/таймеров/плашки; сработавший таймер исчезает
   const mkFeedSandbox = (src) => {
-    const m = src.match(/const FEED_FIRST_MS[\s\S]*?\n\s*connectFeed\(\); \/\/ старт[^\n]*\n/);
+    const m = src.match(/const FEED_FIRST_MS[\s\S]*?\n\s*(?:if \(!PREVIEW\) )?connectFeed\(\); \/\/ старт[^\n]*\n/);
     if (!m) return null;
     const created = [];        // все экземпляры EventSource (попытки)
     const timers = new Map();  // взведённые таймеры
@@ -5736,11 +5761,11 @@ ${fence}`;
       close() { this.closed = true; }
     }
     const conn = { textContent: '' };
-    const api = new Function('EventSource', 'conn', 'setTimeout', 'clearTimeout',
+    const api = new Function('EventSource', 'conn', 'setTimeout', 'clearTimeout', 'PREVIEW',
       m[0] + '\nreturn { get es() { return es; }, get lastEsOk() { return lastEsOk; }, get feedDelay() { return feedDelay; }, get connectTimer() { return connectTimer; }, feedNextDelay, scheduleFeed, connectFeed };')(
       MockES, conn,
       (fn, ms) => { const id = ++seq; timers.set(id, { fn, ms }); return id; },
-      (id) => timers.delete(id));
+      (id) => timers.delete(id), false);
     const fire = () => { const [id, t] = [...timers.entries()].at(-1); timers.delete(id); t.fn(); };
     const pendingMs = () => [...timers.values()].at(-1)?.ms;
     return { api, created, timers, conn, fire, pendingMs };
@@ -5800,7 +5825,7 @@ ${fence}`;
       && s.includes('let lastEsOk = true;') && s.includes('переподключаюсь')));
   ok('SSE-реконнект: страховка loadCfg — упавший fetch + мёртвый es форсируют коннект сразу (chat: !ok, overlay: st===null), старый голый EventSource удалён',
     chatSrc.includes('if (!ok && !lastEsOk) connectFeed();')
-      && ovSrc.includes('if (st === null && !lastEsOk) connectFeed();')
+      && ovSrc.includes('if (st === null && !lastEsOk && !PREVIEW) connectFeed();')
       && !chatSrc.includes("es.onerror = () => { conn.textContent = 'нет связи с ботом…'; };")
       && !ovSrc.includes("es.onerror = () => { document.getElementById('conn')"));
 }
