@@ -253,20 +253,25 @@
     ovLayout = (cfg && typeof cfg === 'object' && Array.isArray(cfg.objects)) ? cfg : null;
     let box = document.getElementById('ov-canvas');
     if (!ovLayout || !ovLayoutOn()) {
-      // легаси-режим: контейнеры возвращаются из обёртки в body, стили снимаются
+      // легаси-режим: контейнеры возвращаются из обёртки в body, стили снимаются —
+      // ТОЛЬКО на переходе «раскладка → легаси» (обёртка ещё есть). Багрепорт: на
+      // /dtimer таймер раз в минуту моргал — loadCfg (каждые 60с) стирал тут
+      // left/top/width/height, которые таймер/колесо/слово дня ставят себе сами,
+      // и виджет до следующего тика прыгал в угол. Без обёртки снимать нечего.
       if (box) {
         for (const id of Object.values(OV_WIDGET_DOM)) {
           const el = document.getElementById(id);
           if (el && el.parentElement === box) document.body.appendChild(el);
+          if (!el) continue;
+          el.style.position = el.style.left = el.style.top = '';
+          el.style.width = el.style.height = el.style.right = el.style.bottom = '';
+          el.style.maxWidth = el.style.zIndex = el.style.display = '';
         }
         box.remove();
-      }
-      for (const id of Object.values(OV_WIDGET_DOM)) {
-        const el = document.getElementById(id);
-        if (!el) continue;
-        el.style.position = el.style.left = el.style.top = '';
-        el.style.width = el.style.height = el.style.right = el.style.bottom = '';
-        el.style.maxWidth = el.style.zIndex = el.style.display = '';
+        // самопозиционирующиеся виджеты возвращают свои координаты сразу, не ждут тика
+        try { dtRenderScene(); } catch {}
+        try { wodRenderScene(); } catch {}
+        try { whRenderScene(); } catch {}
       }
       return;
     }

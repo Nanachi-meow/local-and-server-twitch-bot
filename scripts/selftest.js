@@ -3656,6 +3656,48 @@ ok('obs: ошибка переключения подсказывает дост
       && ovSrc.includes('const k = SOLO_WOD ? wodSoloK(window.innerWidth, window.innerHeight) : ovK();')
       && ovSrc.includes('const M = SOLO_WOD ? 0 : 24 * k;')
       && ovSrc.includes("if (SOLO_WOD) window.addEventListener('resize', () => wodRenderScene());"));
+    // багрепорт «таймер раз в минуту моргает»: loadCfg (каждые 60с) в легаси-режиме
+    // стирал left/top/width/height самопозиционирующихся виджетов. Гоняем настоящую
+    // applyOverlayLayout на фейковом DOM: без обёртки стили не трогаются; на переходе
+    // «раскладка → легаси» снимаются и виджеты сразу перерисовываются
+    const reApply = /function applyOverlayLayout\(cfg\) \{[\s\S]*?\n  \}/;
+    ok('оверлей: applyOverlayLayout извлекается из overlay.html', reApply.test(ovSrc));
+    if (reApply.test(ovSrc)) {
+      const mkEnv = (withBox) => {
+        const els = {};
+        for (const id of ['stage', 'events', 'wheel-widget', 'wod-widget', 'donatimer-widget', 'so-widget', 'da-widget', 'sr-now']) {
+          els[id] = { id, parentElement: null, style: { left: '700px', top: '60px', width: '480px', height: '170px', transform: 'translateX(-50%)' } };
+        }
+        const body = { appendChild(el) { el.parentElement = body; } };
+        let box = null;
+        if (withBox) {
+          box = { id: 'ov-canvas', style: {}, removed: false, appendChild(el) { el.parentElement = box; }, remove() { this.removed = true; } };
+          for (const el of Object.values(els)) el.parentElement = box;
+        } else {
+          for (const el of Object.values(els)) el.parentElement = body;
+        }
+        const document = { body, getElementById: (id) => (id === 'ov-canvas' ? (box && !box.removed ? box : null) : els[id] ?? null), createElement() { throw new Error('не ждали'); } };
+        const renders = [];
+        return { els, box, document, renders };
+      };
+      const run = (env) => new Function('document', 'OV_WIDGET_DOM', 'ovApplyFit', 'dtRenderScene', 'wodRenderScene', 'whRenderScene', 'location',
+        `let ovLayout = null; const ovLayoutOn = () => Boolean(ovLayout) && location.pathname === '/overlay'; return (${ovSrc.match(reApply)[0]})`)(
+        env.document,
+        { alerts: 'stage', eventFeed: 'events', wheel: 'wheel-widget', wod: 'wod-widget', donatimer: 'donatimer-widget', so: 'so-widget', donateAlerts: 'da-widget', nowPlaying: 'sr-now' },
+        () => {}, () => env.renders.push('dt'), () => env.renders.push('wod'), () => env.renders.push('wh'), { pathname: '/dtimer' });
+      const calm = mkEnv(false);
+      const applyCalm = run(calm);
+      applyCalm(undefined); applyCalm({ objects: [] }); // минутный loadCfg ×2 на /dtimer
+      const dtS = calm.els['donatimer-widget'].style;
+      ok('оверлей: минутный loadCfg в легаси-режиме НЕ стирает координаты таймера (моргание раз в минуту)',
+        dtS.left === '700px' && dtS.top === '60px' && dtS.width === '480px' && dtS.height === '170px' && calm.renders.length === 0);
+      const tr = mkEnv(true);
+      run(tr)(undefined); // раскладку удалили — переход в легаси
+      const trS = tr.els['donatimer-widget'].style;
+      ok('оверлей: переход «раскладка → легаси» снимает стили, возвращает коробки в body и сразу перерисовывает таймер/слово дня/колесо',
+        tr.box.removed && trS.left === '' && trS.width === '' && tr.els['wod-widget'].parentElement === tr.document.body
+        && ['dt', 'wod', 'wh'].every((k) => tr.renders.includes(k)));
+    }
     if (reSoloK.test(ovSrc)) {
       const soloK = new Function(`return (${ovSrc.match(reSoloK)[0]})`)();
       const near = (a, b) => Math.abs(a - b) < 1e-9;
