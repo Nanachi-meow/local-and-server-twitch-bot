@@ -3947,6 +3947,24 @@ ok('obs: ошибка переключения подсказывает дост
         appP.includes("frame.setAttribute('src', '/overlay?preview=1')") && appP.includes('wrap.insertBefore(frame, stage);')
         && appP.includes("frame.contentWindow.postMessage({ type: 'ov-preview', layout }, location.origin)")
         && appP.includes('const live = on() && ovEditorOpen();') && appP.includes('const j = JSON.stringify(ovPayload(ovEd.canvas, ovAll()));'));
+      // запрос: шатаут и донат-алерт масштабируются ВМЕСТЕ с рамкой общего оверлея
+      {
+        const reFit = /function ovSceneFit\(objs, boxW, boxH, k\) \{[\s\S]*?\n  \}/;
+        const fit = reFit.test(ovP) ? new Function(`return (${ovP.match(reFit)[0]})`)() : null;
+        const a = fit && fit([{ x: 560, y: 460, w: 800, h: 120 }], 400, 300, 1);
+        const b = fit && fit([], 400, 300, 0.5);
+        const c = fit && fit([{ x: 0, y: 0, w: 100, h: 100 }, { x: 900, y: 900, w: 10, h: 10, type: 'sound' }, { x: 500, y: 500, w: 10, h: 10, visible: false }], 400, 200, 1);
+        ok('раскладка: ovSceneFit вписывает контур сцены в рамку с пропорцией по центру (800×120 в 400×300 → s=0.5, левый край 0, верх 120); пусто → прежний k; звук/скрытые не в контуре',
+          fit !== null && a.s === 0.5 && a.ox + 560 * a.s === 0 && a.oy + 460 * a.s === 120
+          && b.s === 0.5 && b.ox === 0 && b.oy === 0
+          && c.s === 2 && c.ox === 100 && c.oy === 0);
+        ok('раскладка: донат-алерт и шатаут в рамке считают позицию от вписывания (ovFrameBox → ovSceneFit), вне раскладки — как раньше; превью пересчитывает их в том же кадре',
+          ovP.includes('const f = fb ? ovSceneFit(layout, fb.w, fb.h, k) : { s: k, ox: 0, oy: 0 };')
+          && ovP.includes('div.style.left = `${Math.round(f.ox + (Number(o.x) || 0) * k)}px`;')
+          && ovP.includes('const fit = fb ? ovSceneFit(soCfg.objects, fb.w, fb.h, ovK()) : null;')
+          && ovP.includes("div.style.left = `calc(50% + ${Math.round((o.x - 960) * k)}px)`;")
+          && ovP.includes('try { soRenderScene(); ovPreviewDa(); } catch {}'));
+      }
       // багрепорт: превью отставало от рамки (интервал 200мс) — теперь кадр в кадр
       ok('превью: синк каждый кадр (rAF, без интервала 200мс), быстрый путь — синхронный вызов ovPreviewApply у iframe того же origin',
         appP.includes('requestAnimationFrame(tick);') && !/setInterval\(\(\) => \{\n    const live = on\(\)/.test(appP)

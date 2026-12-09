@@ -2036,7 +2036,7 @@ const ovEngine = EditorEngine.create({
         const w = ovMeta(o);
         const selfSized = OV_SELF_SIZED.has(o.id);
         return `
-          <p class="hint">${w.emoji} <b>${esc(w.label)}</b>${selfSized ? ' — размер коробки живёт в собственном редакторе виджета, здесь — только позиция' : ' — рамка задаёт область виджета: тяни за край или угол (shift на углу — с пропорцией)'}. Убрать с оверлея — галка в карточке «🎛 Виджеты на оверлее».</p>
+          <p class="hint">${w.emoji} <b>${esc(w.label)}</b>${selfSized ? ' — размер коробки живёт в собственном редакторе виджета, здесь — только позиция' : (o.id === 'so' || o.id === 'donateAlerts') ? ' — алерт масштабируется вместе с рамкой: целиком вписывается в неё с сохранением пропорций, по центру. Тяни за край или угол' : ' — рамка задаёт область виджета: тяни за край или угол (shift на углу — с пропорцией)'}. Убрать с оверлея — галка в карточке «🎛 Виджеты на оверлее».</p>
           <label>позиция, px
             <div class="am-sound-row"><span class="hint">x</span><input type="number" id="ovp-x" value="${Math.round(o.x)}" style="width:90px" /><span class="hint">y</span><input type="number" id="ovp-y" value="${Math.round(o.y)}" style="width:90px" /></div>
           </label>

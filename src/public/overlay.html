@@ -219,6 +219,7 @@
     if (st !== null) {
       ovPreviewSettings = st;
       applyOverlayLayout(PREVIEW ? ovPreviewLayout : st.overlayLayout);
+      soRenderScene(); // рамка шатаута могла смениться — сцена вписывается в новую
       if (PREVIEW) ovPreviewDemo();
     }
   }
@@ -233,6 +234,34 @@
   // «только таймер», чужие позиции туда не едут (как у флага hideOnOverlay)
   function ovLayoutOn() {
     return Boolean(ovLayout) && location.pathname === '/overlay';
+  }
+
+  /**
+   * Сцена алерта (шатаут/донат: свои объекты в координатах 1920×1080) → рамка
+   * общего оверлея. Запрос хозяйки: алерт масштабируется ВМЕСТЕ с рамкой — контур
+   * видимых объектов вписывается в рамку целиком, с пропорцией, по центру.
+   * Без раскладки (или виджет не в ней) — как раньше: { s: k, ox: 0, oy: 0 }.
+   * Позиция объекта: left = ox + x·s, размеры/шрифты/рамки — ·s.
+   */
+  function ovSceneFit(objs, boxW, boxH, k) {
+    const list = (Array.isArray(objs) ? objs : []).filter((o) => o && o.visible !== false && o.type !== 'sound');
+    if (!(boxW > 0) || !(boxH > 0) || !list.length) return { s: k, ox: 0, oy: 0 };
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const o of list) {
+      const x = Number(o.x) || 0, y = Number(o.y) || 0;
+      const w = Math.max(4, Number(o.w) || 100), h = Math.max(4, Number(o.h) || 100);
+      x0 = Math.min(x0, x); y0 = Math.min(y0, y);
+      x1 = Math.max(x1, x + w); y1 = Math.max(y1, y + h);
+    }
+    const bw = Math.max(1, x1 - x0), bh = Math.max(1, y1 - y0);
+    const sc = Math.min(boxW / bw, boxH / bh);
+    return { s: sc, ox: (boxW - bw * sc) / 2 - x0 * sc, oy: (boxH - bh * sc) / 2 - y0 * sc };
+  }
+
+  /** Виджет сейчас стоит рамкой в раскладке общего оверлея? → его размер в px канвы. */
+  function ovFrameBox(el) {
+    if (!el || !ovLayoutOn() || el.parentElement?.id !== 'ov-canvas') return null;
+    return { w: el.offsetWidth, h: el.offsetHeight };
   }
 
   // канва → окно: обёртка #ov-canvas транслируется scale(innerW/canvasW)
@@ -576,9 +605,11 @@
     daMedia = [];
     const layout = (Array.isArray(ev.layout) ? [...ev.layout] : [])
       .sort((a, b) => (a.z ?? 1) - (b.z ?? 1));
+    const fb = ovFrameBox(daWidget);
+    const f = fb ? ovSceneFit(layout, fb.w, fb.h, k) : { s: k, ox: 0, oy: 0 };
     for (const o of layout) {
       if (!o || o.visible === false) continue;
-      try { daAppendObject(o, vars, k); } catch { /* битый элемент не должен гасить остальные */ }
+      try { daAppendObject(o, vars, f); } catch { /* битый элемент не должен гасить остальные */ }
     }
     daWidget.style.transition = `opacity ${fade}s ease`;
     requestAnimationFrame(() => { daWidget.style.opacity = '1'; });
@@ -594,11 +625,14 @@
     }, dur);
   }
 
-  function daAppendObject(o, vars, k) {
+  function daAppendObject(o, vars, f) {
+    // f — вписывание сцены (ovSceneFit); старый вызов числом k = без рамки
+    if (typeof f === 'number') f = { s: f, ox: 0, oy: 0 };
+    const k = f.s;
     const div = document.createElement('div');
     div.className = `da-obj da-obj-${o.type}`;
-    div.style.left = `${Math.round((Number(o.x) || 0) * k)}px`;
-    div.style.top = `${Math.round((Number(o.y) || 0) * k)}px`;
+    div.style.left = `${Math.round(f.ox + (Number(o.x) || 0) * k)}px`;
+    div.style.top = `${Math.round(f.oy + (Number(o.y) || 0) * k)}px`;
     div.style.width = `${Math.max(4, Number(o.w) || 100) * k}px`;
     div.style.height = `${Math.max(4, Number(o.h) || 100) * k}px`;
     div.style.zIndex = String(Number(o.z) || 1);
@@ -701,7 +735,9 @@
 
   function soRenderScene() {
     soCfg = soNormalize(soCfg);
-    const k = ovK();
+    const fb = ovFrameBox(soWidget);
+    const fit = fb ? ovSceneFit(soCfg.objects, fb.w, fb.h, ovK()) : null;
+    const k = fit ? fit.s : ovK();
     const key = JSON.stringify(soCfg.objects.map((o) => [o.id, o.type, o.image, o.z]));
     const orphan = soCfg.objects.some((o) => !soNodes.get(o.id));
     if (soRenderScene.key !== key || orphan) {
@@ -722,8 +758,13 @@
     for (const o of soCfg.objects) {
       const div = soNodes.get(o.id);
       if (!div) continue;
-      div.style.left = `calc(50% + ${Math.round((o.x - 960) * k)}px)`;
-      div.style.top = `calc(50% + ${Math.round((o.y - 540) * k)}px)`;
+      if (fit) { // в рамке общего оверлея: сцена вписана в рамку
+        div.style.left = `${Math.round(fit.ox + o.x * k)}px`;
+        div.style.top = `${Math.round(fit.oy + o.y * k)}px`;
+      } else {
+        div.style.left = `calc(50% + ${Math.round((o.x - 960) * k)}px)`;
+        div.style.top = `calc(50% + ${Math.round((o.y - 540) * k)}px)`;
+      }
       div.style.width = `${o.w * k}px`;
       div.style.height = `${o.h * k}px`;
       div.style.zIndex = String(o.z ?? 1);
@@ -1495,9 +1536,11 @@
       ? da.layout
       : [{ type: 'text', x: 560, y: 460, w: 800, h: 120, z: 1, text: '💸 {user} — {amount}₽', color: '#ffd9a0', fontSize: 62 }];
     daWidget.innerHTML = '';
+    const fb = ovFrameBox(daWidget);
+    const f = fb ? ovSceneFit(layout, fb.w, fb.h, ovK()) : { s: ovK(), ox: 0, oy: 0 };
     for (const o of [...layout].sort((a, b) => (a.z ?? 1) - (b.z ?? 1))) {
       if (!o || o.visible === false || o.type === 'sound' || o.type === 'video') continue;
-      try { daAppendObject(o, { user: 'ТестовыйДонатер', amount: '500', message: 'привет со стрима!' }, ovK()); } catch {}
+      try { daAppendObject(o, { user: 'ТестовыйДонатер', amount: '500', message: 'привет со стрима!' }, f); } catch {}
     }
     daWidget.style.opacity = '1';
   }
@@ -1517,6 +1560,8 @@
     const ovPreviewApply = (layout) => {
       ovPreviewLayout = layout ?? null;
       applyOverlayLayout(ovPreviewLayout);
+      // шатаут/донат масштабируются вместе с рамкой — их пересчёт сразу (он лёгкий)
+      try { soRenderScene(); ovPreviewDa(); } catch {}
       clearTimeout(ovPreviewFillT);
       ovPreviewFillT = setTimeout(ovPreviewFill, 120);
     };
