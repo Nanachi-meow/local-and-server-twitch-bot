@@ -631,6 +631,9 @@
                 в <input type="number" id="ov-canvas-custom-h" min="360" max="2160" style="width:70px" title="высота, px" /></span>
               <button class="act" id="ov-layout-save">💾 Сохранить раскладку</button>
               <button class="act ghost" id="ov-layout-reset" title="вернуть всем виджетам текущие CSS-позиции оверлея">↺ Дефолт</button>
+              <button class="act ghost" id="ov-layout-export" title="скачать черновик раскладки (канва, рамки, галки, внешние виджеты) файлом .json">⬇ Экспорт</button>
+              <button class="act ghost" id="ov-layout-import" title="загрузить раскладку из .json в черновик — потом «💾 Сохранить раскладку»">⬆ Импорт</button>
+              <input type="file" id="ov-layout-import-file" class="hidden" accept=".json,application/json" />
               <button class="act ghost" id="ov-reload-hint" title="страница оверлея подхватывает сохранённое сама (SSE) — обновлять ничего не нужно">🔍 обновить страницу оверлея</button>
               <label class="hint" title="под рамками — сам оверлей с примерами (без звука и живых событий); выключи, если панель тормозит"><input type="checkbox" id="ov-live" checked /> 👁 живое превью</label>
             </div>

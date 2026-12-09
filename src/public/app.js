@@ -2271,6 +2271,46 @@ $('#ov-layout-reset').addEventListener('click', () => {
   toast('Дефолт: текущие CSS-позиции оверлея (не забудь сохранить)');
 });
 
+// ⬇⬆ экспорт/импорт раскладки: файл = формат сейва (ovPayload) в обёртке.
+// Импорт кладёт раскладку в ЧЕРНОВИК (с undo) — на оверлей она уходит только
+// по «💾 Сохранить раскладку»; сервер при сейве ещё раз чистит всё сам.
+const OV_LAYOUT_FORMAT = 'twitch-bot-overlay-layout';
+
+/** Файл импорта → секция раскладки или null. Принимает обёртку и «голую» секцию. */
+function ovImportParse(v) {
+  const layout = (v && v.format === OV_LAYOUT_FORMAT) ? v.layout : v;
+  if (!layout || typeof layout !== 'object' || !Array.isArray(layout.objects)) return null;
+  const external = (Array.isArray(layout.external) ? layout.external : [])
+    .filter((e) => e && ovExtUrl(e.url))
+    .map((e) => ({ ...e, url: ovExtUrl(e.url) }));
+  return { canvas: layout.canvas, objects: layout.objects, external };
+}
+
+$('#ov-layout-export').addEventListener('click', () => {
+  daDownloadJson({ format: OV_LAYOUT_FORMAT, version: 1, layout: ovPayload(ovEd.canvas, ovAll()) }, 'overlay-layout.json');
+  toast('Раскладка скачана (это черновик редактора — как он сейчас на экране) ⬇');
+});
+$('#ov-layout-import').addEventListener('click', () => $('#ov-layout-import-file').click());
+$('#ov-layout-import-file').addEventListener('change', async () => {
+  const input = $('#ov-layout-import-file');
+  const file = input?.files?.[0];
+  input.value = '';
+  if (!file) return;
+  if (file.size > 512 * 1024) { toast('Файл слишком большой для раскладки (больше 512 КБ)', true); return; }
+  let layout = null;
+  try { layout = ovImportParse(JSON.parse(await file.text())); } catch {}
+  if (!layout) { toast('Это не файл раскладки общего оверлея', true); return; }
+  ovEngine.push(); // ctrl+z вернёт прежний черновик
+  const n = ovNorm(layout);
+  ovEd.canvas = { ...n.canvas };
+  ovSplit(n.objects);
+  owRender();
+  ovCanvasUi();
+  ovEngine.rerender();
+  if (ovEd.objects.length) ovEngine.select(0);
+  toast('Раскладка загружена в черновик — проверь и нажми «💾 Сохранить раскладку»');
+});
+
 $('#ov-reload-hint').addEventListener('click', () => {
   toast('Серверу нечего обновлять: оверлей подхватывает сохранённое сам (SSE, мгновенно). F5 в OBS — только если хочется руками.');
 });

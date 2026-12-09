@@ -3966,6 +3966,22 @@ ok('obs: ошибка переключения подсказывает дост
           && ovP.includes("div.style.left = `calc(50% + ${Math.round((o.x - 960) * k)}px)`;")
           && ovP.includes('try { soRenderScene(); ovPreviewDa(); } catch {}'));
       }
+      // ⬇⬆ экспорт/импорт раскладки общего оверлея
+      {
+        const reP = /function ovImportParse\(v\) \{[\s\S]*?\n\}/;
+        const reU = /function ovExtUrl\(v\) \{[\s\S]*?\n\}/;
+        const parse = (reP.test(appP) && reU.test(appP))
+          ? new Function(`const OV_LAYOUT_FORMAT = 'twitch-bot-overlay-layout'; ${appP.match(reU)[0]}; return (${appP.match(reP)[0]})`)() : null;
+        const wrapped = parse && parse({ format: 'twitch-bot-overlay-layout', version: 1, layout: { canvas: { w: 1280, h: 720 }, objects: [{ id: 'so', x: 1 }], external: [{ id: 'ext-a', url: 'javascript:alert(1)' }, { id: 'ext-b', url: 'https://x.example/w' }] } });
+        const bare = parse && parse({ canvas: { w: 1920, h: 1080 }, objects: [] });
+        ok('раскладка: импорт принимает обёртку и «голую» секцию, мусор отвергает, внешние с не-http(s) ссылкой выкидывает',
+          parse !== null && wrapped.canvas.w === 1280 && wrapped.objects.length === 1
+          && wrapped.external.length === 1 && wrapped.external[0].id === 'ext-b'
+          && bare !== null && parse(null) === null && parse({ objects: 'x' }) === null && parse({ format: 'twitch-bot-overlay-layout' }) === null);
+        ok('раскладка: экспорт = формат сейва в обёртке; импорт идёт в черновик с undo (ovEngine.push → ovNorm → ovSplit), не сохраняет сам',
+          appP.includes("daDownloadJson({ format: OV_LAYOUT_FORMAT, version: 1, layout: ovPayload(ovEd.canvas, ovAll()) }, 'overlay-layout.json');")
+          && /ovEngine\.push\(\); \/\/ ctrl\+z[^\n]*\n  const n = ovNorm\(layout\);\n  ovEd\.canvas = \{ \.\.\.n\.canvas \};\n  ovSplit\(n\.objects\);/.test(appP));
+      }
       // багрепорт: превью отставало от рамки (интервал 200мс) — теперь кадр в кадр
       ok('превью: синк каждый кадр (rAF, без интервала 200мс), быстрый путь — синхронный вызов ovPreviewApply у iframe того же origin',
         appP.includes('requestAnimationFrame(tick);') && !/setInterval\(\(\) => \{\n    const live = on\(\)/.test(appP)
