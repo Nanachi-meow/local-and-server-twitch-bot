@@ -3780,6 +3780,7 @@ ok('obs: ошибка переключения подсказывает дост
     const ovById = (list, id) => list.find((o) => o.id === id);
     ok('раскладка: дефолт-позиции — фактические CSS-факты (events top:16 right:16 → 1484,16; dt по центру сверху → 720,60; sr-now right:24 top:84 → 1536,84)',
       ovById(def.objects, 'alerts').x === 40 && ovById(def.objects, 'alerts').w === 1840 && ovById(def.objects, 'alerts').h === 1000
+      && ovById(def.objects, 'so').w === 800 && ovById(def.objects, 'so').h === 450 && ovById(def.objects, 'donateAlerts').y === 520 && ovById(def.objects, 'donateAlerts').w === 800
       && ovById(def.objects, 'eventFeed').x === 1484 && ovById(def.objects, 'eventFeed').y === 16 && ovById(def.objects, 'eventFeed').w === 420
       && ovById(def.objects, 'donatimer').x === 720 && ovById(def.objects, 'donatimer').y === 60
       && ovById(def.objects, 'donatimer').w === 480 && ovById(def.objects, 'donatimer').h === 170

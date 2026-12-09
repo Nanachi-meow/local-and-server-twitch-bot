@@ -166,9 +166,9 @@ export function overlayLayoutDefaults(wheelOverlay) {
       // ⏱ таймер донатона: карточка 480×170 по центру сверху (top:60); CSS z-index:40
       { id: 'donatimer', x: num((1920 - 480) / 2, 720), y: 60, w: 480, h: 170, z: 40, hidden: false },
       // 📣 шатаут: #so-widget — fixed inset:0 (сцена плашки)
-      { id: 'so', x: 40, y: 40, w: 1840, h: 1000, z: 5, hidden: false },
+      { id: 'so', x: 560, y: 40, w: 800, h: 450, z: 5, hidden: false },
       // 💰 алерты донатов: #da-widget — fixed inset:0 (сцена 1920×1080); CSS z-index:46
-      { id: 'donateAlerts', x: 40, y: 40, w: 1840, h: 1000, z: 46, hidden: false },
+      { id: 'donateAlerts', x: 560, y: 520, w: 800, h: 450, z: 46, hidden: false },
       // 🎵 «сейчас играет»: #sr-now — right:24 top:84 (номинальная коробка 360×40)
       { id: 'nowPlaying', x: num(1920 - 24 - 360, 1536), y: 84, w: 360, h: 40, z: 15, hidden: false },
       // 💬 чат (страница /chat внутри оверлея) и 🎵 плеер (/music, со звуком) — новые,
