@@ -7474,6 +7474,8 @@ function renderTtsStatus(st) {
   else if (st.sessionSaved) acc = `Сессия сохранена${st.account ? ` (<b>${esc(st.account)}</b>)` : ''}, сейчас не подключено${st.enabled ? '' : ' — озвучка выключена'}`;
   else acc = 'Не подключено — войди ниже';
   if (st.lastError) acc += ` · ❌ ${esc(st.lastError)}`;
+  // выходить есть откуда только при сохранённой сессии/подключении — иначе кнопку не показываем
+  $('#tts-logout-row')?.classList.toggle('hidden', !(st.connected || st.connecting || st.sessionSaved));
   const accEl = $('#tts-account');
   if (accEl.dataset.v !== acc) { accEl.dataset.v = acc; accEl.innerHTML = acc; }
 
