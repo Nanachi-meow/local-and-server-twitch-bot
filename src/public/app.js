@@ -7474,8 +7474,13 @@ function renderTtsStatus(st) {
   else if (st.sessionSaved) acc = `Сессия сохранена${st.account ? ` (<b>${esc(st.account)}</b>)` : ''}, сейчас не подключено${st.enabled ? '' : ' — озвучка выключена'}`;
   else acc = 'Не подключено — войди ниже';
   if (st.lastError) acc += ` · ❌ ${esc(st.lastError)}`;
-  // выходить есть откуда только при сохранённой сессии/подключении — иначе кнопку не показываем
-  $('#tts-logout-row')?.classList.toggle('hidden', !(st.connected || st.connecting || st.sessionSaved));
+  // кнопка живёт, когда есть что убивать: сохранённая сессия/подключение — «выйти»,
+  // начатый вход (ждём код/пароль) — «отменить вход» (тот же logout: он гасит и вход)
+  const hasSession = Boolean(st.connected || st.connecting || st.sessionSaved);
+  const midLogin = ['sending', 'code', 'password', 'checking'].includes(st.login?.step);
+  $('#tts-logout-row')?.classList.toggle('hidden', !(hasSession || midLogin));
+  const lo = $('#tts-logout');
+  if (lo) lo.textContent = hasSession ? '🚪 Выйти из Telegram (стереть сессию)' : '✖ Отменить вход';
   const accEl = $('#tts-account');
   if (accEl.dataset.v !== acc) { accEl.dataset.v = acc; accEl.innerHTML = acc; }
 
