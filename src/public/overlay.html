@@ -234,20 +234,6 @@
     return ovInnerK(ovLayoutOn(), ovLayout?.canvas?.w, window.innerWidth);
   }
 
-  /**
-   * Родной размер коробки виджета и масштаб до рамки раскладки (чистая, selftest
-   * гоняет фикстурами). Полноэкранные (алерты, шатаут, донат-алерты) рисуют своё
-   * в базисе сцены 1920×1080·k; список событий — 420×160, «сейчас играет» —
-   * 360×40 (их CSS-размеры). Рамка = ровно родной размер → масштаб 1 (прежний вид).
-   */
-  function ovBoxFit(id, w, h, k) {
-    const kk = Number(k) > 0 ? Number(k) : 1;
-    const base = { eventFeed: [420, 160], nowPlaying: [360, 40] }[id] ?? [1920 * kk, 1080 * kk];
-    const W = Math.max(4, Math.round(Number(w) || base[0]));
-    const H = Math.max(4, Math.round(Number(h) || base[1]));
-    return { bw: base[0], bh: base[1], sx: W / base[0], sy: H / base[1] };
-  }
-
   const OV_WIDGET_DOM = {
     alerts: 'stage', eventFeed: 'events', wheel: 'wheel-widget', wod: 'wod-widget',
     donatimer: 'donatimer-widget', so: 'so-widget', donateAlerts: 'da-widget', nowPlaying: 'sr-now',
@@ -282,7 +268,6 @@
           el.style.position = el.style.left = el.style.top = '';
           el.style.width = el.style.height = el.style.right = el.style.bottom = '';
           el.style.maxWidth = el.style.zIndex = el.style.display = '';
-          el.style.transform = el.style.transformOrigin = '';
         }
         box.remove();
         // самопозиционирующиеся виджеты возвращают свои координаты сразу, не ждут тика
@@ -314,15 +299,11 @@
       // сцены/окна. Размеры dt/wheel/wod живут в их собственных редакторах —
       // самоподгонку width/height не трогаем, раскладка ведает только позицией
       if (!['donatimer', 'wheel', 'wod'].includes(o.id)) {
-        // рамка из редактора МАСШТАБИРУЕТ виджет (запрос хозяйки: «взял за край —
-        // потянул»): коробка живёт в родном размере, transform растягивает её
-        // ровно в рамку w×h — по осям независимо, как тянули
-        const fit = ovBoxFit(o.id, Number(o.w), Number(o.h), ovK());
-        el.style.width = `${fit.bw}px`;
-        el.style.height = `${fit.bh}px`;
+        // рамка = ОБЛАСТЬ виджета (решение хозяйки): контент не масштабируется,
+        // размер самих алертов — дело их собственных редакторов
+        el.style.width = `${Math.max(4, Math.round(Number(o.w) || 4))}px`;
+        el.style.height = `${Math.max(4, Math.round(Number(o.h) || 4))}px`;
         el.style.maxWidth = 'none';
-        el.style.transformOrigin = '0 0';
-        el.style.transform = fit.sx === 1 && fit.sy === 1 ? '' : `scale(${fit.sx}, ${fit.sy})`;
       }
       // слои раскладки — 1..8 (редактор сжимает), на странице ×10: между соседями
       // остаётся место декору колеса (его картинки встают под/над колесом, см. whDecorRender)

@@ -3948,20 +3948,9 @@ ok('obs: ошибка переключения подсказывает дост
       ok('выделение: выбранный объект на сцене — заметная рамка поверх соседей, чип выбранного подсвечен во всех редакторах',
         styleSrc.includes('.plp-obj.sel { outline: 2px solid #fff;') && styleSrc.includes('.chip[data-i].sel {')
         && styleSrc.includes('.ov-widget-mock.sel { overflow: visible;'));
-      // оверлей: рамка раскладки масштабирует виджет
-      const reBoxFit = /function ovBoxFit\(id, w, h, k\) \{[\s\S]*?\n  \}/;
-      ok('раскладка-масштаб: ovBoxFit извлекается и подключён к applyOverlayLayout (scale от левого верха, легаси снимает)',
-        reBoxFit.test(ovSrc) && ovSrc.includes("const fit = ovBoxFit(o.id, Number(o.w), Number(o.h), ovK());")
-        && ovSrc.includes("el.style.transformOrigin = '0 0';") && ovSrc.includes("el.style.transform = el.style.transformOrigin = '';"));
-      if (reBoxFit.test(ovSrc)) {
-        const boxFit = new Function(`return (${ovSrc.match(reBoxFit)[0]})`)();
-        ok('раскладка-масштаб: дефолтные рамки = масштаб 1 (прежний вид), донат-алерты 960×540 → ×0.5, список событий 840×160 → 2×1 (оси независимо)',
-          eq(boxFit('donateAlerts', 1920, 1080, 1), { bw: 1920, bh: 1080, sx: 1, sy: 1 })
-          && eq(boxFit('eventFeed', 420, 160, 1), { bw: 420, bh: 160, sx: 1, sy: 1 })
-          && eq(boxFit('donateAlerts', 960, 540, 1), { bw: 1920, bh: 1080, sx: 0.5, sy: 0.5 })
-          && eq(boxFit('eventFeed', 840, 160, 1), { bw: 420, bh: 160, sx: 2, sy: 1 })
-          && eq(boxFit('alerts', 1280, 720, 1280 / 1920), { bw: 1280, bh: 720, sx: 1, sy: 1 }));
-      }
+      ok('раскладка: рамка = область виджета, контент не масштабируется (решение хозяйки)',
+        ovSrc.includes('el.style.width = `${Math.max(4, Math.round(Number(o.w) || 4))}px`;')
+        && !ovSrc.includes('ovBoxFit') && !/el\.style\.transform = [^;]*scale\(/.test(ovSrc));
       // колесо: слои редактора 1..n → оверлей мерит декор относительно колеса (5)
       const reWhSync = /function whSync\(markDirty = true\) \{[\s\S]*?\n\}/;
       const whSyncSrc = panelOvSrc.match(reWhSync)?.[0];
