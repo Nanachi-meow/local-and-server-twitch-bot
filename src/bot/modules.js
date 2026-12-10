@@ -16,12 +16,30 @@ const HOOK_ALIASES = {
   'stream.online': 'stream.online',
   'stream.offline': 'stream.offline',
   'channel.update': 'channel.update', // смена категории/титула/языка канала (EventSub v2, без скоупов)
+  'channel.moderate': 'moderate', // действия модерации (бан/мод/анмод…) — только по заявке модуля, см. MODULE_TWITCH_EVENTS
   'channel.channel_points_custom_reward_redemption.add': 'redemption', // награда канала
   // донат — НЕ EventSub: его присылает DonaTimer.addDonation (все источники
   // donatex/da/donatepay + ручные из панели). Оба ключа ведут в один хук.
   'donation': 'donation',
   'channel.donation': 'donation',
 };
+
+/**
+ * Доп. события Twitch, которые модуль может заказать полем twitchEvents: ['channel.moderate'].
+ * Подписка — токеном «Входа как стример» и только пока такой модуль включён; scopes
+ * добавляются ко входу стримера тоже только тогда (остальным стримерам лишних прав не просим).
+ */
+export const MODULE_TWITCH_EVENTS = Object.freeze({
+  'channel.moderate': {
+    version: '2',
+    // Twitch требует read-скоупы на все виды модерации, о которых шлёт событие
+    scopes: [
+      'moderator:read:blocked_terms', 'moderator:read:chat_settings', 'moderator:read:unban_requests',
+      'moderator:read:banned_users', 'moderator:read:chat_messages', 'moderator:read:warnings',
+      'moderator:read:moderators', 'moderator:read:vips',
+    ],
+  },
+});
 
 /** Из chat.notification выводим понятные хуки подписок. */
 const NOTICE_HOOKS = { sub: 'sub', resub: 'resub', sub_gift: 'subgift' };
@@ -181,7 +199,29 @@ export class ModuleManager {
     return this._config.enabled[name] !== false;
   }
 
+  /** Доп. события Twitch (из MODULE_TWITCH_EVENTS), нужные включённым модулям. */
+  wantedTwitchEvents() {
+    const out = new Set();
+    for (const { name, def, error } of this._mods) {
+      if (!def || error || !this.isEnabled(name) || !Array.isArray(def.twitchEvents)) continue;
+      for (const t of def.twitchEvents) if (Object.hasOwn(MODULE_TWITCH_EVENTS, t)) out.add(t);
+    }
+    return [...out].sort();
+  }
+
+  /** Скоупы входа стримера, которые нужны модулям: свои для событий + scopes из поля модуля. */
+  wantedBroadcasterScopes() {
+    const out = new Set();
+    for (const t of this.wantedTwitchEvents()) for (const sc of MODULE_TWITCH_EVENTS[t].scopes) out.add(sc);
+    for (const { name, def, error } of this._mods) {
+      if (!def || error || !this.isEnabled(name) || !Array.isArray(def.broadcasterScopes)) continue;
+      for (const sc of def.broadcasterScopes) if (/^[a-z:_]{3,60}$/.test(String(sc))) out.add(String(sc));
+    }
+    return [...out].sort();
+  }
+
   async setEnabled(name, enabled) {
+    const before = this.wantedTwitchEvents().join();
     // флаг переключается синхронно — панель сразу видит новое состояние
     this._config.enabled[name] = Boolean(enabled);
     saveJson(this.configFile, this._config);
@@ -189,6 +229,10 @@ export class ModuleManager {
       if (enabled) await this._startModule(name);
       else await this._stopModule(name);
     } catch {} // изоляция: сбой lifecycle одного модуля не роняет панель
+    // набор заказанных событий Twitch поменялся — бот пересобирает подписки
+    if (before !== this.wantedTwitchEvents().join() && typeof this.onTwitchEventsChanged === 'function') {
+      try { await this.onTwitchEventsChanged(); } catch {}
+    }
     return this.list();
   }
 
@@ -211,6 +255,7 @@ export class ModuleManager {
       error,
       commands: Object.keys(def?.commands ?? {}),
       hooks: Object.keys(def?.events ?? {}),
+      twitchEvents: Array.isArray(def?.twitchEvents) ? def.twitchEvents.filter((t) => Object.hasOwn(MODULE_TWITCH_EVENTS, t)) : [],
       settings: { ...(this._config.settings[name] ?? {}) },
       settingsMeta: sanitizeSettingsMeta(def?.settingsMeta),
       // панель видит, какие ключи модуль держит в data/module-store/<имя>.json

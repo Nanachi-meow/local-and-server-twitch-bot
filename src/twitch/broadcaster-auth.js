@@ -86,6 +86,13 @@ export class BroadcasterAuth {
     return `http://localhost:${port}/auth/broadcaster/callback`;
   }
 
+  /** Все скоупы входа: базовые + заказанные включёнными модулями (extraScopes — функция из index.js). */
+  requiredScopes() {
+    let extra = [];
+    try { extra = typeof this.extraScopes === 'function' ? this.extraScopes() : []; } catch {}
+    return [...new Set([...BROADCASTER_SCOPES, ...extra])];
+  }
+
   beginAuth(port) {
     const state = randomUUID();
     this._pendingState = state;
@@ -93,7 +100,7 @@ export class BroadcasterAuth {
       response_type: 'code',
       client_id: this.clientId,
       redirect_uri: this.redirectUri(port),
-      scope: BROADCASTER_SCOPES.join(' '),
+      scope: this.requiredScopes().join(' '),
       state,
     });
     return `${ID_URL}/oauth2/authorize?${params.toString()}`;

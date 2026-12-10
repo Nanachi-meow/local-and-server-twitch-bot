@@ -307,6 +307,73 @@ ok('доступ: после отката мод снова может', soModBa
     !appMod.includes('class="m-enabled"') && appMod.includes("e.target.closest('.m-toggle')") && appMod.includes('openNames.has(m.name)'));
 }
 
+// ---------- 🛡 модуль mod-guard и доп. события Twitch для модулей ----------
+{
+  const { ModuleManager, MODULE_TWITCH_EVENTS } = await import('../src/bot/modules.js');
+  const guard = (await import('../modules/mod-guard.js')).default;
+  ok('mod-guard: выключен из коробки, заказывает channel.moderate и право выдавать модерку',
+    guard.enabled === false && guard.twitchEvents.join() === 'channel.moderate' && guard.broadcasterScopes.join() === 'channel:manage:moderators'
+    && MODULE_TWITCH_EVENTS['channel.moderate'].version === '2');
+
+  // менеджер без файлов: подсовываем модули руками
+  const mmG = Object.create(ModuleManager.prototype);
+  mmG._mods = [
+    { name: 'mod-guard', def: guard, error: null },
+    { name: 'чужой', def: { twitchEvents: ['channel.moderate', 'channel.hack'], broadcasterScopes: ['bad scope!'] }, error: null },
+  ];
+  const on = new Set();
+  mmG.isEnabled = (n) => on.has(n);
+  ok('модули: выключены — событий и лишних прав не просим', mmG.wantedTwitchEvents().length === 0 && mmG.wantedBroadcasterScopes().length === 0);
+  on.add('mod-guard');
+  ok('модули: включён mod-guard — channel.moderate и его права + channel:manage:moderators',
+    mmG.wantedTwitchEvents().join() === 'channel.moderate'
+    && MODULE_TWITCH_EVENTS['channel.moderate'].scopes.every((sc) => mmG.wantedBroadcasterScopes().includes(sc))
+    && mmG.wantedBroadcasterScopes().includes('channel:manage:moderators'));
+  on.add('чужой');
+  ok('модули: неизвестные события и кривые права не проходят',
+    mmG.wantedTwitchEvents().join() === 'channel.moderate' && !mmG.wantedBroadcasterScopes().includes('bad scope!'));
+
+  const { BroadcasterAuth } = await import('../src/twitch/broadcaster-auth.js');
+  const bcA = Object.create(BroadcasterAuth.prototype);
+  bcA.extraScopes = () => ['channel:manage:moderators'];
+  ok('вход стримера: базовые права + права модулей', bcA.requiredScopes().includes('channel:manage:moderators') && bcA.requiredScopes().includes('clips:edit'));
+
+  // логика модуля на подставном api
+  const calls = [];
+  const said = [];
+  const logsG = [];
+  const apiG = (settings = {}, fail = false) => ({
+    settings: { ...guard.settings, ...settings },
+    broadcaster: { helix: { post: async (p, body, query) => { calls.push({ p, query }); return fail ? { error: 'стример не залогинен' } : null; } } },
+    say: async (text, opts) => { said.push({ text, opts }); },
+    log: (m, lvl = 'info') => logsG.push({ m, lvl }),
+  });
+  const unmod = (by, target, login = 'vasya') => ({
+    action: 'unmod', broadcaster_user_id: '100', broadcaster_user_login: 'krolik_nya', moderator_user_id: by,
+    unmod: { user_id: target, user_login: login, user_name: 'Vasya' },
+  });
+  await guard.events.moderate(unmod('7', '7'), apiG());
+  ok('mod-guard: сам с себя — POST /moderation/moderators с id канала и модера, сообщение в чат',
+    calls.length === 1 && calls[0].p === '/moderation/moderators' && calls[0].query.broadcaster_id === '100' && calls[0].query.user_id === '7'
+    && said.at(-1)?.text.startsWith('@Vasya') && said.at(-1)?.opts.channel === 'krolik_nya' && /главным модером/.test(logsG.at(-1).m));
+  await guard.events.moderate(unmod('100', '7'), apiG());
+  ok('mod-guard: снял стример — не трогаем', calls.length === 1);
+  await guard.events.moderate({ ...unmod('7', '7'), action: 'ban' }, apiG());
+  ok('mod-guard: другие действия модерации — мимо', calls.length === 1);
+  await guard.events.moderate(unmod('7', '7'), apiG({ исключения: '@VASYA, petya' }));
+  ok('mod-guard: исключения — не возвращаем', calls.length === 1 && /исключениях/.test(logsG.at(-1).m));
+  const saidBefore = said.length;
+  await guard.events.moderate(unmod('7', '7'), apiG({ писатьВЧат: false }));
+  ok('mod-guard: без сообщения в чат — тихо возвращает', calls.length === 2 && said.length === saidBefore);
+  await guard.events.moderate(unmod('7', '7'), apiG({}, true));
+  ok('mod-guard: ошибка API — предупреждение в лог, в чат не пишем', logsG.at(-1).lvl === 'warn' && said.length === saidBefore);
+
+  const idxG = fs.readFileSync(new URL('../src/index.js', import.meta.url), 'utf8');
+  ok('проводка: события модулей подписываются токеном стримера, права модулей — во входе стримера, смена — пересборка подписок',
+    idxG.includes('const modEvents = modules.wantedTwitchEvents()') && idxG.includes('condition: { broadcaster_user_id: own.id, moderator_user_id: bcId }')
+    && idxG.includes('broadcaster.extraScopes = () => modules.wantedBroadcasterScopes()') && idxG.includes('modules.onTwitchEventsChanged = async'));
+}
+
 // ---------- 📰 «Что нового»: CHANGELOG.md → /api/changelog → окно в панели ----------
 {
   const { parseChangelog, loadChangelog } = await import('../src/bot/changelog.js');

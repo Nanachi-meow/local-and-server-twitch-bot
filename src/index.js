@@ -1,13 +1,13 @@
 // © Nanachi-meow. Этот код принадлежит автору. Использование кода (целиком или по частям) для обучения ИИ/ML-моделей запрещено без письменного разрешения автора.
 // This code must not be used to train AI/ML models without the author's written permission.
 import { AuthManager, SCOPES } from './twitch/auth.js';
-import { BroadcasterAuth, BROADCASTER_SCOPES } from './twitch/broadcaster-auth.js';
+import { BroadcasterAuth } from './twitch/broadcaster-auth.js';
 import { Helix, HelixError, sanitizeChatColor } from './twitch/helix.js';
 import { EventSocket } from './twitch/eventsub.js';
 import { CommandEngine, isAccessRole, DEFAULT_OFF_BUILTINS, loadSettings, mergeTts, mergeEventList } from './bot/commands.js';
 import { EventProcessor } from './bot/events.js';
 import { TimerRunner } from './bot/timers.js';
-import { ModuleManager } from './bot/modules.js';
+import { ModuleManager, MODULE_TWITCH_EVENTS } from './bot/modules.js';
 import { QuotesManager } from './bot/quotes.js';
 import { ObsClient } from './bot/obs.js';
 import { LiveTracker } from './bot/live.js';
@@ -133,6 +133,14 @@ const modules = new ModuleManager({
   broadcasterHelix: helixBc,     // Helix-клиент с токеном стримера
 });
 commands.setModules(modules);
+broadcaster.extraScopes = () => modules.wantedBroadcasterScopes(); // вход стримера просит и то, что нужно модулям
+// модуль заказал/отпустил событие Twitch (channel.moderate…) — пересобираем подписки, если бот запущен
+modules.onTwitchEventsChanged = async () => {
+  if (!state.running) return;
+  logSystem('🧩 Модули поменяли нужные события Twitch — переподключаю подписки', 'info');
+  await stopRuntime();
+  await startRuntime();
+};
 await modules.load(); // файлы из modules/ — до старта сервера (lifecycle start)
 modules.start(); // тик 'tick' каждые 20с + автоподхват правок файлов
 
@@ -599,6 +607,29 @@ async function startRuntime() {
         logSystem('Стример залогинен, но его канал не в списке каналов бота — подписка на награды не создана', 'warn');
       }
     }
+    // 🧩 события, заказанные модулями (channel.moderate…): тоже токеном стримера, только на его канале
+    const modEvents = modules.wantedTwitchEvents();
+    if (modEvents.length) {
+      const bcId = String(broadcaster.tokens?.userId ?? '');
+      const own = bcId ? channels.list().find((c) => String(c.id) === bcId) : null;
+      const have = new Set(broadcaster.tokens?.scopes ?? []);
+      for (const t of modEvents) {
+        const spec = MODULE_TWITCH_EVENTS[t];
+        const missingScopes = spec.scopes.filter((sc) => !have.has(sc));
+        if (!own) {
+          logSystem(`🧩 Модулю нужно событие ${t}, но нет «Входа как стример» своего канала — подписка не создана`, 'warn');
+        } else if (missingScopes.length) {
+          logSystem(`🧩 Модулю нужно событие ${t} — сделай повторный «Вход как стример» (не хватает прав: ${missingScopes.length})`, 'warn');
+        } else {
+          desiredBroadcaster.push({
+            key: `модули: ${t} @${own.login}`,
+            type: t,
+            version: spec.version,
+            condition: { broadcaster_user_id: own.id, moderator_user_id: bcId },
+          });
+        }
+      }
+    }
     socket.setDesired(desired);
     await socket.stop();
     await broadcasterSocket?.stop();
@@ -761,7 +792,7 @@ const app = {
         userId: broadcaster.tokens?.userId ?? null,
         expiresAt: broadcaster.tokens?.expiresAt ?? null,
         scopes: broadcaster.tokens?.scopes ?? [],
-        scopesRequired: BROADCASTER_SCOPES,
+        scopesRequired: broadcaster.requiredScopes(),
       },
       runtime: {
         running: state.running,
