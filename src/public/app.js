@@ -9701,7 +9701,7 @@ async function loadTtsSettings() {
   set('tts-voices', (t.voices ?? []).join(', '));
   set('tts-default-voice', t.defaultVoice ?? '');
   set('tts-maxlen', t.maxLength ?? 350);
-  $('#tts-ignore-en').checked = t.ignoreEnglish !== false;
+  $('#tts-read-en').checked = t.ignoreEnglish === false; // галочка «читать английский» = обратное ignoreEnglish
   $('#tts-ignore-cmd').checked = t.ignoreCommands !== false;
   set('tts-bl-users', (t.blacklistUsers ?? []).join(', '));
   set('tts-bl-phrases', (t.blacklistPhrases ?? []).join(', '));
@@ -9856,7 +9856,7 @@ $('#tss-save').addEventListener('click', async () => {
         voices: $('#tts-voices').value,
         defaultVoice: $('#tts-default-voice').value.trim(),
         maxLength: Number($('#tts-maxlen').value) || 350,
-        ignoreEnglish: $('#tts-ignore-en').checked,
+        ignoreEnglish: !$('#tts-read-en').checked,
         ignoreCommands: $('#tts-ignore-cmd').checked,
         blacklistUsers: $('#tts-bl-users').value,
         blacklistPhrases: $('#tts-bl-phrases').value,

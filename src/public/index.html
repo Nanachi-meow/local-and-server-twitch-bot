@@ -1567,6 +1567,7 @@
               <label>источник <select id="tts-source" style="width:260px"><option value="chat">сообщения чата</option><option value="reward">только награду за баллы канала</option><option value="both">и чат, и награду</option></select></label>
               <label id="tts-reward-row">название награды <input id="tts-reward-name" maxlength="45" placeholder="Озвучить сообщение" style="width:220px" /> <span class="hint">— создай её в Twitch с полем «Требуется ввод текста»; не вышло озвучить — баллы вернутся</span></label>
               <label>команда для озвучки <input id="tts-trigger" maxlength="32" placeholder="например !tts" style="width:150px" /> <span class="hint">— пусто: читается весь чат; задана: только «!tts текст»</span></label>
+              <label><input type="checkbox" id="tts-read-en" /> читать английский текст <span class="hint">— выключено: латиница вырезается из сообщения</span></label>
               <label><input type="checkbox" id="tts-ignore-cmd" /> не озвучивать команды (начинаются с <code>!</code> или <code>/</code>)</label>
             </details>
 
@@ -1590,7 +1591,6 @@
             <details class="tts-group">
               <summary class="tts-group-title">✂️ Фильтры текста</summary>
               <label>максимум символов в сообщении <input type="number" id="tts-maxlen" min="10" max="1000" style="width:90px" /></label>
-              <label><input type="checkbox" id="tts-ignore-en" /> вырезать английские слова (латиницу)</label>
               <label>не озвучивать сообщения с фразами <span class="hint">— через запятую</span></label>
               <input id="tts-bl-phrases" class="wide" maxlength="2000" />
             </details>

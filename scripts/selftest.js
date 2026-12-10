@@ -7511,7 +7511,7 @@ ${fence}`;
     && htmlT.includes('Все риски — на тебе') && htmlT.includes('автоматизацию пользовательского аккаунта Telegram'));
   ok('TTS панель: установка, вход (код/2FA), настройки, «▶ Тест», ссылка /tts',
     ['tts-install', 'tts-login-start', 'tts-code-send', 'tts-password-send', 'tts-logout', 'tss-save', 'tss-test', 'tts-embed-url', 'tts-embed-copy',
-      'tts-trigger', 'tts-access', 'tts-cooldown', 'tts-voice-cmds', 'tts-voice-access', 'tts-source', 'tts-reward-name'].every((id) => htmlT.includes(`id="${id}"`)));
+      'tts-trigger', 'tts-access', 'tts-cooldown', 'tts-voice-cmds', 'tts-voice-access', 'tts-source', 'tts-reward-name', 'tts-read-en'].every((id) => htmlT.includes(`id="${id}"`)));
   ok('TTS проводка index.js: награда озвучки с возвратом баллов',
     idxT.includes('await onTtsRedemption(event)') && idxT.includes('ttsSilero.handleRedemption(event)'));
   const appT = fs.readFileSync(new URL('../src/public/app.js', import.meta.url), 'utf8');
