@@ -9710,6 +9710,9 @@ async function loadTtsSettings() {
   set('tts-cooldown', t.cooldownSec ?? 0);
   set('tts-voice-cmds', (t.voiceCommands ?? ['!voice', '!голос']).join(', '));
   set('tts-voice-access', t.voiceAccess || 'everyone');
+  set('tts-source', t.source || 'chat');
+  set('tts-reward-name', t.rewardName ?? '');
+  ttsSourceUi();
   ttsHydrated = true;
 }
 
@@ -9765,6 +9768,13 @@ function renderTtsStatus(st) {
   if (r) qBits.push(`${r.ok ? '✅' : '❌'} ${new Date(r.at).toLocaleTimeString('ru-RU')} — ${r.text}`);
   res.textContent = qBits.join(' · ');
 }
+
+/** Поле названия награды — только в режимах с наградой. */
+function ttsSourceUi() {
+  const src = $('#tts-source')?.value || 'chat';
+  $('#tts-reward-row')?.classList.toggle('hidden', src === 'chat');
+}
+$('#tts-source')?.addEventListener('change', ttsSourceUi);
 
 async function refreshTtsStatus() {
   try { renderTtsStatus(await api('/api/tts/status')); } catch {}
@@ -9856,6 +9866,8 @@ $('#tss-save').addEventListener('click', async () => {
         cooldownSec: Math.max(0, Number($('#tts-cooldown').value) || 0),
         voiceCommands: $('#tts-voice-cmds').value,
         voiceAccess: $('#tts-voice-access').value,
+        source: $('#tts-source').value,
+        rewardName: $('#tts-reward-name').value.trim(),
       },
     });
     await loadTtsSettings();

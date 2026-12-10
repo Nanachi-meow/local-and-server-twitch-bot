@@ -349,6 +349,9 @@ const onSubEvent = async (type, event) => {
     await onWheelRedemption(event).catch((e) => {
       logSystem(`Кручение колеса наградой: сбой — ${e.message}`, 'error');
     });
+    await onTtsRedemption(event).catch((e) => {
+      logSystem(`🗣 TTS наградой: сбой — ${e.message}`, 'error');
+    });
     void r;
   }
   // 🎯 сборы: сабы/битсы/баллы основного канала по курсу (курсы 0 — из коробки — ничего не делают)
@@ -402,6 +405,28 @@ async function onWheelRedemption(event) {
     sectors: spin.sectors,
   });
   await sayToChat(`🎡 ${spin.picked.label}`);
+}
+
+/**
+ * 🗣 Озвучка Silero наградой канала (settings.ttsSilero.source = reward | both).
+ * Не вышло озвучить (выключено, не подключено, текст пуст/отфильтрован, очередь полна) —
+ * редемпция отменяется и Twitch возвращает баллы (нужен скоуп channel:manage:redemptions у стримера).
+ */
+async function onTtsRedemption(event) {
+  const res = ttsSilero.handleRedemption(event);
+  if (!res.handled || res.ok) return;
+  const login = String(event?.user_login ?? '').toLowerCase();
+  const title = String(event?.reward?.title ?? '');
+  const broadcasterId = String(event?.broadcaster_user_id ?? '');
+  const rewardId = event?.reward?.id ?? event?.reward_id;
+  const redemptionId = event?.id;
+  const { cancelRedemption } = await import('./bot/songs.js');
+  try {
+    const c = await cancelRedemption({ broadcasterId, rewardId, redemptionId, helix: helixBc });
+    logSystem(`🗣 TTS: награда «${title}» от @${login} не озвучена (${res.reason})${c?.ok ? ' — баллы возвращены' : ''}`, 'warn');
+  } catch (e) {
+    logSystem(`🗣 TTS: награда «${title}» от @${login} не озвучена (${res.reason}); вернуть баллы не вышло: ${e.message}`, 'warn');
+  }
 }
 
 /**

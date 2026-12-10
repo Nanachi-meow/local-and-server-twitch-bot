@@ -68,7 +68,18 @@ export const TTS_SILERO_DEFAULTS = Object.freeze({
   cooldownSec: 0,       // пауза между озвучками одного зрителя, сек (0 — без паузы)
   voiceCommands: ['!voice', '!голос'], // команды выбора голоса (первая — в подсказках)
   voiceAccess: 'everyone',             // кто может выбирать себе голос
+  source: 'chat',       // что озвучивать: chat — сообщения чата | reward — текст награды за баллы | both
+  rewardName: '',       // название награды канала (поле ввода текста у награды обязательно)
 });
+
+export const TTS_SOURCES = Object.freeze(['chat', 'reward', 'both']);
+
+/** Эта редемпция — награда озвучки? (режим reward/both и название совпало без учёта регистра) */
+export function ttsRewardMatches(cfg, rewardTitle) {
+  if (cfg?.source !== 'reward' && cfg?.source !== 'both') return false;
+  const want = String(cfg?.rewardName ?? '').trim().toLowerCase();
+  return Boolean(want) && String(rewardTitle ?? '').trim().toLowerCase() === want;
+}
 
 /** Команды выбора голоса из настроек: нижний регистр, без пробелов; пусто → дефолт. */
 export function ttsVoiceCommandNames(cfg) {
@@ -994,6 +1005,7 @@ export class TtsSilero {
       if (cmd.reply && this.say) await this.say(String(event?.broadcaster_user_id ?? ''), `@${login} ${cmd.reply}`);
       return;
     }
+    if (cfg.source === 'reward') return; // озвучка только наградой: обычный чат не читаем (!voice работает)
     // доступ, команда-префикс («!tts текст» → «текст»), кулдаун зрителя
     this._ttsLastAt ??= new Map();
     const gated = ttsGate(event, cfg, { lastAt: this._ttsLastAt });
@@ -1006,6 +1018,26 @@ export class TtsSilero {
     }
     const { voice } = ttsVoiceForUser(login, cfg, this.voices);
     this.enqueue(buildSileroRequest(voice, prepared));
+  }
+
+  /**
+   * Награда за баллы канала (EventSub channel_points_custom_reward_redemption.add).
+   * Озвучивается текст из поля ввода награды голосом зрителя. Доступ, команда и
+   * кулдаун чата тут не действуют (их заменяют баллы); ЧС ников/фраз, вырезание
+   * латиницы и длина — действуют. {@return {handled, ok, reason?}} — ok:false = баллы
+   * стоит вернуть (озвучка выключена/не подключена, текст пуст или отфильтрован, очередь полна).
+   */
+  handleRedemption(event) {
+    const cfg = this.cfg;
+    const title = event?.reward?.title ?? event?.reward_name ?? '';
+    if (!ttsRewardMatches(cfg, title)) return { handled: false, ok: false };
+    if (cfg.enabled !== true) return { handled: true, ok: false, reason: 'озвучка выключена' };
+    const login = String(event?.user_login ?? '').toLowerCase();
+    const prepared = ttsPrepareText(login, String(event?.user_input ?? ''), { ...cfg, ignoreCommands: false });
+    if (!prepared) return { handled: true, ok: false, reason: 'нечего озвучить (пусто или отфильтровано)' };
+    const { voice } = ttsVoiceForUser(login, cfg, this.voices);
+    const r = this.enqueue(buildSileroRequest(voice, prepared));
+    return r.ok ? { handled: true, ok: true } : { handled: true, ok: false, reason: r.error };
   }
 
   /** В очередь; переполнение — новое сообщение отбрасывается (старые уже ждут дольше).

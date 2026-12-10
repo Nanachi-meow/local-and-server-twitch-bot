@@ -7130,6 +7130,45 @@ ${fence}`;
     mergeTtsSilero(curG, { trigger: 'два слова', access: 'admin', voiceCommands: '', voiceAccess: 'god' }, warnG);
     ok('TTS мердж: мусор не применяется, причины в warnings',
       curG.trigger === '!tts' && curG.access === 'vip' && curG.voiceCommands.join() === '!голос,!v' && curG.voiceAccess === 'mod' && warnG.length === 4);
+    // озвучка наградой за баллы канала
+    ok('TTS награда: совпадение по названию без учёта регистра, только в режимах reward/both',
+      tts.ttsRewardMatches({ source: 'reward', rewardName: 'Озвучить' }, ' озвучить ')
+      && tts.ttsRewardMatches({ source: 'both', rewardName: 'Озвучить' }, 'ОЗВУЧИТЬ')
+      && !tts.ttsRewardMatches({ source: 'chat', rewardName: 'Озвучить' }, 'Озвучить')
+      && !tts.ttsRewardMatches({ source: 'reward', rewardName: '' }, '')
+      && !tts.ttsRewardMatches({ source: 'reward', rewardName: 'Озвучить' }, 'Другая'));
+    {
+      const queued = [];
+      const fake = Object.create(tts.TtsSilero.prototype);
+      Object.defineProperty(fake, 'cfg', { get: () => fake._cfg });
+      fake.voices = memStore;
+      fake.enqueue = (req) => { queued.push(req); return fake._full ? { ok: false, error: 'Очередь озвучки переполнена' } : { ok: true }; };
+      fake._cfg = { ...cfgT, enabled: true, source: 'reward', rewardName: 'Озвучить' };
+      const red = (input, title = 'Озвучить') => ({ reward: { title }, user_login: 'Vasya', user_input: input });
+      const r1 = fake.handleRedemption(red('!привет всем'));
+      ok('TTS награда: текст из поля ввода уходит голосом зрителя, «!» в начале не мешает',
+        r1.handled && r1.ok && queued.at(-1) === `${tts.ttsDefaultVoice(cfgT)} !привет всем`);
+      ok('TTS награда: чужая награда — не наша', fake.handleRedemption(red('x', 'Другая')).handled === false);
+      const r2 = fake.handleRedemption(red('https://spam'));
+      ok('TTS награда: отфильтрованный текст — вернуть баллы', r2.handled && !r2.ok && /нечего/.test(r2.reason));
+      fake._full = true;
+      const r3 = fake.handleRedemption(red('привет'));
+      ok('TTS награда: очередь полна — вернуть баллы с причиной', !r3.ok && /переполнена/.test(r3.reason));
+      fake._full = false;
+      fake._cfg = { ...fake._cfg, enabled: false };
+      ok('TTS награда: озвучка выключена — вернуть баллы', fake.handleRedemption(red('привет')).reason === 'озвучка выключена');
+      fake._cfg = { ...cfgT, enabled: true, source: 'reward', rewardName: 'Озвучить' };
+      const before = queued.length;
+      await fake.handleChat({ chatter_user_login: 'petya', chatter_user_id: '9', broadcaster_user_id: '1', message: { text: 'обычное сообщение' } });
+      ok('TTS награда: в режиме «только награда» обычный чат не читается', queued.length === before);
+    }
+    const warnR = [];
+    mergeTtsSilero(curG, { source: 'reward', rewardName: '  Озвучить сообщение  ' }, warnR);
+    ok('TTS мердж: режим и название награды', curG.source === 'reward' && curG.rewardName === 'Озвучить сообщение' && warnR.length === 0);
+    mergeTtsSilero(curG, { source: 'radio', rewardName: '' }, warnR);
+    ok('TTS мердж: мусорный режим не принят, пустое название при награде — предупреждение',
+      curG.source === 'reward' && warnR.some((w) => /режим/.test(w)) && warnR.some((w) => /без названия/.test(w)));
+    curG.source = 'chat';
     mergeTtsSilero(curG, { trigger: '' }, warnG);
     ok('TTS мердж: пустая команда — озвучивать все сообщения', curG.trigger === '');
   }
@@ -7467,7 +7506,9 @@ ${fence}`;
     && htmlT.includes('Все риски — на тебе') && htmlT.includes('автоматизацию пользовательского аккаунта Telegram'));
   ok('TTS панель: установка, вход (код/2FA), настройки, «▶ Тест», ссылка /tts',
     ['tts-install', 'tts-login-start', 'tts-code-send', 'tts-password-send', 'tts-logout', 'tss-save', 'tss-test', 'tts-embed-url', 'tts-embed-copy',
-      'tts-trigger', 'tts-access', 'tts-cooldown', 'tts-voice-cmds', 'tts-voice-access'].every((id) => htmlT.includes(`id="${id}"`)));
+      'tts-trigger', 'tts-access', 'tts-cooldown', 'tts-voice-cmds', 'tts-voice-access', 'tts-source', 'tts-reward-name'].every((id) => htmlT.includes(`id="${id}"`)));
+  ok('TTS проводка index.js: награда озвучки с возвратом баллов',
+    idxT.includes('await onTtsRedemption(event)') && idxT.includes('ttsSilero.handleRedemption(event)'));
   const appT = fs.readFileSync(new URL('../src/public/app.js', import.meta.url), 'utf8');
   ok('TTS панель app.js: эндпоинты и сохранение только своей секции',
     appT.includes("api('/api/tts/install'") && appT.includes("api('/api/tts/login/start'") && appT.includes('`/api/tts/login/${kind}`')

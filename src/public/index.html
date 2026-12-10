@@ -1117,6 +1117,8 @@
             <label>голос по умолчанию <input id="tts-default-voice" maxlength="32" /></label>
             <label>максимум символов в сообщении <input type="number" id="tts-maxlen" min="10" max="1000" style="width:90px" /></label>
             <label><input type="checkbox" id="tts-ignore-en" /> вырезать английские слова (латиницу)</label>
+            <label>что озвучивать <select id="tts-source" style="width:260px"><option value="chat">сообщения чата</option><option value="reward">только награду за баллы канала</option><option value="both">и чат, и награду</option></select></label>
+            <label id="tts-reward-row">название награды <input id="tts-reward-name" maxlength="45" placeholder="Озвучить сообщение" style="width:220px" /> <span class="hint">— создай её в Twitch с полем «Требуется ввод текста»; не вышло озвучить — баллы вернутся</span></label>
             <label>команда для озвучки <input id="tts-trigger" maxlength="32" placeholder="например !tts" style="width:150px" /> <span class="hint">— пусто: озвучиваются все сообщения; задана: только «!tts текст» (сама команда не читается)</span></label>
             <label>кого озвучивать <select id="tts-access" style="width:170px"><option value="everyone">все</option><option value="sub">сабы и выше</option><option value="vip">випы и выше</option><option value="mod">модеры и выше</option></select> <span class="hint">— стримера всегда</span></label>
             <label>пауза для одного зрителя, сек <input type="number" id="tts-cooldown" min="0" max="3600" style="width:90px" /> <span class="hint">— 0: без паузы</span></label>

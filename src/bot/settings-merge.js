@@ -21,7 +21,7 @@
 import { sanitizeAlertsList, sanitizePresetsList } from './donatealerts.js';
 import { sanitizeChannel, sanitizePrivacy, sanitizeIntervalHours, sanitizeDailyHoursLimit } from './vod.js';
 import { normalizeTheme } from './chatwidget.js';
-import { normalizeVoiceList, normalizeVoiceName, normalizeTextList, normalizeTargetBot, normalizeTtsTrigger, TTS_ACCESS_LEVELS } from './tts-silero.js';
+import { normalizeVoiceList, normalizeVoiceName, normalizeTextList, normalizeTargetBot, normalizeTtsTrigger, TTS_ACCESS_LEVELS, TTS_SOURCES } from './tts-silero.js';
 import { prefixError, triggerConflicts, defaultCmdPrefix } from './cmd-prefix.js';
 import { normalizeGoalDesign } from '../public/goal-render.js';
 import { mergeGoalWidgetSettings } from './goal-widgets.js';
@@ -582,6 +582,14 @@ export function mergeTtsSilero(cur, a, warnings = []) {
   if (a.voiceAccess !== undefined) {
     if (Object.hasOwn(TTS_ACCESS_LEVELS, a.voiceAccess)) cur.voiceAccess = a.voiceAccess;
     else warnings.push('TTS: неизвестный уровень доступа к выбору голоса — оставлен прежний');
+  }
+  if (a.source !== undefined) {
+    if (TTS_SOURCES.includes(a.source)) cur.source = a.source;
+    else warnings.push('TTS: неизвестный режим «что озвучивать» — оставлен прежний');
+  }
+  if (a.rewardName !== undefined) cur.rewardName = String(a.rewardName ?? '').trim().slice(0, 45); // лимит названия награды Twitch — 45
+  if ((cur.source === 'reward' || cur.source === 'both') && !String(cur.rewardName ?? '').trim()) {
+    warnings.push('TTS: режим «награда» без названия награды — озвучивать будет нечего');
   }
 }
 
