@@ -605,7 +605,13 @@ export function createHttpServer({ app }) {
     }
 
     if (route === '/api/commands' && req.method === 'GET') {
-      sendJson(res, 200, { custom: app.commands.list(), builtins: app.commands.builtinInfo() });
+      // defaultPrefix/reserved — для живой проверки триггеров в редакторе панели
+      sendJson(res, 200, {
+        custom: app.commands.list(),
+        builtins: app.commands.builtinInfo(),
+        defaultPrefix: app.commands.px,
+        reserved: app.commands.reservedNames?.() ?? [],
+      });
       return;
     }
 

@@ -332,7 +332,9 @@ export class ModuleManager {
   findCommand(commandName) {
     for (const { name, def, error } of this._mods) {
       if (!def || error || !this.isEnabled(name)) continue;
-      const raw = def.commands?.[commandName];
+      // только свои ключи: «toString»/«constructor» из прототипа — не команды (важно при пустом префиксе)
+      if (!def.commands || !Object.hasOwn(def.commands, commandName)) continue;
+      const raw = def.commands[commandName];
       if (raw === undefined) continue;
       // команда-функция: async (session, args, api) => {} — движок зовёт её напрямую
       if (typeof raw === 'function') {

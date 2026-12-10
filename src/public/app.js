@@ -525,54 +525,258 @@ apickerMenu.addEventListener('change', async (e) => {
         method: 'PUT',
         body: JSON.stringify({ builtins: { access: { [btn.dataset.cmd]: { allow: roles } } } }),
       });
-      toast(`!${btn.dataset.cmd}: доступ — ${roles.length ? accessSummary(roles) : 'по умолчанию'}`);
+      toast(`${__cmdMeta.defaultPrefix}${btn.dataset.cmd}: доступ — ${roles.length ? accessSummary(roles) : 'по умолчанию'}`);
     } catch (err) {
       toast(err.message, true);
     }
   }
-  // кастомные: сохраняется кнопкой 💾 строки (как остальные поля)
+  // кастомные: доступ сохраняется кнопкой 💾 редактора команды (как остальные поля)
 });
-const MODE_RU = { text: 'один ответ', variants: 'несколько вариантов', roll: 'рандом-число' };
-const MODE_ICON = { text: '💬', variants: '🎲', roll: '#️⃣' };
+// ---------------- кастомные команды: один список + один редактор ----------------
+
+// ===== CMDLIB:BEGIN — чистые помощники редактора команд (без DOM; самотест вырезает блок и гоняет) =====
+const CMD_PREFIX_MAX = 5;
+const CMD_TEXT_MAX = 480; // столько бот хранит в одном ответе (normalizeCommand)
+const CMD_TWITCH_MAX = 500; // лимит одного сообщения Twitch
+const CMD_NAME_RE = /^[A-Za-zА-Яа-яЁё0-9_\-]{1,32}$/;
+
+/** Ошибка префикса или null. '' — годный («без префикса»). Зеркало src/bot/cmd-prefix.js (самотест сверяет). */
+function cmdPrefixError(p) {
+  if (typeof p !== 'string') return 'Префикс должен быть строкой';
+  if (p.length > CMD_PREFIX_MAX) return `Префикс — не длиннее ${CMD_PREFIX_MAX} символов`;
+  if (/\s/.test(p)) return 'В префиксе не может быть пробелов';
+  return null;
+}
+
+/** Префикс команды: свой (если годный) или общий. */
+function cmdPrefixOf(cmd, defPrefix) {
+  const own = cmd?.prefix;
+  if (typeof own === 'string' && !cmdPrefixError(own)) return own;
+  return typeof defPrefix === 'string' ? defPrefix : '!';
+}
+
+/** Триггер: первое слово сообщения, которое вызывает команду (нижний регистр). */
+function cmdTriggerOf(cmd, defPrefix) {
+  return `${cmdPrefixOf(cmd, defPrefix)}${String(cmd?.name ?? '')}`.toLowerCase();
+}
+
+/** Конфликты триггеров списка при данном общем префиксе: [{ trigger, names }]. */
+function cmdTriggerConflicts(list, defPrefix) {
+  const by = new Map();
+  for (const c of Array.isArray(list) ? list : []) {
+    if (!c?.name) continue;
+    const t = cmdTriggerOf(c, defPrefix);
+    if (!by.has(t)) by.set(t, []);
+    by.get(t).push(String(c.name));
+  }
+  return [...by.entries()].filter(([, n]) => n.length > 1).map(([trigger, names]) => ({ trigger, names }));
+}
+
+/** Предупреждения про сам префикс (не ошибки). word — имя команды для текста. */
+function cmdPrefixWarnings(p, word) {
+  const out = [];
+  if (p === '') out.push(`Без префикса: команда сработает на ЛЮБОЕ сообщение, которое начинается со слова «${word}»`);
+  else if (/^[/.]/.test(p)) out.push('Префикс на «/» или «.» Twitch может принять за свою служебную команду — тогда сообщение до бота не дойдёт');
+  return out;
+}
+
+/** Образцы переменных для превью. {target} без @ — бот сам срезает @ у ника. */
+function cmdSampleVars(over = {}) {
+  return {
+    user: 'зритель', target: 'кто-то', target_login: 'кто-то', args: '@кто-то',
+    channel: 'канал', uptime: '2 часа 15 минут', game: 'Just Chatting', title: 'название стрима',
+    count: 0, ...over,
+  };
+}
+
+/** Рендер как у бота (src/bot/render.js), но {random:a-b} — середина диапазона: превью не скачет. */
+function cmdPreviewText(text, vars) {
+  return String(text ?? '')
+    .replace(/\{random:(\d+)-(\d+)\}/g, (_, a, b) => {
+      const lo = Math.max(0, parseInt(a, 10) || 0);
+      const hi = Math.max(lo, parseInt(b, 10) || lo);
+      return String(Math.floor((lo + hi) / 2));
+    })
+    .replace(/\{(\w+)\}/g, (_, key) => (vars[key] !== undefined && vars[key] !== null ? String(vars[key]) : ''));
+}
+
+/** Текст режима «случайное число» для выпавшего числа: подходящий диапазон или заглушка. */
+function cmdRollText(cmd, roll) {
+  const r = (cmd?.ranges || []).find((x) => String(x?.text || '').trim() && roll >= Number(x.from) && roll <= Number(x.to));
+  return r ? String(r.text) : String(cmd?.response || '');
+}
+
+/** Все тексты ответа (по режиму) — для проверки длины и {target}. */
+function cmdReplyTexts(cmd) {
+  const mode = cmd?.mode || 'text';
+  if (mode === 'variants') return (cmd.variants || []).map((v) => String(v ?? ''));
+  if (mode === 'roll') return [String(cmd.response || ''), ...(cmd.ranges || []).map((r) => String(r?.text || ''))];
+  return [String(cmd?.response || '')];
+}
+
+/**
+ * Живая проверка черновика. ctx: { defaultPrefix, custom: [команды], builtins: ['so', …],
+ * reserved: [...], originalName, sample }. {@return { errors, warnings, trigger }}
+ * Ошибки блокируют сохранение (их же отклонит сервер), предупреждения — нет.
+ */
+function cmdValidate(cmd, ctx = {}) {
+  const errors = [];
+  const warnings = [];
+  const px = typeof ctx.defaultPrefix === 'string' ? ctx.defaultPrefix : '!';
+  const reserved = Array.isArray(ctx.reserved) ? ctx.reserved : [];
+  const name = String(cmd?.name ?? '').trim().toLowerCase();
+  const others = (Array.isArray(ctx.custom) ? ctx.custom : []).filter((c) => c?.name !== ctx.originalName);
+  if (!name) errors.push('Укажи имя команды');
+  else if (!CMD_NAME_RE.test(name)) errors.push('Имя: 1–32 символа — буквы, цифры, _ и -, без пробелов (префикс — отдельным полем)');
+  else if (reserved.includes(name)) errors.push(`Имя «${name}» занято встроенной командой`);
+  else if (others.some((c) => c.name === name)) errors.push(`Команда с именем «${name}» уже есть`);
+  const own = cmd?.prefix;
+  const pErr = own !== undefined && own !== null ? cmdPrefixError(own) : null;
+  if (pErr) errors.push(pErr);
+  const effPx = cmdPrefixOf(cmd, px);
+  const trigger = cmdTriggerOf({ ...cmd, name }, px);
+  if (name && !pErr) {
+    const clash = others.find((c) => cmdTriggerOf(c, px) === trigger);
+    if (clash) errors.push(`Триггер «${trigger}» уже занят командой «${clash.name}»`);
+    const rest = trigger.startsWith(px) ? trigger.slice(px.length) : null;
+    if (rest !== null && rest !== name && reserved.includes(rest)) errors.push(`Триггер «${trigger}» занят встроенной командой`);
+    else if (rest !== null && !reserved.includes(rest) && (ctx.builtins || []).map((b) => String(b).toLowerCase()).includes(rest)) {
+      warnings.push(`Триггер «${trigger}» совпадает со встроенной командой — сработает твоя, встроенная замолчит`);
+    }
+    warnings.push(...cmdPrefixWarnings(effPx, name));
+  }
+  const mode = cmd?.mode || 'text';
+  if (mode === 'text' && !String(cmd.response || '').trim()) errors.push('Нужен текст ответа');
+  if (mode === 'variants' && !(cmd.variants || []).some((v) => String(v ?? '').trim())) errors.push('Добавь хотя бы один вариант');
+  if (mode === 'roll') {
+    if (!String(cmd.response || '').trim()) errors.push('Нужен текст для чисел вне диапазонов (можно {roll})');
+    if (Number(cmd.rollMin) > Number(cmd.rollMax)) warnings.push('«от» больше «до» — бот поднимет «до» до «от»');
+  }
+  const texts = cmdReplyTexts(cmd);
+  if (texts.some((t) => t.trim().length > CMD_TEXT_MAX)) {
+    errors.push(`Ответ длиннее ${CMD_TEXT_MAX} символов — бот хранит не больше (лимит сообщения Twitch — ${CMD_TWITCH_MAX})`);
+  } else {
+    const vars = cmdSampleVars(ctx.sample);
+    if (texts.some((t) => cmdPreviewText(t, vars).length > CMD_TWITCH_MAX)) {
+      warnings.push(`С подставленными переменными ответ выходит длиннее ${CMD_TWITCH_MAX} символов — Twitch такое сообщение не пропустит`);
+    }
+  }
+  if (!cmd?.needsTarget && texts.some((t) => /\{target(_login)?\}/.test(t))) {
+    warnings.push('В ответе есть {target}, а «нужен @ник» выключен: без @ника {target} = сам вызвавший');
+  }
+  if (cmd?.chance !== undefined && cmd?.chance !== '' && Number(cmd.chance) === 0) warnings.push('Шанс 0% — команда никогда не ответит');
+  return { errors, warnings, trigger };
+}
+// ===== CMDLIB:END =====
+
+// что делает команда: 4 понятных вида поверх mode/needsTarget движка
+const CE_KINDS = {
+  text: { icon: '💬', label: 'простой ответ', hint: 'всегда одна и та же фраза' },
+  variants: { icon: '🎲', label: 'случайный вариант', hint: 'бот выбирает одну из фраз' },
+  roll: { icon: '#️⃣', label: 'случайное число', hint: 'число + свой ответ на диапазоны' },
+  target: { icon: '🎯', label: 'ответ кому-то (@ник)', hint: '{user} делает что-то с {target}' },
+};
 const cmdMode = (c) => c.mode || (c.type === 'random' ? 'variants' : 'text');
-const isFun = (c) => cmdMode(c) !== 'text' || Boolean(c.needsTarget) || c.type === 'rp';
+const ceKindOf = (c) => (cmdMode(c) === 'text' && c.needsTarget ? 'target' : cmdMode(c));
+const CE_VARS = ['{user}', '{target}', '{args}', '{channel}', '{uptime}', '{game}', '{random:1-100}', '{roll}'];
+
+// шаблоны-заготовки для «+ Новая команда» (бывшая карточка «⚡ Готовые шаблоны»)
+const RP_PRESETS = [
+  { mode: 'text', name: 'обнять', d: '{user} крепко обнимает {target} 🤗' },
+  { mode: 'text', name: 'поцеловать', d: '{user} чмокает {target} в щёчку 😘' },
+  { mode: 'text', name: 'погладить', d: '{user} гладит {target} по голове 🫶' },
+  { mode: 'text', name: 'накормить', d: '{user} угощает {target} пельмешками 🥟' },
+  { mode: 'text', name: 'уложить', d: '{user} кутает {target} в пледик: всё, спать! 😴' },
+  { mode: 'text', name: 'ударить', d: '{user} отвесила {target} лёгкий подзатыльник 💢' },
+  {
+    mode: 'roll', name: 'хорни', roll: [0, 100], fallback: '{user} хорни на {roll}% 🤔',
+    ranges: [
+      [0, 10, '{user} хорни на {roll}% — вы почти не хорни 😌'],
+      [11, 39, '{user} хорни на {roll}% — уже хорни 🙈'],
+      [40, 60, '{user} хорни на {roll}% — очень хорни 😳'],
+      [61, 89, '{user} хорни на {roll}% — срочно остудитесь 🧊'],
+      [90, 99, '{user} хорни на {roll}% — СРОЧНО остудитесь 🧊🥵'],
+      [100, 100, '{user} хорни на 100% — вы слишком хорни 🔥'],
+    ],
+  },
+  {
+    mode: 'roll', name: 'совместимость', roll: [0, 100], fallback: '{user} и {target} совместимы на {roll}% 🤷',
+    ranges: [
+      [0, 20, '{user} и {target} совместимы на {roll}% — нет химии 💔'],
+      [21, 50, '{user} и {target} совместимы на {roll}% — есть искра ✨'],
+      [51, 80, '{user} и {target} совместимы на {roll}% — любовь-морковь 💘'],
+      [81, 100, '{user} и {target} совместимы на {roll}% — созданы друг для друга 💍'],
+    ],
+  },
+  { mode: 'variants', name: 'шар', d: 'шар говорит: да 🔮|шар говорит: нет ❌|шар говорит: определённо 💯|шар говорит: спроси позже 🤷' },
+];
+
+/** Черновик команды из шаблона: {target} в тексте → сразу «нужен @ник». */
+function cePresetDraft(p) {
+  const d = ceBlankDraft(p.mode);
+  d.name = p.name;
+  if (p.mode === 'text') d.response = p.d;
+  else if (p.mode === 'variants') d.variants = p.d.split('|').map((s) => s.trim()).filter(Boolean);
+  else {
+    d.rollMin = p.roll[0];
+    d.rollMax = p.roll[1];
+    d.ranges = p.ranges.map(([from, to, text]) => ({ from, to, text }));
+    d.response = p.fallback;
+  }
+  d.needsTarget = cmdReplyTexts(d).some((t) => t.includes('{target}'));
+  return d;
+}
+
+function ceBlankDraft(kind) {
+  return {
+    name: '',
+    mode: kind === 'target' ? 'text' : kind,
+    needsTarget: kind === 'target',
+    response: '',
+    variants: kind === 'variants' ? [''] : [],
+    rollMin: 0,
+    rollMax: 100,
+    ranges: [],
+    chance: 100,
+    level: 'everyone',
+    allow: [],
+    cooldown: 5,
+    enabled: true,
+  };
+}
+
 let __cmdCache = [];
+let __cmdMeta = { defaultPrefix: '!', builtins: [], reserved: [] };
+// открытый редактор: { draft, originalName (null у новой), step: 'pick'|'edit', dirty, sampleRoll }
+let ceState = null;
+let ceFocusField = null; // последнее поле ответа в фокусе — сюда чипы вставляют переменные
 
 async function loadCommands() {
-  const { custom, builtins } = await api('/api/commands');
-  closeAccessMenu(); // таблица перерисовалась — старая кнопка могла исчезнуть
+  const data = await api('/api/commands');
+  const { custom, builtins } = data;
+  closeAccessMenu(); // список перерисовался — старая кнопка могла исчезнуть
   __cmdCache = custom;
-  const body = $('#cmds-body');
-  body.innerHTML = custom.map((c) => {
-    const mode = cmdMode(c);
-    const variants = c.variants || [];
-    const contentCell = mode === 'variants'
-      ? variantsListHTML(c)
-      : `<input class="f-response" value="${esc(c.response || '')}" maxlength="480" title="${mode === 'roll' ? 'текст для чисел вне диапазонов' : 'текст ответа'}" ${mode === 'roll' ? 'placeholder="числа вне диапазонов (можно {roll})"' : ''} />`;
-    return `
-    <tr data-name="${esc(c.name)}">
-      <td class="cellname"><code>!${esc(c.name)}</code> <span class="hint">${c.count || 0}×</span></td>
-      <td class="celltype"><span class="chip" title="${esc(MODE_RU[mode])}">${MODE_ICON[mode]} ${MODE_RU[mode]}</span>${c.needsTarget ? '<span class="chip">🎯 @ник</span>' : ''}</td>
-      <td class="cellresp">${contentCell}${mode === 'roll' ? `<div class="hint">от ${c.rollMin ?? 0} до ${c.rollMax ?? 100}, диапазонов: ${(c.ranges || []).length} — меню в 🎭 Фан-командах ниже</div>` : ''}</td>
-      <td class="celllevel">${accessBtnHTML('custom', c.name, c.level, c.allow)}</td>
-      <td class="cellcd"><input class="f-cooldown" type="number" min="0" max="3600" value="${c.cooldown ?? 0}" /></td>
-      <td class="cellon"><input class="f-enabled" type="checkbox" ${c.enabled !== false ? 'checked' : ''} /></td>
-      <td>
-        <button class="act cmd-save">💾</button>
-        <button class="act ghost cmd-del">🗑</button>
-      </td>
-    </tr>`;
-  }).join('') || '<tr><td colspan="7" class="hint">Пока нет кастомных команд — добавь первую!</td></tr>';
+  const px = typeof data.defaultPrefix === 'string' ? data.defaultPrefix : '!';
+  const songName = String(window.__settings?.songs?.commandName || '').toLowerCase().replace(/^!/, '');
+  __cmdMeta = {
+    defaultPrefix: px,
+    builtins: [...builtins.map((b) => String(b.name).replace(/^!/, '')), ...(songName ? [songName] : [])],
+    reserved: Array.isArray(data.reserved) ? data.reserved : [],
+  };
+  cePrefixHydrate();
+  ceRenderList();
 
   $('#builtins-body').innerHTML = builtins.map((b) => `
     <tr data-name="${esc(String(b.name).replace(/^!/, ''))}" class="${b.enabled ? '' : 'off'}">
-      <td class="cellname"><code>${esc(b.name)}</code></td>
+      <td class="cellname"><code>${esc(b.trigger ?? b.name)}</code></td>
       <td class="cellresp"><span title="${esc(b.label)}">${esc(b.desc || b.label)}</span></td>
       <td class="celllevel">${accessBtnHTML('builtin', b.name, b.level, b.allow)}</td>
       <td class="cellon"><input class="b-enabled" type="checkbox" ${b.enabled ? 'checked' : ''} /></td>
     </tr>`).join('') || '<tr><td colspan="4" class="hint">Встроенных команд нет 🤷</td></tr>';
 
-  renderFanCommands(custom);
+  // открыт редактор команды, которую удалили (в чате !delcmd) — закрываем; черновик правок не трогаем
+  if (ceState && ceState.originalName && !custom.some((c) => c.name === ceState.originalName)) ceClose(true);
+  else if (ceState?.step === 'edit') ceRefreshChecks();
 }
 
 // выключение/включение встроенной команды: панель шлёт полный список выключенных имён
@@ -588,7 +792,7 @@ $('#builtins-body').addEventListener('change', async (e) => {
       .map((r) => r.dataset.name);
     await api('/api/settings', { method: 'PUT', body: JSON.stringify({ builtins: { disabled } }) });
     row.classList.toggle('off', !checkbox.checked);
-    toast(`!${name} ${checkbox.checked ? 'включена' : 'выключена'}`);
+    toast(`${__cmdMeta.defaultPrefix}${name} ${checkbox.checked ? 'включена' : 'выключена'}`);
   } catch (err) {
     toast(err.message, true);
     checkbox.checked = !checkbox.checked; // откат
@@ -639,359 +843,527 @@ $('#quotes-body').addEventListener('click', async (e) => {
   } catch (err) { toast(err.message, true); }
 });
 
-// ---------------- фан-команды (вкладка «🎭 Фан») ----------------
+// ---------------- редактор кастомной команды ----------------
 
-const RP_PRESETS = [
-  { mode: 'text', name: 'обнять', d: '{user} крепко обнимает {target} 🤗' },
-  { mode: 'text', name: 'поцеловать', d: '{user} чмокает {target} в щёчку 😘' },
-  { mode: 'text', name: 'погладить', d: '{user} гладит {target} по голове 🫶' },
-  { mode: 'text', name: 'накормить', d: '{user} угощает {target} пельмешками 🥟' },
-  { mode: 'text', name: 'уложить', d: '{user} кутает {target} в пледик: всё, спать! 😴' },
-  { mode: 'text', name: 'ударить', d: '{user} отвесила {target} лёгкий подзатыльник 💢' },
-  {
-    mode: 'roll', name: 'хорни', roll: [0, 100], fallback: '{user} хорни на {roll}% 🤔',
-    ranges: [
-      [0, 10, '{user} хорни на {roll}% — вы почти не хорни 😌'],
-      [11, 39, '{user} хорни на {roll}% — уже хорни 🙈'],
-      [40, 60, '{user} хорни на {roll}% — очень хорни 😳'],
-      [61, 89, '{user} хорни на {roll}% — срочно остудитесь 🧊'],
-      [90, 99, '{user} хорни на {roll}% — СРОЧНО остудитесь 🧊🥵'],
-      [100, 100, '{user} хорни на 100% — вы слишком хорни 🔥'],
-    ],
-  },
-  {
-    mode: 'roll', name: 'совместимость', roll: [0, 100], fallback: '{user} и {target} совместимы на {roll}% 🤷',
-    ranges: [
-      [0, 20, '{user} и {target} совместимы на {roll}% — нет химии 💔'],
-      [21, 50, '{user} и {target} совместимы на {roll}% — есть искра ✨'],
-      [51, 80, '{user} и {target} совместимы на {roll}% — любовь-морковь 💘'],
-      [81, 100, '{user} и {target} совместимы на {roll}% — созданы друг для друга 💍'],
-    ],
-  },
-  { mode: 'variants', name: 'шар', d: 'шар говорит: да 🔮|шар говорит: нет ❌|шар говорит: определённо 💯|шар говорит: спроси позже 🤷' },
-];
-
-function rangeRowHTML(r = {}) {
-  return `
-    <div class="rr">
-      <input class="rr-from" type="number" min="0" max="1000000" value="${r.from ?? 0}" title="число от" />
-      <span class="hint">—</span>
-      <input class="rr-to" type="number" min="0" max="1000000" value="${r.to ?? 0}" title="число до" />
-      <input class="rr-text" value="${esc(r.text || '')}" maxlength="480" placeholder="ответ (можно {roll}, {user}, {target})" />
-      <button class="act ghost rr-del" title="убрать диапазон">✕</button>
-    </div>`;
+/** Контекст живой проверки: общий префикс, остальные команды, встроенные, образцы превью. */
+function ceCtx() {
+  return {
+    defaultPrefix: __cmdMeta.defaultPrefix,
+    custom: __cmdCache,
+    builtins: __cmdMeta.builtins,
+    reserved: __cmdMeta.reserved,
+    originalName: ceState?.originalName ?? null,
+    sample: ceSampleOver(),
+  };
 }
 
-function variantRowHTML(v = '') {
+/** Образцы из панели: {user} — стример/бот, {channel} — первый канал. */
+function ceSampleOver() {
+  const st = window.__state;
+  return {
+    user: st?.broadcaster?.login || st?.auth?.login || 'зритель',
+    channel: st?.config?.channels?.[0] || st?.runtime?.channels?.[0] || 'канал',
+  };
+}
+
+/** Короткий текст ответа для строки списка. */
+function ceShortReply(c) {
+  const mode = cmdMode(c);
+  const first = mode === 'variants' ? (c.variants || [])[0] : (c.response || (c.ranges || [])[0]?.text);
+  const t = String(first || '').replace(/\s+/g, ' ').trim();
+  const extra = mode === 'variants' && (c.variants || []).length > 1 ? ` (+${c.variants.length - 1})` : '';
+  return (t.length > 70 ? `${t.slice(0, 70)}…` : t) + extra;
+}
+
+function ceRenderList() {
+  const px = __cmdMeta.defaultPrefix;
+  const q = String($('#ce-search')?.value || '').trim().toLowerCase();
+  const rows = __cmdCache.filter((c) => !q
+    || cmdTriggerOf(c, px).includes(q)
+    || String(c.name).includes(q)
+    || cmdReplyTexts({ ...c, mode: cmdMode(c) }).some((t) => t.toLowerCase().includes(q)));
+  const sel = ceState?.originalName ?? null;
+  $('#ce-list').innerHTML = rows.map((c) => {
+    const k = CE_KINDS[ceKindOf(c)];
+    const on = c.enabled !== false;
+    return `
+    <div class="ce-item${c.name === sel ? ' sel' : ''}${on ? '' : ' off'}" data-name="${esc(c.name)}" tabindex="0" title="открыть настройки">
+      <code class="ce-trig">${esc(cmdTriggerOf(c, px))}</code>
+      <span class="ce-kind" title="${esc(k.label)}">${k.icon}</span>
+      <span class="ce-short">${esc(ceShortReply(c)) || '<i>пусто</i>'}</span>
+      <span class="ce-acc" title="кому можно">${esc(accessSummary(c.allow, c.level))}</span>
+      <label class="ce-onoff" title="включена"><input type="checkbox" class="ce-toggle" ${on ? 'checked' : ''} /></label>
+    </div>`;
+  }).join('') || `<p class="hint">${__cmdCache.length ? 'Ничего не нашлось 🤷' : 'Пока нет кастомных команд — нажми «+ Новая команда» 👆'}</p>`;
+}
+
+$('#ce-search').addEventListener('input', ceRenderList);
+
+// клик по строке — открыть редактор; тумблер «вкл» сохраняется сразу
+$('#ce-list').addEventListener('click', (e) => {
+  if (e.target.closest('.ce-onoff')) return;
+  const item = e.target.closest('.ce-item[data-name]');
+  if (item) ceOpen(item.dataset.name);
+});
+$('#ce-list').addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter') return;
+  const item = e.target.closest('.ce-item[data-name]');
+  if (item) ceOpen(item.dataset.name);
+});
+$('#ce-list').addEventListener('change', async (e) => {
+  if (!e.target.classList.contains('ce-toggle')) return;
+  const name = e.target.closest('.ce-item')?.dataset.name;
+  const orig = __cmdCache.find((c) => c.name === name);
+  if (!orig) return;
+  const box = e.target;
+  box.disabled = true;
+  try {
+    await api('/api/commands', { method: 'PUT', body: JSON.stringify({ ...orig, enabled: box.checked }) });
+    toast(`${cmdTriggerOf(orig, __cmdMeta.defaultPrefix)} ${box.checked ? 'включена' : 'выключена'}`);
+    // открытый редактор этой же команды: синхронизируем галку, если там нет несохранённых правок
+    if (ceState?.originalName === name && !ceState.dirty) ceState.draft.enabled = box.checked;
+    await loadCommands();
+    if (ceState?.originalName === name && !ceState.dirty) ceRender();
+  } catch (err) {
+    box.checked = !box.checked;
+    toast(err.message, true);
+  } finally {
+    box.disabled = false;
+  }
+});
+
+/** Несохранённые правки — спросить, прежде чем выбросить. */
+function ceConfirmDiscard() {
+  return !ceState?.dirty || confirm('В редакторе команды есть несохранённые правки. Выбросить их?');
+}
+
+function ceOpen(name) {
+  if (ceState?.originalName === name) return;
+  if (!ceConfirmDiscard()) return;
+  const c = __cmdCache.find((x) => x.name === name);
+  if (!c) return;
+  const draft = JSON.parse(JSON.stringify({ ...ceBlankDraft(cmdMode(c)), ...c, mode: cmdMode(c) }));
+  ceState = { draft, originalName: name, step: 'edit', dirty: false, sampleRoll: null };
+  editorDirtyOff('ce');
+  ceRender();
+  ceRenderList();
+}
+
+function ceNew() {
+  if (!ceConfirmDiscard()) return;
+  ceState = { draft: ceBlankDraft('text'), originalName: null, step: 'pick', dirty: false, sampleRoll: null };
+  editorDirtyOff('ce');
+  ceRender();
+  ceRenderList();
+}
+
+function ceClose(force = false) {
+  if (!force && !ceConfirmDiscard()) return;
+  ceState = null;
+  ceFocusField = null;
+  editorDirtyOff('ce');
+  $('#ce-editor').classList.add('hidden');
+  $('#ce-editor').innerHTML = '';
+  $('#ce-empty').classList.remove('hidden');
+  ceRenderList();
+}
+
+$('#ce-new').addEventListener('click', ceNew);
+
+function ceVariantRowHTML(v = '') {
   return `
     <div class="vr">
-      <input class="f-variant" value="${esc(v)}" maxlength="480" placeholder="вариант ответа — можно {user}, {target}, {random:1-100}" />
+      <input class="f-variant ce-reply" value="${esc(v)}" placeholder="вариант ответа — можно {user}, {target}, {random:1-100}" />
       <button class="act ghost v-del" title="убрать вариант">✕</button>
     </div>`;
 }
 
-/** Варианты: построчный редактор, свёрнутый в одну строку «вариантов: N» — разворачивается для правки. */
-function variantsListHTML(c) {
-  const list = c?.variants || [];
-  const preview = list.length
-    ? `${esc(String(list[0]).slice(0, 60))}${list[0].length > 60 || list.length > 1 ? '…' : ''}`
-    : 'пусто';
-  const extra = list.length > 1 ? ` <span class="hint">и ещё ${list.length - 1}</span>` : '';
+function ceRangeRowHTML(r = {}) {
   return `
-    <details class="rp-sub">
-      <summary>🎲 вариантов: ${list.length} — ${preview}${extra}</summary>
-      <div class="f-variants-list">
-        ${list.map((v) => variantRowHTML(v)).join('')}
+    <div class="rr">
+      <input class="rr-from" type="number" min="0" max="1000000" value="${esc(r.from ?? 0)}" title="число от" />
+      <span class="hint">—</span>
+      <input class="rr-to" type="number" min="0" max="1000000" value="${esc(r.to ?? 0)}" title="число до" />
+      <input class="rr-text ce-reply" value="${esc(r.text || '')}" placeholder="ответ (можно {roll}, {user}, {target})" />
+      <button class="act ghost rr-del" title="убрать диапазон">✕</button>
+    </div>`;
+}
+
+/** Поля ответа под выбранный вид — только нужные. */
+function ceFieldsHTML(d) {
+  if (d.mode === 'variants') {
+    const list = (d.variants || []).length ? d.variants : [''];
+    return `<label class="hint">варианты — бот выбирает один случайно</label>
+      <div class="f-variants-list">${list.map((v) => ceVariantRowHTML(v)).join('')}
         <button class="act ghost v-add">+ вариант</button>
-      </div>
-    </details>`;
-}
-
-// добавить/убрать вариант — работает в таблице, в фан-меню и в форме создания (делегирование)
-document.addEventListener('click', (e) => {
-  if (e.target.classList.contains('v-del')) {
-    e.target.closest('.vr')?.remove();
-    return;
+      </div>`;
   }
-  if (e.target.classList.contains('v-add')) {
-    const list = e.target.closest('.f-variants-list');
-    if (!list) return;
-    e.target.insertAdjacentHTML('beforebegin', variantRowHTML(''));
-    const rows = list.querySelectorAll('.vr input.f-variant');
-    rows[rows.length - 1]?.focus();
-  }
-});
-
-/** Собрать варианты из построчного редактора. */
-function collectVariants(root) {
-  return [...(root?.querySelectorAll('.f-variant') ?? [])].map((i) => i.value.trim()).filter(Boolean);
-}
-
-function fanModeFieldsHTML(c, mode) {
-  if (mode === 'variants') {
-    return `<label class="hint">варианты — по одному в строке, бот выбирает случайно</label>
-      ${variantsListHTML(c)}`;
-  }
-  if (mode === 'roll') {
-    const ranges = (c.ranges || []).map((r) => rangeRowHTML(r)).join('') || '<p class="hint">диапазонов пока нет — жми «+ диапазон» (пример: 1 — «почти не хорни», 40-50 — «очень хорни»)</p>';
+  if (d.mode === 'roll') {
     return `
       <div class="rp-row">
-        <label class="hint">число от <input class="f-min" type="number" min="0" max="1000000" value="${c.rollMin ?? 0}" /></label>
-        <label class="hint">до <input class="f-max" type="number" min="0" max="1000000" value="${c.rollMax ?? 100}" /></label>
-        <span class="hint">в текстах доступна переменная <code>{roll}</code> — выпавшее число</span>
+        <label class="hint">число от <input class="ce-min" type="number" min="0" max="1000000" value="${esc(d.rollMin ?? 0)}" /></label>
+        <label class="hint">до <input class="ce-max" type="number" min="0" max="1000000" value="${esc(d.rollMax ?? 100)}" /></label>
+        <span class="hint"><code>{roll}</code> — выпавшее число</span>
       </div>
       <label class="hint">ответы по диапазонам чисел</label>
-      <div class="rp-ranges" data-ranges>${ranges}
-        <button class="act ghost f-range-add">+ диапазон</button>
+      <div class="rp-ranges">${(d.ranges || []).map((r) => ceRangeRowHTML(r)).join('')}
+        <button class="act ghost ce-range-add">+ диапазон</button>
       </div>
-      <label class="hint">числа вне диапазонов → <input class="f-response" value="${esc(c.response || '')}" maxlength="480" placeholder="текст-заглушка (можно {roll})" /></label>`;
+      <label class="hint">числа вне диапазонов</label>
+      <input class="ce-response ce-reply" value="${esc(d.response || '')}" placeholder="например: {user} выбросил {roll} 🎲" />`;
   }
   return `<label class="hint">текст ответа</label>
-    <input class="f-response" value="${esc(c.response || '')}" maxlength="480" placeholder="{user} обнимает {target} 🤗" />`;
+    <textarea class="ce-response ce-reply" rows="2" placeholder="${d.needsTarget ? '{user} обнимает {target} 🤗' : 'Все ссылки — в описании канала 💜'}">${esc(d.response || '')}</textarea>`;
 }
 
-function fanItemHTML(c) {
-  const mode = cmdMode(c);
-  return `
-  <details class="rp-item" data-name="${esc(c.name)}">
-    <summary>
-      <code>!${esc(c.name)}</code>
-      <span class="chip" title="${esc(MODE_RU[mode])}">${MODE_ICON[mode]} ${MODE_RU[mode]}</span>
-      ${c.needsTarget ? '<span class="chip">🎯 нужен @ник</span>' : ''}
-      <span class="hint">${c.count || 0}×</span>
-    </summary>
-    <div class="rp-config">
-      <div class="rp-row">
-        <label class="hint">режим
-          <select class="f-mode">${Object.entries(MODE_RU).map(([v, l]) => `<option value="${v}"${mode === v ? ' selected' : ''}>${MODE_ICON[v]} ${l}</option>`).join('')}</select>
-        </label>
-        <label class="hint"><input class="f-target" type="checkbox" ${c.needsTarget ? 'checked' : ''} /> 🎯 нужен @ник</label>
-        <label class="hint">шанс % <input class="f-chance" type="number" min="0" max="100" value="${c.chance ?? 100}" title="0 — молчит всегда, 100 — отвечает всегда" /></label>
-        <label class="hint">кулдаун, сек <input class="f-cooldown" type="number" min="0" max="3600" value="${c.cooldown ?? 0}" /></label>
-        <label class="hint">доступ ${accessBtnHTML('custom', c.name, c.level, c.allow)}</label>
-        <label class="hint"><input class="f-enabled" type="checkbox" ${c.enabled !== false ? 'checked' : ''} /> вкл</label>
+function ceRender() {
+  const box = $('#ce-editor');
+  if (!ceState) { ceClose(true); return; }
+  $('#ce-empty').classList.add('hidden');
+  box.classList.remove('hidden');
+  const d = ceState.draft;
+  const isNew = !ceState.originalName;
+  if (ceState.step === 'pick') {
+    box.innerHTML = `
+      <div class="ce-head"><h3>➕ Новая команда — что она делает?</h3><button class="act ghost ce-close" title="закрыть">✕</button></div>
+      <div class="ce-kinds big">${Object.entries(CE_KINDS).map(([k, v]) => `
+        <button class="ce-kind-btn" data-kind="${k}"><b>${v.icon} ${esc(v.label)}</b><span class="hint">${esc(v.hint)}</span></button>`).join('')}
       </div>
-      <div class="f-mode-fields">${fanModeFieldsHTML(c, mode)}</div>
-      <div class="rp-row">
-        <button class="act f-test" title="написать сейчас в канал из «Быстрых действий» (при шансе <100 может молчать)">Тест</button>
-        <button class="act f-save">💾 Сохранить</button>
-        <button class="act ghost f-del">🗑 Удалить</button>
-      </div>
+      <p class="hint">…или начни с готового шаблона — потом поправишь под себя:</p>
+      <div class="chips">${RP_PRESETS.map((p, i) => `<button class="chip preset ce-preset" data-preset="${i}" title="${esc(p.d || p.fallback || '')}">${CE_KINDS[p.mode === 'text' ? 'target' : p.mode].icon} ${esc(p.name)}</button>`).join('')}</div>`;
+    return;
+  }
+  const px = __cmdMeta.defaultPrefix;
+  const pxMode = d.prefix === undefined || d.prefix === null ? 'default' : (d.prefix === '' ? 'none' : 'own');
+  const kind = ceKindOf(d);
+  box.innerHTML = `
+    <div class="ce-head">
+      <h3>${isNew ? '➕ Новая команда' : `✏️ <code>${esc(cmdTriggerOf(__cmdCache.find((c) => c.name === ceState.originalName) ?? d, px))}</code>`}</h3>
+      ${isNew ? '' : `<span class="hint">вызовов: ${Number(d.count) || 0}</span>`}
+      <button class="act ghost ce-close" title="закрыть">✕</button>
     </div>
-  </details>`;
+    <div class="ce-kinds">${Object.entries(CE_KINDS).map(([k, v]) => `
+      <button class="ce-kind-btn${k === kind ? ' active' : ''}" data-kind="${k}" title="${esc(v.hint)}">${v.icon} ${esc(v.label)}</button>`).join('')}
+    </div>
+    <div class="rp-row">
+      <label class="hint">префикс
+        <select class="ce-pxmode">
+          <option value="default"${pxMode === 'default' ? ' selected' : ''}>общий (${esc(px || 'без префикса')})</option>
+          <option value="own"${pxMode === 'own' ? ' selected' : ''}>свой</option>
+          <option value="none"${pxMode === 'none' ? ' selected' : ''}>без префикса</option>
+        </select>
+      </label>
+      <label class="hint ce-pxown-wrap${pxMode === 'own' ? '' : ' hidden'}">свой префикс
+        <input class="ce-pxown" value="${esc(pxMode === 'own' ? d.prefix : '')}" placeholder="? $ !! . >" autocomplete="off" spellcheck="false" />
+      </label>
+      <label class="hint">имя команды
+        <input class="ce-name" value="${esc(d.name || '')}" maxlength="40" placeholder="например: обнять" autocomplete="off" spellcheck="false" />
+      </label>
+      <span class="ce-trigger hint"></span>
+    </div>
+    <div class="ce-vars"><span class="hint">вставить в ответ:</span>${CE_VARS.map((v) => `<button class="chip ce-var" data-var="${esc(v)}" title="вставить в поле ответа, где стоит курсор">${esc(v)}</button>`).join('')}</div>
+    <div class="ce-fields f-mode-fields">${ceFieldsHTML(d)}</div>
+    <div class="rp-row">
+      <label class="hint"><span><input class="ce-target" type="checkbox" ${d.needsTarget ? 'checked' : ''} /> 🎯 нужен @ник</span></label>
+      <label class="hint">шанс, % <input class="ce-chance" type="number" min="0" max="100" value="${esc(d.chance ?? 100)}" title="0 — молчит всегда, 100 — отвечает всегда" /></label>
+      <label class="hint">кулдаун, сек <input class="ce-cooldown" type="number" min="0" max="3600" value="${esc(d.cooldown ?? 0)}" /></label>
+      <label class="hint">доступ ${accessBtnHTML('custom', d.name, d.level, d.allow)}</label>
+      <label class="hint"><span><input class="ce-enabled" type="checkbox" ${d.enabled !== false ? 'checked' : ''} /> включена</span></label>
+    </div>
+    <div class="ce-preview"></div>
+    <div class="ce-msgs"></div>
+    <div class="rp-row ce-actions">
+      <button class="act ce-save">💾 Сохранить</button>
+      ${isNew ? '' : '<button class="act ghost ce-test" title="бот вызовет СОХРАНЁННУЮ версию команды в канале из «Быстрых действий» (с модерскими правами; кулдаун и шанс действуют)">▶ Тест в чат</button>'}
+      ${isNew ? '' : '<button class="act ghost ce-del">🗑 Удалить</button>'}
+      <button class="act ghost ce-close">Отмена</button>
+    </div>`;
+  ceRefreshChecks();
 }
 
-function renderFanCommands(custom) {
-  const fun = custom.filter(isFun);
-  $('#fan-list').innerHTML = fun.map((c) => fanItemHTML(c)).join('') || '<p class="hint">Фан-команд нет — создай выше или ткни готовый шаблон 👇</p>';
-  $('#fan-presets').innerHTML = RP_PRESETS.map((p, i) =>
-    `<span class="chip preset" data-preset="${i}" title="${esc(p.d || p.fallback || '')}">${MODE_ICON[p.mode]} !${esc(p.name)}</span>`
-  ).join('');
+/** DOM редактора → черновик (поля, которых сейчас нет на экране, остаются как были). */
+function ceCollect() {
+  const box = $('#ce-editor');
+  const d = ceState?.draft;
+  if (!d || ceState.step !== 'edit') return d;
+  const q = (s) => box.querySelector(s);
+  const pxMode = q('.ce-pxmode')?.value || 'default';
+  if (pxMode === 'default') delete d.prefix;
+  else if (pxMode === 'none') d.prefix = '';
+  else d.prefix = q('.ce-pxown')?.value ?? '';
+  d.name = String(q('.ce-name')?.value ?? '').trim().toLowerCase().replace(/^!/, '');
+  d.needsTarget = Boolean(q('.ce-target')?.checked);
+  d.chance = q('.ce-chance')?.value === '' ? 100 : Number(q('.ce-chance')?.value ?? 100);
+  d.cooldown = Number(q('.ce-cooldown')?.value || 0);
+  d.enabled = Boolean(q('.ce-enabled')?.checked);
+  const acc = q('.apicker-btn');
+  if (acc) {
+    d.level = acc.dataset.level || d.level || 'everyone';
+    d.allow = (acc.dataset.allow || '').split(',').map((s) => s.trim()).filter(Boolean);
+  }
+  if (d.mode === 'variants') d.variants = [...box.querySelectorAll('.f-variant')].map((i) => i.value);
+  if (d.mode === 'roll') {
+    d.rollMin = Number(q('.ce-min')?.value || 0);
+    d.rollMax = Number(q('.ce-max')?.value || 0);
+    d.ranges = [...box.querySelectorAll('.rp-ranges .rr')].map((rr) => ({
+      from: Number(rr.querySelector('.rr-from').value || 0),
+      to: Number(rr.querySelector('.rr-to').value || 0),
+      text: rr.querySelector('.rr-text').value,
+    }));
+  }
+  if (q('.ce-response')) d.response = q('.ce-response').value;
+  return d;
 }
 
-$('#cmds-body').addEventListener('click', async (e) => {
-  const row = e.target.closest('tr[data-name]');
-  if (!row) return;
-  const name = row.dataset.name;
-  if (e.target.classList.contains('cmd-del')) {
-    if (!confirm(`Удалить команду !${name}?`)) return;
-    try {
-      await api(`/api/commands?name=${encodeURIComponent(name)}`, { method: 'DELETE' });
-      toast(`Команда !${name} удалена`);
-      loadCommands();
-    } catch (err) { toast(err.message, true); }
-  }
-  if (e.target.classList.contains('cmd-save')) {
-    const orig = __cmdCache.find((c) => c.name === name) ?? { name };
-    const mode = cmdMode(orig);
-    // сохраняем поверх исходника: режимы/диапазоны/таргет не теряются
-    const accessBtn = row.querySelector('.apicker-btn');
-    const body = {
-      ...orig,
-      level: accessBtn?.dataset.level || orig.level || 'everyone',
-      allow: (accessBtn?.dataset.allow || '').split(',').map((s) => s.trim()).filter(Boolean),
-      cooldown: Number(row.querySelector('.f-cooldown').value || 0),
-      enabled: row.querySelector('.f-enabled').checked,
-    };
-    if (mode === 'variants') {
-      body.variants = collectVariants(row);
-    }
-    if (row.querySelector('.f-response')) body.response = row.querySelector('.f-response').value;
-    try {
-      await api('/api/commands', { method: 'PUT', body: JSON.stringify(body) });
-      toast(`Команда !${name} сохранена`);
-      loadCommands();
-    } catch (err) { toast(err.message, true); }
-  }
-});
+/** Превью «в чате будет» + сообщения проверки + подпись триггера. */
+function ceRefreshChecks() {
+  const box = $('#ce-editor');
+  if (!ceState || ceState.step !== 'edit') return;
+  const d = ceCollect();
+  const ctx = ceCtx();
+  const v = cmdValidate(d, ctx);
+  const vars = cmdSampleVars(ctx.sample);
+  const shownTrigger = d.name ? v.trigger : `${cmdPrefixOf(d, ctx.defaultPrefix)}…`;
+  box.querySelector('.ce-trigger').innerHTML = `в чате: <code>${esc(shownTrigger)}</code>`;
+  box.querySelector('.ce-pxown-wrap')?.classList.toggle('hidden', box.querySelector('.ce-pxmode')?.value !== 'own');
 
-$('#add-btn').addEventListener('click', async () => {
-  const body = {
-    name: $('#add-name').value,
-    mode: 'text',
-    response: $('#add-content').value,
-    level: $('#add-level').value,
-    cooldown: Number($('#add-cooldown').value || 0),
-    enabled: true,
+  // превью: зритель пишет «триггер @кто-то», бот отвечает
+  const lines = [];
+  const say = (t) => {
+    const s = String(t ?? '').trim();
+    const shown = s.length > CMD_TWITCH_MAX ? `${s.slice(0, CMD_TWITCH_MAX)}…` : s;
+    lines.push(`<div class="ce-pv bot"><b>бот:</b> ${shown ? esc(shown) : '<i>— пусто, бот промолчит —</i>'} <span class="hint">(${s.length})</span></div>`);
   };
-  try {
-    await api('/api/commands', { method: 'PUT', body: JSON.stringify(body) });
-    $('#add-name').value = '';
-    $('#add-content').value = '';
-    toast('Команда добавлена ✅');
-    loadCommands();
-  } catch (e) { toast(e.message, true); }
+  if (d.mode === 'variants') {
+    const list = (d.variants || []).filter((x) => String(x).trim());
+    list.slice(0, 5).forEach((x) => say(cmdPreviewText(x, vars)));
+    if (!list.length) say('');
+    if (list.length > 5) lines.push(`<div class="hint">…и ещё ${list.length - 5} вариант(ов)</div>`);
+  } else if (d.mode === 'roll') {
+    const lo = Math.max(0, Number(d.rollMin) || 0);
+    const hi = Math.max(lo, Number(d.rollMax) || 0);
+    let roll = ceState.sampleRoll;
+    if (roll === null || roll < lo || roll > hi) roll = Math.floor((lo + hi) / 2);
+    lines.push(`<div class="hint">выпало число ${roll} <button class="chip ce-reroll" title="другое случайное число">🎲 другое</button></div>`);
+    say(cmdPreviewText(cmdRollText(d, roll), { ...vars, roll }));
+  } else {
+    say(cmdPreviewText(d.response, vars));
+  }
+  const chance = Number(d.chance ?? 100);
+  box.querySelector('.ce-preview').innerHTML = `
+    <div class="ce-pv-title">💬 в чате будет:</div>
+    <div class="ce-pv"><b>${esc(vars.user)}:</b> ${esc(shownTrigger)} @кто-то</div>
+    ${lines.join('')}
+    ${d.needsTarget ? `<div class="hint">без @ника бот ответит: «укажи ник: ${esc(shownTrigger)} @ник»</div>` : ''}
+    ${chance < 100 ? `<div class="hint">отвечает с шансом ${esc(chance)}%</div>` : ''}
+    <div class="hint">образцы: {uptime}, {game}, {random} и т.п. — примерные значения</div>`;
+  box.querySelector('.ce-msgs').innerHTML = [
+    ...v.errors.map((m) => `<div class="ce-msg err">⛔ ${esc(m)}</div>`),
+    ...v.warnings.map((m) => `<div class="ce-msg warn">⚠ ${esc(m)}</div>`),
+  ].join('');
+  box.querySelector('.ce-save').disabled = v.errors.length > 0;
+}
+
+function ceTouched() {
+  if (!ceState) return;
+  ceState.dirty = true;
+  editorDirtyOn('ce');
+  ceRefreshChecks();
+}
+
+/** Вставить переменную в поле ответа на место курсора (или в первое поле ответа). */
+function ceInsertVar(token) {
+  const box = $('#ce-editor');
+  let el = ceFocusField;
+  if (!el || !el.isConnected || !box.contains(el)) el = box.querySelector('.ce-reply');
+  if (!el) return;
+  const start = el.selectionStart ?? el.value.length;
+  const end = el.selectionEnd ?? start;
+  el.value = `${el.value.slice(0, start)}${token}${el.value.slice(end)}`;
+  el.focus();
+  const caret = start + token.length;
+  el.setSelectionRange?.(caret, caret);
+  ceFocusField = el;
+  ceTouched();
+}
+
+$('#ce-editor').addEventListener('focusin', (e) => {
+  if (e.target.classList?.contains('ce-reply')) ceFocusField = e.target;
+});
+// чипы-переменные не забирают фокус: курсор в поле ответа остаётся на месте
+$('#ce-editor').addEventListener('mousedown', (e) => {
+  if (e.target.closest('.ce-var')) e.preventDefault();
+});
+$('#ce-editor').addEventListener('input', (e) => {
+  if (e.target.closest('.ce-editor')) ceTouched();
+});
+$('#ce-editor').addEventListener('change', (e) => {
+  if (e.target.classList.contains('ce-pxmode')) {
+    if (e.target.value === 'own') {
+      const own = $('#ce-editor .ce-pxown');
+      if (own && !own.value) own.focus();
+    }
+  }
+  ceTouched();
+});
+// доступ меняется во всплывающем меню (вне редактора) — после выбора пересчитать превью/грязь
+apickerMenu.addEventListener('change', () => {
+  if (ceState?.step === 'edit' && apickerTarget && $('#ce-editor').contains(apickerTarget)) ceTouched();
 });
 
-// --- обработчики фан-студии ---
-
-// смена режима внутри меню — пересобрать поля, сохранив раскрытость
-$('#fan-list').addEventListener('change', (e) => {
-  const item = e.target.closest('.rp-item[data-name]');
-  if (!item || !e.target.classList.contains('f-mode')) return;
-  const cmd = __cmdCache.find((c) => c.name === item.dataset.name);
-  if (!cmd) return;
-  const wasOpen = item.open;
-  item.outerHTML = fanItemHTML({ ...cmd, mode: e.target.value });
-  const fresh = document.querySelector(`#fan-list .rp-item[data-name="${cmd.name}"]`);
-  if (fresh) fresh.open = wasOpen;
-});
-
-$('#fan-list').addEventListener('click', async (e) => {
-  const item = e.target.closest('.rp-item[data-name]');
-  if (!item) return;
-  const name = item.dataset.name;
-  const orig = __cmdCache.find((c) => c.name === name) ?? { name };
-  if (e.target.classList.contains('rr-del')) { e.target.closest('.rr')?.remove(); return; }
-  if (e.target.classList.contains('f-range-add')) {
-    item.querySelector('[data-ranges]')?.insertAdjacentHTML('beforeend', rangeRowHTML({}));
+$('#ce-editor').addEventListener('click', async (e) => {
+  const t = e.target;
+  if (!ceState) return;
+  if (t.closest('.ce-close')) { ceClose(); return; }
+  const kindBtn = t.closest('.ce-kind-btn');
+  if (kindBtn) {
+    const kind = kindBtn.dataset.kind;
+    if (ceState.step === 'pick') {
+      ceState.draft = ceBlankDraft(kind);
+      ceState.step = 'edit';
+    } else {
+      const d = ceCollect();
+      d.mode = kind === 'target' ? 'text' : kind;
+      if (kind === 'target') d.needsTarget = true;
+      else if (kind === 'text') d.needsTarget = false; // «простой ответ» — без @ника
+      if (d.mode === 'variants' && !(d.variants || []).length) d.variants = d.response ? [d.response] : [''];
+      ceState.dirty = true;
+      editorDirtyOn('ce');
+    }
+    ceRender();
+    $('#ce-editor .ce-name')?.focus();
     return;
   }
-  if (e.target.classList.contains('f-del')) {
-    if (!confirm(`Удалить команду !${name}?`)) return;
+  const preset = t.closest('.ce-preset');
+  if (preset) {
+    ceState.draft = cePresetDraft(RP_PRESETS[Number(preset.dataset.preset)]);
+    ceState.step = 'edit';
+    ceState.dirty = true;
+    editorDirtyOn('ce');
+    ceRender();
+    return;
+  }
+  const varChip = t.closest('.ce-var');
+  if (varChip) { ceInsertVar(varChip.dataset.var); return; }
+  if (t.closest('.ce-reroll')) {
+    const d = ceCollect();
+    const lo = Math.max(0, Number(d.rollMin) || 0);
+    const hi = Math.max(lo, Number(d.rollMax) || 0);
+    ceState.sampleRoll = lo + Math.floor(Math.random() * (hi - lo + 1));
+    ceRefreshChecks();
+    return;
+  }
+  if (t.classList.contains('v-add')) {
+    t.insertAdjacentHTML('beforebegin', ceVariantRowHTML(''));
+    const rows = $('#ce-editor').querySelectorAll('.f-variant');
+    rows[rows.length - 1]?.focus();
+    ceTouched();
+    return;
+  }
+  if (t.classList.contains('v-del')) { t.closest('.vr')?.remove(); ceTouched(); return; }
+  if (t.classList.contains('ce-range-add')) {
+    t.insertAdjacentHTML('beforebegin', ceRangeRowHTML({}));
+    ceTouched();
+    return;
+  }
+  if (t.classList.contains('rr-del')) { t.closest('.rr')?.remove(); ceTouched(); return; }
+  if (t.classList.contains('ce-save')) { await ceSave(); return; }
+  if (t.classList.contains('ce-del')) {
+    const name = ceState.originalName;
+    const trig = cmdTriggerOf(__cmdCache.find((c) => c.name === name) ?? { name }, __cmdMeta.defaultPrefix);
+    if (!confirm(`Удалить команду ${trig}?`)) return;
     try {
       await api(`/api/commands?name=${encodeURIComponent(name)}`, { method: 'DELETE' });
-      toast(`Команда !${name} удалена`);
-      loadCommands();
+      toast(`Команда ${trig} удалена 🗑`);
+      ceClose(true);
+      await loadCommands();
     } catch (err) { toast(err.message, true); }
     return;
   }
-  if (e.target.classList.contains('f-test')) {
+  if (t.classList.contains('ce-test')) {
+    if (ceState.dirty) toast('В тест уйдёт сохранённая версия — сначала 💾, если хочешь проверить правки', true);
     try {
-      await api('/api/actions/cmdtest', { method: 'POST', body: JSON.stringify({ name, channel: qaChannel() }) });
+      await api('/api/actions/cmdtest', { method: 'POST', body: JSON.stringify({ name: ceState.originalName, channel: qaChannel() }) });
       toast('Отправлено — глянь чат');
     } catch (err) { toast(err.message, true); }
-    return;
-  }
-  if (e.target.classList.contains('f-save')) {
-    const mode = item.querySelector('.f-mode')?.value || cmdMode(orig);
-    const accessBtn = item.querySelector('.apicker-btn');
-    const body = {
-      ...orig,
-      name,
-      mode,
-      needsTarget: item.querySelector('.f-target').checked,
-      chance: Number(item.querySelector('.f-chance').value ?? 100),
-      cooldown: Number(item.querySelector('.f-cooldown').value || 0),
-      level: accessBtn?.dataset.level || orig.level || 'everyone',
-      allow: (accessBtn?.dataset.allow || '').split(',').map((s) => s.trim()).filter(Boolean),
-      enabled: item.querySelector('.f-enabled').checked,
-    };
-    if (mode === 'variants') {
-      body.variants = collectVariants(item);
-    } else if (mode === 'roll') {
-      body.rollMin = Number(item.querySelector('.f-min').value ?? 0);
-      body.rollMax = Number(item.querySelector('.f-max').value ?? 100);
-      body.ranges = [...item.querySelectorAll('.rr')].map((rr) => ({
-        from: Number(rr.querySelector('.rr-from').value || 0),
-        to: Number(rr.querySelector('.rr-to').value || 0),
-        text: rr.querySelector('.rr-text').value.trim(),
-      })).filter((r) => r.text);
-      body.response = item.querySelector('.f-response').value;
-    } else {
-      body.response = item.querySelector('.f-response').value;
-    }
-    try {
-      await api('/api/commands', { method: 'PUT', body: JSON.stringify(body) });
-      toast(`!${name} сохранена ✅`);
-      loadCommands();
-    } catch (err) { toast(err.message, true); }
   }
 });
 
-// форма создания фан-команды
-$('#fan-add-mode').addEventListener('change', () => {
-  const mode = $('#fan-add-mode').value;
-  $('#fan-add-min').classList.toggle('hidden', mode !== 'roll');
-  $('#fan-add-max').classList.toggle('hidden', mode !== 'roll');
-  $('#fan-add-text').classList.toggle('hidden', mode === 'variants');
-  $('#fan-add-variants').classList.toggle('hidden', mode !== 'variants');
-  if (mode === 'variants' && !$('#fan-add-variants .f-variant')) {
-    $('#fan-add-variants .f-variants-list').insertAdjacentHTML('afterbegin', variantRowHTML(''));
-  }
-  const ph = { text: 'текст ответа — например: {user} обнимает {target} 🤗', roll: 'числа вне диапазонов (можно {roll}) — сами диапазоны добавишь в меню' };
-  $('#fan-add-text').placeholder = ph[mode] || ph.text;
-});
-
-$('#fan-add-btn').addEventListener('click', async () => {
-  const mode = $('#fan-add-mode').value;
-  const content = $('#fan-add-text').value;
+/** Сохранить черновик: PUT команды; при переименовании — старое имя удаляется после успешного сохранения. */
+async function ceSave() {
+  const d = ceCollect();
+  const v = cmdValidate(d, ceCtx());
+  if (v.errors.length) { toast(v.errors[0], true); return; }
   const body = {
-    name: $('#fan-add-name').value,
-    mode,
-    needsTarget: $('#fan-add-target').checked,
-    level: 'everyone',
-    cooldown: 5,
-    chance: 100,
-    enabled: true,
+    ...d,
+    name: d.name,
+    // нет своего префикса → null: сервер сбросит его на общий
+    prefix: d.prefix === undefined ? null : d.prefix,
+    variants: (d.variants || []).map((x) => String(x).trim()).filter(Boolean),
+    ranges: (d.ranges || []).map((r) => ({ ...r, text: String(r.text || '').trim() })).filter((r) => r.text),
   };
-  if (mode === 'variants') {
-    body.variants = collectVariants($('#fan-add-variants'));
-    if (!body.variants.length) { toast('Добавь хотя бы один вариант (кнопка «+ вариант»)', true); return; }
-  }
-  else if (mode === 'roll') {
-    body.rollMin = Number($('#fan-add-min').value ?? 0);
-    body.rollMax = Number($('#fan-add-max').value ?? 100);
-    body.response = content; // заглушка; диапазоны добавляются в меню
-  } else body.response = content;
+  const oldName = ceState.originalName;
   try {
-    await api('/api/commands', { method: 'PUT', body: JSON.stringify(body) });
-    $('#fan-add-name').value = '';
-    $('#fan-add-text').value = '';
-    const vl = $('#fan-add-variants .f-variants-list');
-    if (vl) {
-      vl.querySelectorAll('.vr').forEach((r) => r.remove());
-      vl.insertAdjacentHTML('afterbegin', variantRowHTML(''));
+    const { command } = await api('/api/commands', { method: 'PUT', body: JSON.stringify(body) });
+    if (oldName && oldName !== body.name) {
+      try {
+        await api(`/api/commands?name=${encodeURIComponent(oldName)}`, { method: 'DELETE' });
+      } catch (err) { toast(`Новая сохранена, но старую «${oldName}» убрать не вышло: ${err.message}`, true); }
     }
-    toast('Команда создана ✅ Раскрыл её в списке — донастрой');
-    loadCommands();
-    const fresh = document.querySelector(`#fan-list .rp-item[data-name="${String(body.name).toLowerCase().replace(/^!/, '')}"]`);
-    if (fresh) fresh.open = true;
-  } catch (e) { toast(e.message, true); }
+    ceState.dirty = false;
+    editorDirtyOff('ce');
+    await loadCommands();
+    const saved = __cmdCache.find((c) => c.name === (command?.name ?? body.name));
+    toast(`Команда ${cmdTriggerOf(saved ?? body, __cmdMeta.defaultPrefix)} сохранена ✅`);
+    ceState = null;
+    if (saved) ceOpen(saved.name);
+    else ceClose(true);
+  } catch (err) { toast(err.message, true); }
+}
+
+// ---------------- общий префикс команд ----------------
+
+/** Проверка поля общего префикса: ошибка (блок) или предупреждение. */
+function cePrefixCheck() {
+  const inp = $('#cmd-default-prefix');
+  const p = inp.value;
+  const msg = $('#cmd-default-prefix-msg');
+  const err = cmdPrefixError(p);
+  const clash = err ? [] : cmdTriggerConflicts(__cmdCache, p);
+  let html = '';
+  if (err) html = `<span class="ce-msg err">⛔ ${esc(err)}</span>`;
+  else if (clash.length) html = `<span class="ce-msg err">⛔ совпадут триггеры: ${esc(clash.map((c) => `${c.trigger} (${c.names.join(', ')})`).join('; '))}</span>`;
+  else if (p === '') html = '<span class="ce-msg warn">⚠ Без префикса встроенные и команды без своего префикса срабатывают на первое слово ЛЮБОГО сообщения («help», «game», «bot»…)</span>';
+  else if (/^[/.]/.test(p)) html = '<span class="ce-msg warn">⚠ «/» и «.» Twitch может принять за свою служебную команду — сообщение не дойдёт до бота</span>';
+  else if (p !== __cmdMeta.defaultPrefix) html = `<span class="hint">после сохранения: <code>${esc(p)}so</code>, <code>${esc(p)}addcmd</code>…</span>`;
+  msg.innerHTML = html;
+  $('#cmd-default-prefix-save').disabled = Boolean(err || clash.length) || p === __cmdMeta.defaultPrefix;
+}
+
+function cePrefixHydrate() {
+  const inp = $('#cmd-default-prefix');
+  if (document.activeElement !== inp && inp.dataset.dirty !== '1') inp.value = __cmdMeta.defaultPrefix;
+  $$('.cmd-px').forEach((s) => { s.textContent = __cmdMeta.defaultPrefix; });
+  cePrefixCheck();
+}
+
+$('#cmd-default-prefix').addEventListener('input', () => {
+  $('#cmd-default-prefix').dataset.dirty = '1';
+  cePrefixCheck();
 });
 
-$('#fan-presets').addEventListener('click', async (e) => {
-  const chip = e.target.closest('.chip[data-preset]');
-  if (!chip) return;
-  const p = RP_PRESETS[Number(chip.dataset.preset)];
+$('#cmd-default-prefix-save').addEventListener('click', async () => {
+  const inp = $('#cmd-default-prefix');
+  const p = inp.value;
+  if (cmdPrefixError(p)) { toast(cmdPrefixError(p), true); return; }
+  if (p === '' && !confirm('Без префикса бот будет реагировать на первое слово каждого сообщения (help, game, bot, so…). Точно?')) return;
   try {
-    const { custom } = await api('/api/commands');
-    if (custom.some((c) => c.name === p.name)) {
-      toast(`!${p.name} уже есть — правь её в списке`, true);
-      return;
-    }
-    const body = { name: p.name, mode: p.mode, needsTarget: false, level: 'everyone', cooldown: 5, chance: 100, enabled: true };
-    if (p.mode === 'text') body.response = p.d;
-    else if (p.mode === 'variants') body.variants = p.d.split('|').map((s) => s.trim()).filter(Boolean);
-    else {
-      body.rollMin = p.roll[0];
-      body.rollMax = p.roll[1];
-      body.ranges = p.ranges.map(([from, to, text]) => ({ from, to, text }));
-      body.response = p.fallback;
-    }
-    await api('/api/commands', { method: 'PUT', body: JSON.stringify(body) });
-    toast(`!${p.name} добавлена ✅ Раскрой и правь под себя`);
-    loadCommands();
+    const st = await api('/api/settings', { method: 'PUT', body: JSON.stringify({ commands: { defaultPrefix: p } }) });
+    if (Array.isArray(st?.warnings) && st.warnings.length) st.warnings.forEach((w) => toast(w, true));
+    else toast(`Общий префикс: ${p ? `«${p}»` : 'без префикса'} ✅`);
+    inp.dataset.dirty = '';
+    await loadCommands();
+    if (ceState?.step === 'edit') ceRender();
   } catch (err) { toast(err.message, true); }
 });
 

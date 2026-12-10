@@ -354,6 +354,162 @@ ok('легаси рп: action переехал в response', hugCmd.mode === 'te
 const hornyCmd = engine.custom.find((c) => c.name === 'хорни');
 ok('легаси random: стал variants', hornyCmd.mode === 'variants' && hornyCmd.variants.length === 1);
 
+// ---------- ⌨ префиксы команд: свой у кастомной, общий (settings.commands.defaultPrefix) ----------
+{
+  const {
+    prefixError, defaultCmdPrefix, cmdTriggerOf, triggerConflicts, stripCmdPrefix, DEFAULT_CMD_PREFIX,
+  } = await import('../src/bot/commands.js');
+  const { mergeCommandsSettings } = await import('../src/bot/settings-merge.js');
+  const say = (text, who = { userId: '71', login: 'pxguy', displayName: 'PxGuy', badges: [] }) =>
+    engine.handleChatMessage({ ...who, text });
+  const modWho = { userId: '72', login: 'pxmod', displayName: 'PxMod', badges: [{ set_id: 'moderator' }] };
+
+  ok('префикс: валидация — 0–5 символов без пробелов, \'\' = без префикса, не-строка — ошибка',
+    prefixError('!') === null && prefixError('') === null && prefixError('!!!!!') === null && prefixError('?') === null
+    && prefixError('!!!!!!') !== null && prefixError('? ') !== null && prefixError('a\tb') !== null && prefixError(5) !== null && prefixError(null) !== null);
+  ok('префикс: общий из настроек — нет секции/мусор → «!», \'\' и «?» принимаются',
+    DEFAULT_CMD_PREFIX === '!' && defaultCmdPrefix({}) === '!' && defaultCmdPrefix(null) === '!'
+    && defaultCmdPrefix({ commands: { defaultPrefix: '?' } }) === '?' && defaultCmdPrefix({ commands: { defaultPrefix: '' } }) === ''
+    && defaultCmdPrefix({ commands: { defaultPrefix: 'a b' } }) === '!' && defaultCmdPrefix({ commands: { defaultPrefix: 'слишком' } }) === '!');
+  ok('префикс: триггер = свой префикс или общий + имя, в нижнем регистре',
+    cmdTriggerOf({ name: 'кто' }, '!') === '!кто' && cmdTriggerOf({ name: 'кто', prefix: '?' }, '!') === '?кто'
+    && cmdTriggerOf({ name: 'Кто', prefix: '' }, '!') === 'кто' && cmdTriggerOf({ name: 'кто', prefix: null }, '$') === '$кто'
+    && cmdTriggerOf({ name: 'кто', prefix: 'с пробелом' }, '!') === '!кто');
+  ok('префикс: stripCmdPrefix для !addcmd — общий префикс, старый «!» и голое имя',
+    stripCmdPrefix('?кто', '?') === 'кто' && stripCmdPrefix('!кто', '?') === 'кто' && stripCmdPrefix('кто', '?') === 'кто'
+    && stripCmdPrefix('!кто', '!') === 'кто' && stripCmdPrefix('КТО', '') === 'кто');
+  ok('префикс: triggerConflicts находит совпавшие триггеры',
+    triggerConflicts([{ name: 'b' }, { name: 'ab', prefix: '' }], 'a').length === 1
+    && triggerConflicts([{ name: 'b' }, { name: 'ab', prefix: '' }], '!').length === 0);
+
+  // обратная совместимость: команда без поля prefix хранится как раньше (ключа нет)
+  const legacyPrivet = engine.custom.find((c) => c.name === 'привет');
+  ok('префикс: старые команды без поля prefix — ключа в данных нет (файл не меняет форму)',
+    legacyPrivet && !Object.hasOwn(legacyPrivet, 'prefix') && !Object.hasOwn(engine.normalizeCommand({ name: 'x', response: 'y' }), 'prefix'));
+  ok('префикс: normalizeCommand держит годный свой префикс и выкидывает мусорный',
+    engine.normalizeCommand({ name: 'x', response: 'y', prefix: '?' }).prefix === '?'
+    && engine.normalizeCommand({ name: 'x', response: 'y', prefix: '' }).prefix === ''
+    && !Object.hasOwn(engine.normalizeCommand({ name: 'x', response: 'y', prefix: 'a b' }), 'prefix'));
+
+  engine.upsert({ name: 'кто', prefix: '?', response: '{user} спрашивает', cooldown: 0, level: 'everyone' });
+  let n0 = sent.length;
+  await say('?кто там');
+  ok('свой префикс «?»: ?кто срабатывает', sent.length === n0 + 1 && sent.at(-1) === 'PxGuy спрашивает');
+  n0 = sent.length;
+  ok('свой префикс «?»: !кто уже не команда (false, молчит)', (await say('!кто')) === false && sent.length === n0);
+  await say('?КТО');
+  ok('свой префикс: регистр не важен', sent.length === n0 + 1);
+
+  engine.upsert({ name: 'бум', prefix: '!!', response: 'БУМ', cooldown: 0, level: 'everyone' });
+  n0 = sent.length;
+  await say('!!бум');
+  const r1 = await say('!бум');
+  ok('многосимвольный префикс «!!»: !!бум — да, !бум — нет', sent.length === n0 + 1 && sent.at(-1) === 'БУМ' && r1 === false);
+
+  engine.upsert({ name: 'привки', prefix: '', response: 'и тебе привки, {user}', cooldown: 0, level: 'everyone' });
+  n0 = sent.length;
+  await say('привки всем');
+  const r2 = await say('ну привки');
+  ok('без префикса: срабатывает на первое слово, не в середине', sent.at(-1) === 'и тебе привки, PxGuy' && sent.length === n0 + 1 && r2 === false);
+  n0 = sent.length;
+  await engine.handleChatMessage({ userId: '1', login: 'testbot', displayName: 'Bot', text: 'привки всем', badges: [] });
+  ok('без префикса: свои сообщения бота по-прежнему игнорируются', sent.length === n0);
+  ok('обычное сообщение без триггера — быстрый выход false', (await say('просто болтаю в чате')) === false);
+
+  let clashErr = '';
+  try { engine.upsert({ name: 'то', prefix: '?к', response: 'дубль', level: 'everyone' }); } catch (e) { clashErr = e.message; }
+  ok('уникальность: второй команде нельзя тот же триггер «?кто»', /уже занят командой «кто»/.test(clashErr) && !engine.custom.some((c) => c.name === 'то'));
+  let resErr = '';
+  try { engine.upsert({ name: 'o', prefix: '!s', response: 'шатаут-подделка', level: 'everyone' }); } catch (e) { resErr = e.message; }
+  ok('уникальность: триггер, совпавший со встроенной (!so), отклоняется', /встроенной/.test(resErr));
+  let pxErr = '';
+  try { engine.upsert({ name: 'длинно', prefix: '!!!!!!', response: 'x', level: 'everyone' }); } catch (e) { pxErr = e.message; }
+  ok('невалидный префикс при сохранении — ошибка', /не длиннее 5/.test(pxErr));
+
+  // правка без поля prefix (чат !editcmd, старые клиенты) — свой префикс остаётся; null — сброс на общий
+  engine.upsert({ name: 'кто', response: '{user} снова спрашивает', cooldown: 0, level: 'everyone' });
+  ok('правка без поля prefix — свой префикс сохраняется', engine.custom.find((c) => c.name === 'кто').prefix === '?');
+  await say('!editcmd ?кто {user} в третий раз', modWho);
+  ok('!editcmd находит команду по её триггеру ?кто и пишет его в ответ',
+    engine.custom.find((c) => c.name === 'кто').response === '{user} в третий раз' && engine.custom.find((c) => c.name === 'кто').prefix === '?'
+    && sent.at(-1) === 'Команда ?кто обновлена ✅');
+  engine.upsert({ name: 'кто', prefix: null, response: '{user} спрашивает', cooldown: 0, level: 'everyone' });
+  ok('prefix: null — сброс на общий (ключ убран)', !Object.hasOwn(engine.custom.find((c) => c.name === 'кто'), 'prefix'));
+  n0 = sent.length;
+  await say('!кто');
+  ok('после сброса префикса команда снова зовётся через общий «!»', sent.length === n0 + 1);
+
+  engine.upsert({ name: 'тык', prefix: '?', needsTarget: true, response: '{user} тыкает {target}', cooldown: 0, level: 'everyone' });
+  await say('?тык');
+  ok('подсказка «укажи ник» показывает настоящий триггер команды', sent.at(-1) === 'укажи ник: ?тык @ник');
+
+  // ---- общий префикс «?»: встроенные, модульные и кастомные без своего префикса ----
+  settings.commands = { defaultPrefix: '?' };
+  n0 = sent.length;
+  await say('?привет');
+  ok('общий «?»: кастомная без своего префикса зовётся ?привет', sent.length === n0 + 1 && sent.at(-1) === 'Привет, PxGuy!');
+  n0 = sent.length;
+  ok('общий «?»: !привет больше не срабатывает', (await say('!привет')) === false && sent.length === n0);
+  ok('общий «?»: !uptime (встроенная) тоже не срабатывает', (await say('!uptime')) === false);
+  ok('общий «?»: ?uptime — встроенная срабатывает', (await say('?uptime')) === true && /оффлайн/.test(sent.at(-1)));
+  await say('?бум');
+  ok('общий «?»: свой префикс «!!» не меняется (?бум молчит)', sent.at(-1) !== 'БУМ');
+  await say('?addcmd ?новая Привет из ?addcmd', modWho);
+  ok('общий «?»: ?addcmd ?новая создаёт команду с общим префиксом и отвечает её триггером',
+    engine.custom.some((c) => c.name === 'новая' && !Object.hasOwn(c, 'prefix')) && sent.at(-1) === 'Команда ?новая добавлена ✅');
+  await say('?addcmd !старая Старый стиль', modWho);
+  ok('общий «?»: ?addcmd !имя (старая привычка) тоже понимается', engine.custom.some((c) => c.name === 'старая'));
+  await say('?addcmd', modWho);
+  ok('общий «?»: подсказка встроенной — с текущим префиксом', sent.at(-1).startsWith('Использование: ?addcmd ?имя'));
+  await say('?commands');
+  ok('общий «?»: ?commands перечисляет триггеры (встроенные ?so, кастомные ?привет), без старого «!so»',
+    /\?so,/.test(sent.at(-1)) && /\?привет/.test(sent.at(-1)) && !/!so/.test(sent.at(-1)));
+  ok('общий «?»: триггеры кастомных — свой префикс сильнее общего',
+    engine.triggerOf(engine.custom.find((c) => c.name === 'тык')) === '?тык'
+    && engine.triggerOf(engine.custom.find((c) => c.name === 'бум')) === '!!бум'
+    && engine.triggerOf(engine.custom.find((c) => c.name === 'привки')) === 'привки');
+  await say('?delcmd ?новая', modWho);
+  await say('?delcmd старая', modWho);
+  ok('общий «?»: ?delcmd по триггеру и по голому имени', !engine.custom.some((c) => c.name === 'новая' || c.name === 'старая'));
+  ok('общий «?»: скрытая ?ботбаллы для чужих не существует', (await say('?ботбаллы')) === false);
+  const biInfo = engine.builtinInfo().find((b) => b.name === '!so');
+  ok('общий «?»: builtinInfo — name остаётся ключом «!so», trigger «?so», подписи с «?»',
+    biInfo?.trigger === '?so' && /\?so/.test(biInfo.label) && !/!so/.test(biInfo.label));
+
+  // пустой общий префикс: встроенные на первое слово, прототипные имена — не команды
+  settings.commands = { defaultPrefix: '' };
+  ok('общий \'\': «uptime» без префикса — встроенная', (await say('uptime')) === true);
+  ok('общий \'\': «constructor»/«toString» — не команды (нет ложных срабатываний)',
+    (await say('constructor')) === false && (await say('toString всем')) === false);
+  delete settings.commands;
+  ok('секция удалена — снова «!» (старое поведение)', (await say('!uptime')) === true && engine.px === '!');
+
+  // мердж-слой настроек: валидация и защита от конфликтов
+  const cmdCur = { defaultPrefix: '!' };
+  const wPx = [];
+  mergeCommandsSettings(cmdCur, { defaultPrefix: '?' }, { custom: [] }, wPx);
+  ok('settings.commands: годный префикс применяется', cmdCur.defaultPrefix === '?' && wPx.length === 0);
+  mergeCommandsSettings(cmdCur, { defaultPrefix: 'a b' }, { custom: [] }, wPx);
+  mergeCommandsSettings(cmdCur, { defaultPrefix: '123456' }, { custom: [] }, wPx);
+  ok('settings.commands: мусор не применяется, прежний остаётся, причина в warnings', cmdCur.defaultPrefix === '?' && wPx.length === 2);
+  mergeCommandsSettings(cmdCur, { defaultPrefix: 'a' }, { custom: [{ name: 'b' }, { name: 'ab', prefix: '' }] }, wPx);
+  ok('settings.commands: смена, при которой совпадут триггеры кастомных, отклоняется', cmdCur.defaultPrefix === '?' && /совпадут триггеры/.test(wPx.at(-1)));
+  mergeCommandsSettings(cmdCur, { defaultPrefix: '' }, { custom: [] }, wPx);
+  ok('settings.commands: \'\' (без префикса) принимается', cmdCur.defaultPrefix === '');
+  mergeCommandsSettings(cmdCur, {}, { custom: [] }, wPx);
+  ok('settings.commands: тощий патч без поля ничего не трогает', cmdCur.defaultPrefix === '');
+
+  // проводка: тест из панели шлёт настоящий триггер, GET /api/commands отдаёт префикс и резерв
+  const idxPx = fs.readFileSync(new URL('../src/index.js', import.meta.url), 'utf8');
+  const srvPx = fs.readFileSync(new URL('../src/server.js', import.meta.url), 'utf8');
+  ok('проводка: cmdtest шлёт commands.triggerOf(...), PUT /api/settings ведёт commands через mergeCommandsSettings',
+    /text: cmdObj \? commands\.triggerOf\(cmdObj\)/.test(idxPx) && /mergeCommandsSettings\(settings\.commands/.test(idxPx));
+  ok('проводка: GET /api/commands отдаёт defaultPrefix и reserved для живой проверки в панели',
+    /defaultPrefix: app\.commands\.px/.test(srvPx) && /reserved: app\.commands\.reservedNames/.test(srvPx));
+
+  for (const n of ['кто', 'бум', 'привки', 'тык']) engine.remove(n);
+}
+
 // ---------- музыка: заказы YouTube (бесплатные — баллов больше нет) ----------
 const { parseVideoId, SongsManager } = await import('../src/bot/songs.js');
 ok('музыка: parseVideoId youtu.be', parseVideoId('https://youtu.be/dQw4w9WgXcQ') === 'dQw4w9WgXcQ');
@@ -1001,6 +1157,17 @@ await engine.handleChatMessage({ userId: '7', login: 'vasya', displayName: 'Vasy
 ok('модуль: декларативная команда через движок', sent.at(-1) === 'Vasya — модный факт!');
 await engine.handleChatMessage({ userId: '7', login: 'vasya', displayName: 'Vasya', text: '!модхорни', badges: [] });
 ok('модуль: рандом-число из схемы модуля', sent.at(-1) === 'Vasya хорни на 42% (модуль)');
+settings.commands = { defaultPrefix: '?' };
+// другой зритель: у декларативной команды модуля кулдаун 3с по умолчанию
+await engine.handleChatMessage({ userId: '77', login: 'pxvasya', displayName: 'PxVasya', text: '?модфакт', badges: [] });
+const modPxOk = sent.at(-1) === 'PxVasya — модный факт!';
+const modBangRan = await engine.handleChatMessage({ userId: '78', login: 'pxvasya2', displayName: 'PxVasya2', text: '!модфакт', badges: [] });
+settings.commands = { defaultPrefix: '' };
+const modProtoRan = await engine.handleChatMessage({ userId: '7', login: 'vasya', displayName: 'Vasya', text: 'constructor', badges: [] })
+  || await engine.handleChatMessage({ userId: '7', login: 'vasya', displayName: 'Vasya', text: '__proto__', badges: [] });
+delete settings.commands;
+ok('модуль: без префикса имена из прототипа (constructor/__proto__) — не команды модуля', modProtoRan === false);
+ok('модуль: при общем префиксе «?» команда модуля зовётся ?модфакт, !модфакт молчит', modPxOk && modBangRan === false);
 
 await mm.dispatch('channel.chat.message', { broadcaster_user_id: '200', chatter_user_id: '9', message: { text: '!модпеченька' } });
 ok('модуль: хук chat.message пишет в канал события', sentMod.at(-1)?.broadcasterId === '200' && sentMod.at(-1)?.text === 'печенька от модуля');
@@ -6356,6 +6523,85 @@ ${fence}`;
   const pkgT = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
   ok('TTS: package.json без зависимостей — GramJS остаётся необязательным',
     !pkgT.dependencies && !pkgT.optionalDependencies);
+}
+
+// ---- ⌨ панель «🧩 Кастомные»: один список + один редактор, чистые помощники (CMDLIB) ----
+{
+  const appCe = fs.readFileSync(new URL('../src/public/app.js', import.meta.url), 'utf8');
+  const htmlCe = fs.readFileSync(new URL('../src/public/index.html', import.meta.url), 'utf8');
+  const libSrc = appCe.match(/\/\/ ===== CMDLIB:BEGIN[^\n]*\n([\s\S]*?)\/\/ ===== CMDLIB:END/)?.[1];
+  ok('CMDLIB: блок чистых помощников редактора извлекается из app.js', Boolean(libSrc));
+  const L = new Function(`${libSrc}; return { cmdPrefixError, cmdPrefixOf, cmdTriggerOf, cmdTriggerConflicts, cmdPrefixWarnings, cmdSampleVars, cmdPreviewText, cmdRollText, cmdReplyTexts, cmdValidate, CMD_TEXT_MAX, CMD_TWITCH_MAX };`)();
+  const B = await import('../src/bot/cmd-prefix.js');
+  const pxSamples = ['!', '', '?', '!!', '.', '>', '$', '!!!!!', '!!!!!!', ' ', '? ', 'a\tb', null, undefined, 5, 'ЁЁ'];
+  ok('CMDLIB: проверка префикса в панели = серверной (одни и те же годные/негодные)',
+    pxSamples.every((p) => (L.cmdPrefixError(p) === null) === (B.prefixError(p) === null)));
+  const trigSamples = [{ name: 'Кто' }, { name: 'кто', prefix: '?' }, { name: 'кто', prefix: '' }, { name: 'кто', prefix: null }, { name: 'кто', prefix: 'a b' }];
+  ok('CMDLIB: триггер в панели = серверному при разных общих префиксах',
+    ['!', '?', '', '!!'].every((px) => trigSamples.every((c) => L.cmdTriggerOf(c, px) === B.cmdTriggerOf(c, px))));
+  ok('CMDLIB: конфликты триггеров — как на сервере',
+    JSON.stringify(L.cmdTriggerConflicts([{ name: 'b' }, { name: 'ab', prefix: '' }], 'a')) === JSON.stringify(B.triggerConflicts([{ name: 'b' }, { name: 'ab', prefix: '' }], 'a')));
+
+  const vars = L.cmdSampleVars({ user: 'стример' });
+  ok('превью: {user}/{target}/{args}/{channel}/{uptime}/{game} — образцы, неизвестные убираются как у бота',
+    L.cmdPreviewText('{user} → {target} [{args}] #{channel} {uptime} {game}{nope}', vars) === 'стример → кто-то [@кто-то] #канал 2 часа 15 минут Just Chatting');
+  ok('превью: {random:a-b} — середина диапазона (не скачет), {roll} — из образца',
+    L.cmdPreviewText('{random:1-100}/{random:10-10}/{roll}', { ...vars, roll: 42 }) === '50/10/42');
+  ok('превью: случайное число — ответ диапазона или заглушка',
+    L.cmdRollText({ response: 'мимо {roll}', ranges: [{ from: 40, to: 50, text: 'попал' }] }, 42) === 'попал'
+    && L.cmdRollText({ response: 'мимо {roll}', ranges: [{ from: 40, to: 50, text: 'попал' }] }, 7) === 'мимо {roll}');
+
+  const ctx = {
+    defaultPrefix: '!', custom: [{ name: 'привет', response: 'п' }, { name: 'кто', prefix: '?', response: 'к' }],
+    builtins: ['so', 'плеер', 'addcmd'], reserved: ['so', 'addcmd'], originalName: null,
+  };
+  const V = (cmd, c = ctx) => L.cmdValidate({ mode: 'text', response: 'ок', needsTarget: false, chance: 100, ...cmd }, c);
+  ok('проверка: пустое имя и кривое имя — ошибки', V({ name: '' }).errors.some((e) => /Укажи имя/.test(e)) && V({ name: 'два слова' }).errors.length > 0);
+  ok('проверка: имя встроенной — ошибка; имя занято другой кастомной — ошибка',
+    V({ name: 'so' }).errors.some((e) => /встроенной/.test(e)) && V({ name: 'привет', prefix: '$' }).errors.some((e) => /уже есть/.test(e)));
+  ok('проверка: своё же имя при правке не считается занятым', V({ name: 'привет' }, { ...ctx, originalName: 'привет' }).errors.length === 0);
+  ok('проверка: триггер другой кастомной (?кто) — ошибка', V({ name: 'то', prefix: '?к' }).errors.some((e) => /уже занят командой «кто»/.test(e)));
+  ok('проверка: триггер = встроенной не из резерва (!плеер) — предупреждение, не ошибка',
+    V({ name: 'плеер' }).errors.length === 0 && V({ name: 'плеер' }).warnings.some((w) => /встроенной/.test(w)));
+  ok('проверка: при общем «?» встроенная — ?плеер; своя «!плеер» уже не конфликтует',
+    V({ name: 'плеер' }, { ...ctx, defaultPrefix: '?' }).warnings.some((w) => /«\?плеер»/.test(w))
+    && !V({ name: 'плеер', prefix: '!' }, { ...ctx, defaultPrefix: '?' }).warnings.some((w) => /встроенной/.test(w)));
+  ok('проверка: невалидный префикс — ошибка', V({ name: 'а', prefix: '!!!!!!' }).errors.some((e) => /не длиннее/.test(e)) && V({ name: 'а', prefix: '? ' }).errors.length > 0);
+  ok('проверка: без префикса — предупреждение «на любое сообщение»', V({ name: 'хай', prefix: '' }).warnings.some((w) => /ЛЮБОЕ сообщение.*«хай»/.test(w)));
+  ok('проверка: префикс «/» — предупреждение про служебные команды Twitch', V({ name: 'хай', prefix: '/' }).warnings.some((w) => /служебную/.test(w)));
+  ok('проверка: {target} без «нужен @ник» — предупреждение; с галкой — тихо',
+    V({ name: 'обн', response: '{user} обнимает {target}' }).warnings.some((w) => /\{target\}/.test(w))
+    && !V({ name: 'обн', response: '{user} обнимает {target}', needsTarget: true }).warnings.some((w) => /\{target\}/.test(w)));
+  ok('проверка: ответ длиннее 480 — ошибка (бот столько не хранит)', V({ name: 'длин', response: 'я'.repeat(481) }).errors.some((e) => /480/.test(e)));
+  ok('проверка: с подстановками длиннее 500 — предупреждение (лимит Twitch)',
+    V({ name: 'длин', response: `${'я'.repeat(430)}${'{uptime}'.repeat(5)}` }).warnings.some((w) => /500/.test(w)));
+  ok('проверка: режимы — пустой текст / нет вариантов / нет заглушки числа — ошибки',
+    V({ name: 'а', response: ' ' }).errors.some((e) => /текст ответа/.test(e))
+    && V({ name: 'а', mode: 'variants', variants: ['', ' '] }).errors.some((e) => /вариант/.test(e))
+    && V({ name: 'а', mode: 'roll', response: '' }).errors.some((e) => /вне диапазонов/.test(e)));
+  ok('проверка: шанс 0% — предупреждение', V({ name: 'а', chance: 0 }).warnings.some((w) => /никогда/.test(w)));
+  ok('проверка: годная команда — без ошибок, триггер с префиксом', V({ name: 'Новая', prefix: '$' }).errors.length === 0 && V({ name: 'Новая', prefix: '$' }).trigger === '$новая');
+
+  // разметка: старые 4 карточки заменены одним списком и одним редактором
+  ok('панель: старые карточки (таблица, «Создать фан-команду», «Фан-команды», «Готовые шаблоны») убраны',
+    !/id="cmds-body"|id="fan-list"|id="fan-presets"|id="fan-add-btn"|id="add-btn"/.test(htmlCe)
+    && !/#fan-list|#fan-presets|#cmds-body|#add-btn/.test(appCe));
+  ok('панель: один список с поиском, одна кнопка «+ Новая команда», один редактор, поле общего префикса',
+    /id="ce-list"/.test(htmlCe) && /id="ce-search"/.test(htmlCe) && (htmlCe.match(/\+ Новая команда</g) || []).length === 1
+    && /id="ce-editor"/.test(htmlCe) && /id="cmd-default-prefix"/.test(htmlCe));
+  ok('панель: подсказка про !addcmd/!editcmd/!delcmd осталась и берёт текущий префикс',
+    /<span class="cmd-px">!<\/span>addcmd/.test(htmlCe) && /<span class="cmd-px">!<\/span>delcmd/.test(htmlCe) && /\$\$\('\.cmd-px'\)/.test(appCe));
+  ok('панель: «+ Новая команда» начинается с выбора вида (4 вида) и шаблонов из прежних заготовок',
+    /step: 'pick'/.test(appCe) && /простой ответ/.test(appCe) && /случайный вариант/.test(appCe) && /случайное число/.test(appCe)
+    && /ответ кому-то \(@ник\)/.test(appCe) && /const RP_PRESETS = \[/.test(appCe) && /ce-preset/.test(appCe));
+  ok('панель: чипы всех переменных вставляют в поле ответа по курсору',
+    ['{user}', '{target}', '{args}', '{channel}', '{uptime}', '{game}', '{random:1-100}', '{roll}'].every((v) => appCe.includes(`'${v}'`))
+    && /function ceInsertVar/.test(appCe) && /setSelectionRange/.test(appCe));
+  ok('панель: превью «в чате будет», тест через существующий /api/actions/cmdtest, префикс сохраняется через settings.commands',
+    /в чате будет:/.test(appCe) && /\/api\/actions\/cmdtest/.test(appCe) && /commands: \{ defaultPrefix: p \}/.test(appCe)
+    && /prefix: d\.prefix === undefined \? null : d\.prefix/.test(appCe));
+  ok('панель: несохранённые правки редактора — под защитой beforeunload (editorDirty «ce»)',
+    /editorDirtyOn\('ce'\)/.test(appCe) && /editorDirtyOff\('ce'\)/.test(appCe));
 }
 
 // ---- selfcheck watchdog-а (№8): лёгкий — читаем свой исходник, 20 минут не ждём ----

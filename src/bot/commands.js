@@ -10,6 +10,15 @@ import { channelRewards, formatRewardsList, redeemBotPoints } from './botredeem.
 import { AGENT_DEFAULTS } from './agent.js';
 import { MODULE_WRITER_DEFAULTS } from './module-writer.js';
 import { ttsSileroDefaults } from './tts-silero.js';
+import {
+  DEFAULT_CMD_PREFIX, CMD_PREFIX_MAX, prefixError, defaultCmdPrefix, cmdPrefixOf, cmdTriggerOf,
+  triggerConflicts, stripCmdPrefix,
+} from './cmd-prefix.js';
+
+export {
+  DEFAULT_CMD_PREFIX, CMD_PREFIX_MAX, prefixError, defaultCmdPrefix, cmdPrefixOf, cmdTriggerOf,
+  triggerConflicts, stripCmdPrefix,
+};
 
 export const LEVELS = { everyone: 0, sub: 1, vip: 2, mod: 3, broadcaster: 4 };
 
@@ -77,6 +86,56 @@ export class CommandEngine {
     this._cool = new Map();
     this._dirty = false;
     this._moderatorsCache = new Map(); // broadcasterId → { at, list }: моды меняются редко, кеш 60с
+    this._trigVer = 0; // версия списка кастомных (upsert/remove) — для кеша триггеров
+    this._trigIndex = null; // { px, ver, map: триггер → команда }
+  }
+
+  // ---------------- префиксы и триггеры ----------------
+
+  /** Общий префикс (settings.commands.defaultPrefix; нет/мусор → «!»). */
+  get px() {
+    return defaultCmdPrefix(this.settings);
+  }
+
+  /** Как в чате вызывается команда заказа музыки (с общим префиксом и переименованием). */
+  get songTrigger() {
+    return `${this.px}${String(this.settings?.songs?.commandName || 'ср').toLowerCase().replace(/^!/, '')}`;
+  }
+
+  /** Имена, занятые встроенными (кастомную так не назвать) — для живой проверки в панели. */
+  reservedNames() {
+    return [...RESERVED];
+  }
+
+  /** Триггер кастомной команды (её префикс или общий + имя). */
+  triggerOf(cmd) {
+    return cmdTriggerOf(cmd, this.px);
+  }
+
+  /** Быстрый поиск ВКЛЮЧЁННОЙ кастомной команды по первому слову сообщения. Кеш: версия списка + общий префикс. */
+  findCustomByTrigger(token) {
+    const px = this.px;
+    let idx = this._trigIndex;
+    if (!idx || idx.px !== px || idx.ver !== this._trigVer || idx.len !== this.custom.length) {
+      const map = new Map();
+      for (const c of this.custom) {
+        const t = cmdTriggerOf(c, px);
+        if (c.name && !map.has(t)) map.set(t, c); // при дубле (старые данные) побеждает первая — как раньше find()
+      }
+      idx = this._trigIndex = { px, ver: this._trigVer, len: this.custom.length, map };
+    }
+    const c = idx.map.get(String(token ?? '').toLowerCase());
+    return c && c.enabled !== false ? c : null;
+  }
+
+  /** Кастомная команда по тому, как её назвали в чате: триггер, «!имя», «<префикс>имя» или просто имя. */
+  resolveCustom(token) {
+    const t = String(token ?? '').trim().toLowerCase();
+    if (!t) return null;
+    const byTrigger = this.custom.find((c) => cmdTriggerOf(c, this.px) === t);
+    if (byTrigger) return byTrigger;
+    const name = stripCmdPrefix(t, this.px);
+    return this.custom.find((c) => c.name === name) ?? null;
   }
 
   setContext(ctx) {
@@ -154,13 +213,19 @@ export class CommandEngine {
       cooldown: Math.max(0, Math.min(3600, Number(cmd?.cooldown) || 0)),
       enabled: cmd?.enabled !== false,
       count: Number(cmd?.count) || 0,
+      // свой префикс: только если задан и годный; нет поля = общий префикс (старые команды не меняются)
+      ...(typeof cmd?.prefix === 'string' && !prefixError(cmd.prefix) ? { prefix: cmd.prefix } : {}),
     };
   }
 
   validateCustom(cmd) {
     const name = String(cmd?.name || '').toLowerCase().replace(/^!/, '');
     if (!NAME_RE.test(`!${name}`)) return { error: 'Имя команды: 1–32 символа, буквы/цифры/_/- (без пробелов)' };
-    if (RESERVED.has(name)) return { error: `Имя "!${name}" зарезервировано за встроенной командой` };
+    if (RESERVED.has(name)) return { error: `Имя "${this.px}${name}" зарезервировано за встроенной командой` };
+    if (cmd?.prefix !== undefined && cmd?.prefix !== null) {
+      const pErr = prefixError(cmd.prefix);
+      if (pErr) return { error: pErr };
+    }
     let value;
     try {
       value = this.normalizeCommand(cmd);
@@ -185,19 +250,36 @@ export class CommandEngine {
     if (check.error) throw new Error(check.error);
     const value = check.value;
     const existing = this.custom.findIndex((c) => c.name === value.name);
+    // префикс: поля нет в запросе → остаётся прежний (чат !editcmd, старые клиенты);
+    // prefix: null → сброс на общий; строка → свой
+    const resetPrefix = Object.prototype.hasOwnProperty.call(cmd ?? {}, 'prefix') && (cmd.prefix === null || cmd.prefix === undefined);
+    let next;
     if (existing >= 0) {
       value.count = value.count || this.custom[existing].count || 0; // счётчик не теряется при сохранении из панели
-      this.custom[existing] = { ...this.custom[existing], ...value };
-    } else this.custom.push(value);
+      next = { ...this.custom[existing], ...value };
+    } else next = { ...value };
+    if (resetPrefix) delete next.prefix;
+    // уникальность триггера: две кастомные не могут вызываться одним и тем же словом
+    const px = this.px;
+    const trigger = cmdTriggerOf(next, px);
+    const clash = this.custom.find((c) => c.name !== next.name && cmdTriggerOf(c, px) === trigger);
+    if (clash) throw new Error(`Триггер «${trigger}» уже занят командой «${clash.name}»`);
+    if (trigger.startsWith(px) && RESERVED.has(trigger.slice(px.length))) {
+      throw new Error(`Триггер «${trigger}» занят встроенной командой`);
+    }
+    if (existing >= 0) this.custom[existing] = next;
+    else this.custom.push(next);
+    this._trigVer += 1;
     this.save();
-    return value;
+    return next;
   }
 
   remove(name) {
     const key = String(name || '').toLowerCase().replace(/^!/, '');
     const idx = this.custom.findIndex((c) => c.name === key);
-    if (idx < 0) throw new Error(`Команда "!${key}" не найдена`);
+    if (idx < 0) throw new Error(`Команда "${this.px}${key}" не найдена`);
     const [removed] = this.custom.splice(idx, 1);
+    this._trigVer += 1;
     this.save();
     return removed;
   }
@@ -243,24 +325,32 @@ export class CommandEngine {
   async handleChatMessage({ broadcasterId, userId, login, displayName, text, badges } = {}) {
     this.state.counters.messagesSeen = (this.state.counters.messagesSeen || 0) + 1;
     const trimmed = String(text || '').trim();
-    if (!trimmed.startsWith('!')) return false;
+    const px = this.px;
+    // первое слово сообщения — триггер. Кастомные проверяются первыми (у каждой свой префикс),
+    // встроенные и модульные — по общему префиксу. Быстрый выход для обычных сообщений:
+    // слово не триггер кастомной и не начинается с общего префикса → не команда
+    const parts = trimmed.split(/\s+/);
+    const token = (parts[0] || '').toLowerCase();
+    const custom = this.findCustomByTrigger(token);
+    if (!custom && !token.startsWith(px)) return false;
     if (login === this.auth.tokens?.login) return false; // свои сообщения не обрабатываем
     const bId = broadcasterId ?? this.ctx.broadcasterId;
     const channelLogin = this.channels?.loginOf(bId) ?? this.ctx.channel;
-    const parts = trimmed.slice(1).split(/\s+/);
-    const name = (parts[0] || '').toLowerCase();
+    const name = custom ? custom.name : token.slice(px.length);
     const args = parts.slice(1);
     if (!name) return false;
 
     // скрытая !ботбаллы: для всех, кроме хозяйки, команды не существует —
     // тот же молчаливый путь, что у любой неизвестной команды
-    if (name === 'ботбаллы' && !botPointsOwner(login)) return false;
+    if (!custom && name === 'ботбаллы' && !botPointsOwner(login)) return false;
 
-    const custom = this.custom.find((c) => c.name === name && c.enabled !== false);
     // команда музыки может быть переименована в панели (settings.songs.commandName) — синоним «ср»
     const songCmd = String(this.settings?.songs?.commandName || 'ср').toLowerCase().replace(/^!/, '');
     const lookup = name !== 'ср' && name === songCmd ? 'ср' : name;
-    const builtin = this.builtinEnabled(lookup) ? this.builtins[lookup] : null;
+    // кастомная сильнее встроенной: при совпадении триггера встроенная не ищется
+    // (при пустом общем префиксе любое первое слово сверяется со списком имён — без сборки builtins)
+    this._builtinNames ??= new Set(Object.keys(this.builtins));
+    const builtin = (!custom && this._builtinNames.has(lookup) && this.builtinEnabled(lookup)) ? this.builtins[lookup] : null;
     // команда от модуля — если ни кастомной, ни встроенной нет; кастомная всегда сильнее
     const modCmd = (!custom && !builtin && this.modules) ? this.modules.findCommand(name) : null;
     const cmd = custom ?? builtin ?? modCmd;
@@ -305,7 +395,7 @@ export class CommandEngine {
           const argsLine = String(args.join(' ')).trim().slice(0, 80);
           this.logs?.system?.push?.({
             level: 'error',
-            message: `Команда «!${name}» (модуль «${modCmd.source}») от @${session.login}${argsLine ? ` (args: ${argsLine})` : ''}: ${e.message}`,
+            message: `Команда «${px}${name}» (модуль «${modCmd.source}») от @${session.login}${argsLine ? ` (args: ${argsLine})` : ''}: ${e.message}`,
             err: e,
           });
           await this.say(session, `Ошибка в команде модуля: ${e.message}`.slice(0, 400));
@@ -321,7 +411,8 @@ export class CommandEngine {
       const selfName = session.displayName || session.login;
       const rawTarget = args[0] ? args[0].replace(/^@/, '') : '';
       if (cmd.needsTarget && !rawTarget) {
-        await this.say(session, `укажи ник: !${cmd.name} @ник`);
+        const how = custom ? this.triggerOf(custom) : `${px}${name}`;
+        await this.say(session, `укажи ник: ${how} @ник`);
         return true;
       }
 
@@ -357,7 +448,7 @@ export class CommandEngine {
         const argsLine = String(args.join(' ')).trim().slice(0, 80);
         this.logs?.system?.push?.({
           level: 'error',
-          message: `Встроенная команда «!${lookup}» от @${session.login}${argsLine ? ` (args: ${argsLine})` : ''}: ${e.message}`,
+          message: `Встроенная команда «${px}${lookup}» от @${session.login}${argsLine ? ` (args: ${argsLine})` : ''}: ${e.message}`,
           err: e,
         });
         await this.say(session, this.humanizeError(e));
@@ -517,12 +608,14 @@ export class CommandEngine {
       commands: {
         level: 'everyone', label: 'список команд', desc: 'все команды списком',
         async run(session) {
-          const names = engine.custom.filter((c) => c.enabled !== false).map((c) => `!${c.name}`);
-          const modNames = (engine.modules?.commandNames() ?? []).map((n) => `!${n}`);
+          // как вызывать в чате: кастомные — своим триггером, встроенные и модульные — общим префиксом
+          const px = engine.px;
+          const names = engine.custom.filter((c) => c.enabled !== false).map((c) => engine.triggerOf(c));
+          const modNames = (engine.modules?.commandNames() ?? []).map((n) => `${px}${n}`);
           const songCmd = String(engine.settings?.songs?.commandName || 'ср').toLowerCase().replace(/^!/, '');
           const base = ['so', 'uptime', 'game', 'followage', songCmd]
             .filter((n) => engine.builtinEnabled(n))
-            .map((n) => `!${n}`);
+            .map((n) => `${px}${n}`);
           const all = [...base, ...names, ...modNames].join(', ');
           await engine.say(session, `Команды: ${all}`.slice(0, 480));
         },
@@ -558,7 +651,7 @@ export class CommandEngine {
         level: 'mod', label: 'шатаут: !so <ник> (мод+)', desc: 'шатаут стримера',
         async run(session, args) {
           const target = (args[0] || '').replace(/^@/, '');
-          if (!target) { await engine.say(session, 'Использование: !so <ник стримера>'); return; }
+          if (!target) { await engine.say(session, `Использование: ${engine.px}so <ник стримера>`); return; }
           const user = await engine.helix.getUserByLogin(target);
           if (!user) { await engine.say(session, `Не нашла на Twitch пользователя "${target}" 🤷`); return; }
           try {
@@ -593,7 +686,7 @@ export class CommandEngine {
         level: 'mod', label: 'закрепить: !pin <текст> (мод+)', desc: 'закрепить текст',
         async run(session, args) {
           const text = args.join(' ').trim();
-          if (!text) { await engine.say(session, 'Использование: !pin <текст> — закреплю на 20 минут'); return; }
+          if (!text) { await engine.say(session, `Использование: ${engine.px}pin <текст> — закреплю на 20 минут`); return; }
           try {
             await engine.say(session, text, { pin: true });
           } catch (e) {
@@ -630,7 +723,7 @@ export class CommandEngine {
             color = args.shift().toLowerCase();
           }
           const text = args.join(' ').trim();
-          if (!text) { await engine.say(session, 'Использование: !announce [цвет: blue|green|orange|purple|primary] <текст>'); return; }
+          if (!text) { await engine.say(session, `Использование: ${engine.px}announce [цвет: blue|green|orange|purple|primary] <текст>`); return; }
           try {
             await engine.helix.announce({
               broadcasterId: session.broadcasterId,
@@ -715,7 +808,7 @@ export class CommandEngine {
           const item = wanted ? items.find((x) => String(x.name).toLowerCase() === wanted) : null;
           if (!item) {
             const names = items.map((x) => x.name);
-            await engine.say(session, `Мемы: ${names.slice(0, 8).join(' · ') || 'пока пусто — заполни data/settings.json'}. Показать: !мем название 🎬`.slice(0, 480));
+            await engine.say(session, `Мемы: ${names.slice(0, 8).join(' · ') || 'пока пусто — заполни data/settings.json'}. Показать: ${engine.px}мем название 🎬`.slice(0, 480));
             return;
           }
           const cd = Math.max(0, Math.min(3600, Number(cfg.cooldown) || 0));
@@ -752,7 +845,7 @@ export class CommandEngine {
           };
           const text = args.join(' ').trim();
           if (!cfg.enabled) { await engine.say(session, 'Говорилка сейчас выключена 🙅'); return; }
-          if (!text) { await engine.say(session, 'Использование: !сказать <текст> — озвучу на стриме 🔊'); return; }
+          if (!text) { await engine.say(session, `Использование: ${engine.px}сказать <текст> — озвучу на стриме 🔊`); return; }
           if (text.length > 200) {
             await engine.say(session, `@${session.login}, текст слишком длинный — максимум 200 символов (у тебя ${text.length})`);
             return;
@@ -794,7 +887,7 @@ export class CommandEngine {
           }
           if (!args[0]) {
             const st = engine.songs.state();
-            if (!st.current) { await engine.say(session, 'Сейчас ничего не играет. Заказ: !ср <ссылка на YouTube> 🎵'); return; }
+            if (!st.current) { await engine.say(session, `Сейчас ничего не играет. Заказ: ${engine.songTrigger} <ссылка на YouTube> 🎵`); return; }
             const q = st.queue.length;
             let line = `🎵 Сейчас: ${st.current.title}`;
             line += q ? ` · в очереди: ${q}` : ' · очередь пустая';
@@ -822,7 +915,7 @@ export class CommandEngine {
           }
           const { parseVideoId } = await import('./songs.js');
           const videoId = parseVideoId(args[0]);
-          if (!videoId) { await engine.say(session, `@${session.login}, это не похоже на ссылку YouTube. Пример: !ср https://youtu.be/dQw4w9WgXcQ`); return; }
+          if (!videoId) { await engine.say(session, `@${session.login}, это не похоже на ссылку YouTube. Пример: ${engine.songTrigger} https://youtu.be/dQw4w9WgXcQ`); return; }
           const r = await engine.songs.add({ videoId, by: session.login, byName: session.displayName });
           if (r.error) {
             if (!r.silent) await engine.say(session, `@${session.login}, ${r.error}`);
@@ -841,7 +934,7 @@ export class CommandEngine {
         async run(session) {
           if (!engine.songs) { await engine.say(session, 'Плеер не настроен'); return; }
           const st = engine.songs.state();
-          if (!st.queue.length) { await engine.say(session, 'Очередь пустая — заказывай: !ср <ссылка> 🎵'); return; }
+          if (!st.queue.length) { await engine.say(session, `Очередь пустая — заказывай: ${engine.songTrigger} <ссылка> 🎵`); return; }
           const list = st.queue.slice(0, 4).map((s, i) => `${i + 1}. ${s.title}`).join(' | ');
           await engine.say(session, `🎵 Очередь (${st.queue.length}): ${list}`.slice(0, 480));
         },
@@ -862,7 +955,7 @@ export class CommandEngine {
           if (!engine.songs) { await engine.say(session, 'Плеер не настроен'); return; }
           const sub = String(args[0] || '').toLowerCase();
           if (!['пауза', 'прод', 'стоп'].includes(sub)) {
-            await engine.say(session, 'Управление: !ср <ссылка> — заказ · !очередь · !скип / !музыка (или !плеер) пауза|прод|стоп (мод+)');
+            await engine.say(session, `Управление: ${engine.songTrigger} <ссылка> — заказ · ${engine.px}очередь · ${engine.px}скип / ${engine.px}музыка (или ${engine.px}плеер) пауза|прод|стоп (мод+)`);
             return;
           }
           if (levelValue(session.level || 'everyone') < LEVELS.mod) { await engine.say(session, 'Управлять музыкой могут только моды 🛡'); return; }
@@ -892,7 +985,7 @@ export class CommandEngine {
             const item = q.random();
             await engine.say(session, item
               ? fmt(item)
-              : 'Пока ни одной цитаты 🤷 Моды добавляют: !цитата добавить <текст>');
+              : `Пока ни одной цитаты 🤷 Моды добавляют: ${engine.px}цитата добавить <текст>`);
             return;
           }
           if (/^\d+$/.test(String(args[0]))) { // по номеру
@@ -902,7 +995,7 @@ export class CommandEngine {
           }
           if (sub === 'поиск') {
             const query = args.slice(1).join(' ').trim();
-            if (!query) { await engine.say(session, 'Использование: !цитата поиск <текст>'); return; }
+            if (!query) { await engine.say(session, `Использование: ${engine.px}цитата поиск <текст>`); return; }
             const found = q.search(query).slice(0, 3);
             await engine.say(session, found.length
               ? found.map(fmt).join(' · ').slice(0, 480)
@@ -912,7 +1005,7 @@ export class CommandEngine {
           if (sub === 'добавить') {
             if (!isMod) { await engine.say(session, 'Добавлять цитаты могут только модераторы 🤷'); return; }
             const text = args.slice(1).join(' ').trim();
-            if (!text) { await engine.say(session, 'Использование: !цитата добавить <текст>'); return; }
+            if (!text) { await engine.say(session, `Использование: ${engine.px}цитата добавить <текст>`); return; }
             const item = q.add(session.login, text);
             await engine.say(session, `Цитата #${item.id} добавлена ✅`);
             return;
@@ -920,12 +1013,12 @@ export class CommandEngine {
           if (sub === 'удалить') {
             if (!isMod) { await engine.say(session, 'Удалять цитаты могут только модераторы 🤷'); return; }
             const target = String(args[1] || '');
-            if (!/^\d+$/.test(target)) { await engine.say(session, 'Использование: !цитата удалить N'); return; }
+            if (!/^\d+$/.test(target)) { await engine.say(session, `Использование: ${engine.px}цитата удалить N`); return; }
             const item = q.remove(Number(target));
             await engine.say(session, item ? `Цитата #${item.id} удалена 🗑` : `Цитаты #${target} нет 🤷`);
             return;
           }
-          await engine.say(session, 'Использование: !цитата [N] · !цитата поиск <текст> · !цитата добавить <текст> (мод+) · !цитата удалить N (мод+)');
+          await engine.say(session, `Использование: ${engine.px}цитата [N] · ${engine.px}цитата поиск <текст> · ${engine.px}цитата добавить <текст> (мод+) · ${engine.px}цитата удалить N (мод+)`);
         },
       },
 
@@ -936,7 +1029,7 @@ export class CommandEngine {
           if (!engine.obs) { await engine.say(session, 'OBS-интеграция не настроена'); return; }
           const name = args.join(' ').trim();
           if (!name) {
-            let hint = 'Использование: !сцена <имя сцены>';
+            let hint = `Использование: ${engine.px}сцена <имя сцены>`;
             try {
               const list = await engine.obs.getSceneList();
               if (list.scenes.length) hint += ` — доступные: ${list.scenes.join(', ')}`;
@@ -973,12 +1066,13 @@ export class CommandEngine {
       addcmd: {
         level: 'mod', label: 'добавить: !addcmd !имя <ответ> (мод+)', desc: 'создать команду',
         async run(session, args) {
-          const name = (args[0] || '').toLowerCase();
+          // имя: «!имя», «<общий префикс>имя» или просто «имя»; новая команда — с общим префиксом
+          const name = stripCmdPrefix(args[0] || '', engine.px);
           const response = args.slice(1).join(' ').trim();
-          if (!name || !response) { await engine.say(session, 'Использование: !addcmd !имя <текст ответа>. Пример: !addcmd !соцсети Все ссылки в шапке!'); return; }
+          if (!name || !response) { await engine.say(session, `Использование: ${engine.px}addcmd ${engine.px}имя <текст ответа>. Пример: ${engine.px}addcmd ${engine.px}соцсети Все ссылки в шапке!`); return; }
           try {
-            engine.upsert({ name, response, level: 'everyone', cooldown: 5 });
-            await engine.say(session, `Команда !${name.replace(/^!/, '')} добавлена ✅`);
+            const saved = engine.upsert({ name, response, level: 'everyone', cooldown: 5 });
+            await engine.say(session, `Команда ${engine.triggerOf(saved)} добавлена ✅`);
           } catch (e) {
             await engine.say(session, e.message);
           }
@@ -989,12 +1083,12 @@ export class CommandEngine {
         async run(session, args) {
           const name = (args[0] || '').toLowerCase();
           const response = args.slice(1).join(' ').trim();
-          if (!name || !response) { await engine.say(session, 'Использование: !editcmd !имя <новый текст ответа>'); return; }
-          const existing = engine.custom.find((c) => `!${c.name}` === name || c.name === name.replace(/^!/, ''));
-          if (!existing) { await engine.say(session, `Команды ${name} нет — добавь сначала через !addcmd`); return; }
+          if (!name || !response) { await engine.say(session, `Использование: ${engine.px}editcmd ${engine.px}имя <новый текст ответа>`); return; }
+          const existing = engine.resolveCustom(name);
+          if (!existing) { await engine.say(session, `Команды ${name} нет — добавь сначала через ${engine.px}addcmd`); return; }
           try {
-            engine.upsert({ ...existing, response });
-            await engine.say(session, `Команда ${name} обновлена ✅`);
+            const saved = engine.upsert({ ...existing, response });
+            await engine.say(session, `Команда ${engine.triggerOf(saved)} обновлена ✅`);
           } catch (e) {
             await engine.say(session, e.message);
           }
@@ -1004,9 +1098,10 @@ export class CommandEngine {
         level: 'mod', label: 'удалить: !delcmd !имя (мод+)', desc: 'удалить команду',
         async run(session, args) {
           const name = (args[0] || '').toLowerCase();
-          if (!name) { await engine.say(session, 'Использование: !delcmd !имя'); return; }
+          if (!name) { await engine.say(session, `Использование: ${engine.px}delcmd ${engine.px}имя`); return; }
           try {
-            engine.remove(name);
+            const found = engine.resolveCustom(name);
+            engine.remove(found ? found.name : stripCmdPrefix(name, engine.px));
             await engine.say(session, `Команда ${name} удалена 🗑`);
           } catch (e) {
             await engine.say(session, e.message);
@@ -1085,16 +1180,20 @@ export class CommandEngine {
   }
 
   builtinInfo() {
+    const px = this.px;
     return Object.entries(this.builtins)
       .filter(([name]) => !HIDDEN_BUILTINS.has(name)) // скрытые не светятся даже в списке панели
       .map(([name, b]) => {
       const ov = this.settings?.builtins?.access?.[name] ?? {};
+      // «!» в подписях — как вызывать сейчас (общий префикс); name остаётся ключом «!имя» для настроек панели
+      const withPx = (t) => String(t ?? '').replace(/!(?=[A-Za-zА-Яа-яЁё])/g, px);
       return {
         name: `!${name}`,
+        trigger: `${px}${name}`,
         level: (LEVELS[ov.level] !== undefined && ov.level) ? ov.level : b.level,
         allow: Array.isArray(ov.allow) ? ov.allow : [],
-        label: b.label,
-        desc: b.desc || b.label,
+        label: withPx(b.label),
+        desc: withPx(b.desc || b.label),
         enabled: this.builtinEnabled(name),
         builtin: true,
       };
@@ -1277,6 +1376,12 @@ export function loadSettings() {
       cooldown: 60,   // сек между фразами одного зрителя
       blocked: ['спам', 'реклама'], // запрещённые слова (подстрока) — заполняет стример
       ...(stored.say ?? {}),
+    },
+    // ⌨ команды: общий префикс — им вызываются встроенные, модульные и кастомные без своего префикса.
+    // '' = без префикса (первое слово сообщения). Мусор в файле → «!» (defaultCmdPrefix)
+    commands: {
+      defaultPrefix: DEFAULT_CMD_PREFIX,
+      ...(stored.commands && typeof stored.commands === 'object' ? stored.commands : {}),
     },
     builtins: {
       disabled: [], // имена выключенных встроенных команд (панель: вкладка «Команды → Встроенные»)

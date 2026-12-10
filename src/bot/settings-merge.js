@@ -22,6 +22,7 @@ import { sanitizeAlertsList, sanitizePresetsList } from './donatealerts.js';
 import { sanitizeChannel, sanitizePrivacy, sanitizeIntervalHours, sanitizeDailyHoursLimit } from './vod.js';
 import { normalizeTheme } from './chatwidget.js';
 import { normalizeVoiceList, normalizeVoiceName, normalizeTextList, normalizeTargetBot } from './tts-silero.js';
+import { prefixError, triggerConflicts, defaultCmdPrefix } from './cmd-prefix.js';
 
 const num = (v, min, max, dflt) => {
   const n = Number(v);
@@ -48,7 +49,11 @@ export function mergeSongs(cur, a, ctx = {}, warnings = []) {
   // «музыка» — исключение: заказу разрешено закрыть это имя тенью (матчер ремапит
   // commandName на «ср»), а управление плеером остаётся доступным через !плеер.
   if (a.commandName !== undefined) {
-    const n = String(a.commandName || '').toLowerCase().replace(/^!/, '').trim();
+    // имя вводят с префиксом или без: срезаем «!» и общий префикс команд (ctx.defaultPrefix)
+    let n = String(a.commandName || '').toLowerCase().trim();
+    const px = String(ctx.defaultPrefix ?? '').toLowerCase();
+    if (px && n.startsWith(px) && n.length > px.length) n = n.slice(px.length);
+    n = n.replace(/^!/, '').trim();
     const ok = /^[A-Za-zА-Яа-яЁё0-9_\-]{1,32}$/.test(n);
     const conflict = [...Object.keys(ctx.builtins ?? {}), ...(ctx.customNames ?? [])]
       .some((x) => x !== 'ср' && x !== 'музыка' && x === n);
@@ -647,4 +652,29 @@ export function mergeChatWidgetThemes(cur, a, warnings = []) {
   cur.themes = out;
   if (dropped) warnings.push(`Библиотека тем чат-виджета: отброшено мусорных записей — ${dropped}`);
   if (overflow.length) warnings.push(`Библиотека тем чат-виджета: кап ${CHAT_THEMES_CAP} — не вошли темы: ${overflow.join(', ')}`);
+}
+
+/**
+ * ⌨ команды: общий префикс (settings.commands.defaultPrefix).
+ * 0–5 символов без пробелов; '' = без префикса. Мусор не применяется (прежнее значение
+ * остаётся, причина — в warnings). Смена префикса, при которой две кастомные команды
+ * без своего префикса получили бы одинаковый триггер, тоже отклоняется.
+ * ctx.custom — текущий список кастомных команд.
+ */
+export function mergeCommandsSettings(cur, a, ctx = {}, warnings = []) {
+  if (!a || typeof a !== 'object') return cur;
+  if (a.defaultPrefix !== undefined) {
+    const p = a.defaultPrefix === null ? '!' : a.defaultPrefix;
+    const err = prefixError(p);
+    if (err) {
+      warnings.push(`Префикс команд «${String(p).slice(0, 20)}» не принят: ${err}. Оставлен прежний (${defaultCmdPrefix({ commands: cur }) || 'без префикса'})`);
+    } else {
+      const clash = triggerConflicts(ctx.custom ?? [], p);
+      if (clash.length) {
+        const list = clash.map((c) => `«${c.trigger}»: ${c.names.join(', ')}`).join('; ');
+        warnings.push(`Префикс команд «${p}» не принят: совпадут триггеры кастомных команд (${list}) — сначала поменяй им префикс или имя`);
+      } else cur.defaultPrefix = p;
+    }
+  }
+  return cur;
 }

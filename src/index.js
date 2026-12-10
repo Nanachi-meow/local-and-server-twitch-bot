@@ -27,7 +27,7 @@ import { ModuleWriter } from './bot/module-writer.js';
 import { McpServer } from './bot/mcp.js';
 import { randomBytes } from 'node:crypto';
 // мердж-слой секций настроек: тонкий PUT обязан сохранять неспомянутые поля (слёт настроек)
-import { mergeSongs, mergeDonaTimer, mergeDonations, mergeDonateAlerts, mergeProxy, mergeVod, mergeAgent, mergeModuleWriter, mergeWordOfDay, mergeUpdates, mergeOverlayLayout, mergeOverlayPresets, mergeChatWidgetThemes, mergeTtsSilero, normalizeAutoShoutoutUsers, donaTimerBackupSlice, donaTimerRestorePicks } from './bot/settings-merge.js';
+import { mergeSongs, mergeDonaTimer, mergeDonations, mergeDonateAlerts, mergeProxy, mergeVod, mergeAgent, mergeModuleWriter, mergeWordOfDay, mergeUpdates, mergeOverlayLayout, mergeOverlayPresets, mergeChatWidgetThemes, mergeTtsSilero, mergeCommandsSettings, normalizeAutoShoutoutUsers, donaTimerBackupSlice, donaTimerRestorePicks } from './bot/settings-merge.js';
 import { CoreRunner, parseSubscription, parseProxyLink } from './bot/proxy-cores.js';
 import { setCoreAddress, httpRequest, probeSocksPortWithRetries } from './bot/proxy.js';
 import { loadJson, DONATIMER_FILE, botPointsBalance, CONFIG_FILE, MODULES_DIR } from './store.js';
@@ -781,6 +781,10 @@ const app = {
 
   saveSettings(patch = {}) {
     const warnings = []; // что не применилось — панель покажет тостом (ответ PUT /api/settings)
+    // ⌨ общий префикс команд: валидация и проверка конфликтов триггеров — в мердж-слое
+    if (patch.commands && typeof patch.commands === 'object') {
+      mergeCommandsSettings(settings.commands ??= { defaultPrefix: '!' }, patch.commands, { custom: commands.list() }, warnings);
+    }
     // встроенные команды: вкл/выкл (панель шлёт полный список выключенных имён)
     if (patch.builtins && typeof patch.builtins === 'object') {
       const known = new Set(Object.keys(commands.builtins));
@@ -1096,7 +1100,7 @@ const app = {
     // Патч-мердж по полям: тощий {volume} от плеера/слайдера не трогает остальное
     if (patch.songs && typeof patch.songs === 'object') {
       mergeSongs(settings.songs, patch.songs,
-        { builtins: commands.builtins, customNames: commands.list().map((c) => c.name) }, warnings);
+        { builtins: commands.builtins, customNames: commands.list().map((c) => c.name), defaultPrefix: commands.px }, warnings);
       // громкость/шаблон применяем к плееру в OBS сразу — SSE-событие доехает до /music
       try { songs?._emit?.('update'); } catch {}
     }
@@ -1281,12 +1285,14 @@ const app = {
         requireRuntime();
         const ch = resolveChannel();
         const cName = String(body.name || '').toLowerCase().replace(/^!/, '');
+        // тест шлёт настоящий триггер команды (свой префикс или общий), как написал бы зритель
+        const cmdObj = commands.list().find((c) => c.name === cName);
         const ran = await commands.handleChatMessage({
           broadcasterId: ch.id,
           userId: '0',
           login: '__panel__',
           displayName: 'Панель',
-          text: `!${cName}`,
+          text: cmdObj ? commands.triggerOf(cmdObj) : `${commands.px}${cName}`,
           badges: [{ set_id: 'moderator' }],
         });
         if (!ran) throw new Error('Команда не найдена, выключена или на кулдауне');
