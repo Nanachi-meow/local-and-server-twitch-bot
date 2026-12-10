@@ -510,12 +510,12 @@ export class CommandEngine {
     // команда музыки может быть переименована в панели (settings.songs.commandName) — синоним «ср»
     const songCmd = String(this.settings?.songs?.commandName || 'ср').toLowerCase().replace(/^!/, '');
     const lookup = name !== 'ср' && name === songCmd ? 'ср' : name;
-    // кастомная сильнее встроенной: при совпадении триггера встроенная не ищется
+    // порядок: кастомная (панель) > модульная > встроенная. Модуль может перекрыть
+    // встроенную своей версией (запрос хозяйки); скрытые встроенные не перекрываются.
     // (при пустом общем префиксе любое первое слово сверяется со списком имён — без сборки builtins)
     this._builtinNames ??= new Set(Object.keys(this.builtins));
-    const builtin = (!custom && this._builtinNames.has(lookup) && this.builtinEnabled(lookup)) ? this.builtins[lookup] : null;
-    // команда от модуля — если ни кастомной, ни встроенной нет; кастомная всегда сильнее
-    const modCmd = (!custom && !builtin && this.modules) ? this.modules.findCommand(name) : null;
+    const modCmd = (!custom && this.modules && !HIDDEN_BUILTINS.has(lookup)) ? this.modules.findCommand(name) : null;
+    const builtin = (!custom && !modCmd && this._builtinNames.has(lookup) && this.builtinEnabled(lookup)) ? this.builtins[lookup] : null;
     const cmd = custom ?? builtin ?? modCmd;
     if (!cmd) return false;
 

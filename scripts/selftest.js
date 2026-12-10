@@ -1322,6 +1322,23 @@ delete settings.commands;
 ok('модуль: без префикса имена из прототипа (constructor/__proto__) — не команды модуля', modProtoRan === false);
 ok('модуль: при общем префиксе «?» команда модуля зовётся ?модфакт, !модфакт молчит', modPxOk && modBangRan === false);
 
+// приоритет: модульная команда перекрывает встроенную с тем же именем; скрытая встроенная — нет
+{
+  const fakeMods = {
+    findCommand: (n) => (['uptime', 'ботбаллы'].includes(n)
+      ? { name: n, source: 'fake', type: 'function', cooldown: 0, level: 'everyone', fn: async (sess) => engine.say(sess, `модульная ${n}`) }
+      : null),
+    commandNames: () => ['uptime'],
+    apiFor: () => ({}),
+  };
+  engine.setModules(fakeMods);
+  await engine.handleChatMessage({ userId: '7', login: 'vasya', displayName: 'Vasya', text: '!uptime', badges: [] });
+  ok('модуль: команда модуля сильнее встроенной (!uptime)', sent.at(-1) === 'модульная uptime');
+  await engine.handleChatMessage({ userId: '7', login: 'krolik_nya', displayName: 'K', text: '!ботбаллы', badges: [] });
+  ok('модуль: скрытую встроенную !ботбаллы модуль не перекрывает', sent.at(-1) !== 'модульная ботбаллы');
+  engine.setModules(mm);
+}
+
 await mm.dispatch('channel.chat.message', { broadcaster_user_id: '200', chatter_user_id: '9', message: { text: '!модпеченька' } });
 ok('модуль: хук chat.message пишет в канал события', sentMod.at(-1)?.broadcasterId === '200' && sentMod.at(-1)?.text === 'печенька от модуля');
 
