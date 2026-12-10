@@ -9954,7 +9954,12 @@ async function loadTtsSettings() {
   set('tts-voice-access', t.voiceAccess || 'everyone');
   set('tts-source', t.source || 'chat');
   set('tts-reward-name', t.rewardName ?? '');
+  set('tts-engine', t.engine || 'silero');
+  set('tts-pog-url', t.pogUrl || 'http://127.0.0.1:3800');
+  set('tts-pog-tts', t.pogTts ?? '');
+  set('tts-pog-voice', t.pogVoice ?? '');
   ttsSourceUi();
+  ttsEngineUi();
   ttsHydrated = true;
 }
 
@@ -10020,6 +10025,13 @@ function ttsSourceUi() {
   $('#tts-reward-row')?.classList.toggle('hidden', src === 'chat');
 }
 $('#tts-source')?.addEventListener('change', ttsSourceUi);
+// Silero или VTS P.O.G.: показываем поля своего синтезатора
+function ttsEngineUi() {
+  const pog = $('#tts-engine')?.value === 'vtspog';
+  $('#tts-silero-opts')?.classList.toggle('hidden', pog);
+  $('#tts-pog-opts')?.classList.toggle('hidden', !pog);
+}
+$('#tts-engine')?.addEventListener('change', ttsEngineUi);
 
 async function refreshTtsStatus() {
   try { renderTtsStatus(await api('/api/tts/status')); } catch {}
@@ -10121,6 +10133,10 @@ $('#tss-save').addEventListener('click', async () => {
         voiceAccess: $('#tts-voice-access').value,
         source: $('#tts-source').value,
         rewardName: $('#tts-reward-name').value.trim(),
+        engine: $('#tts-engine').value,
+        pogUrl: $('#tts-pog-url').value.trim(),
+        pogTts: $('#tts-pog-tts').value,
+        pogVoice: $('#tts-pog-voice').value.trim(),
       },
     });
     await loadTtsSettings();

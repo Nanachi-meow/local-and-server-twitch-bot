@@ -76,7 +76,41 @@ export const TTS_SILERO_DEFAULTS = Object.freeze({
   voiceAccess: 'everyone',             // кто может выбирать себе голос
   source: 'chat',       // что озвучивать: chat — сообщения чата | reward — текст награды за баллы | both
   rewardName: '',       // название награды канала (поле ввода текста у награды обязательно)
+  engine: 'silero',     // кто озвучивает: silero — бот Silero в Telegram | vtspog — программа VTS P.O.G. (локально)
+  pogUrl: 'http://127.0.0.1:3800', // локальный API VTS P.O.G.
+  pogTts: '',           // движок P.O.G. ('' — какой выбран в самой программе)
+  pogVoice: '',         // голос P.O.G. ('' — по умолчанию движка)
 });
+
+/** Кто озвучивает. */
+export const TTS_ENGINES = ['silero', 'vtspog'];
+/** Движки VTS P.O.G. (параметр tts= у /pog); '' — не переопределять. */
+export const POG_TTS_ENGINES = ['', 'amazon', 'monster', 'SE', 'animalese', 'windows', 'tiktok', 'SAM', 'elevenlabs', 'random'];
+export const POG_TIMEOUT_MS = 5000;
+
+/**
+ * Адрес API VTS P.O.G.: только http и только этот компьютер (localhost/127.0.0.1/[::1]) —
+ * бот не должен стучаться по произвольным адресам из настроек. Кривой — null.
+ */
+export function normalizePogUrl(raw) {
+  let u;
+  try { u = new URL(String(raw ?? '').trim()); } catch { return null; }
+  if (u.protocol !== 'http:') return null;
+  if (!['localhost', '127.0.0.1', '[::1]'].includes(u.hostname)) return null;
+  if (u.username || u.password) return null;
+  return `http://${u.hostname}${u.port ? `:${u.port}` : ''}`;
+}
+
+/** URL запроса озвучки: /pog?text=&user=&tts=&voice= (пустые параметры не шлём). */
+export function pogRequestUrl(base, { text, user = '', tts = '', voice = '' }) {
+  const b = normalizePogUrl(base);
+  if (!b) return null;
+  const q = new URLSearchParams({ text: String(text ?? '') });
+  if (user) q.set('user', String(user));
+  if (tts && POG_TTS_ENGINES.includes(tts)) q.set('tts', tts);
+  if (voice) q.set('voice', String(voice).slice(0, 80));
+  return `${b}/pog?${q.toString().replace(/\+/g, '%20')}`; // пробел — %20, а не «+» (не все серверы понимают +)
+}
 
 export const TTS_SOURCES = Object.freeze(['chat', 'reward', 'both']);
 
@@ -689,6 +723,34 @@ export class TtsSilero {
     this.working = false;
     this.waiter = null;       // ожидание ответа Silero на текущий запрос
     this.lastResult = null;   // { ok, text, at }
+    this.fetchFn = (url, opts) => fetch(url, opts); // VTS P.O.G. (подменяется в тестах)
+  }
+
+  get usePog() { return this.cfg.engine === 'vtspog'; }
+
+  /** Отдать текст программе VTS P.O.G. — озвучит она (своим движком, с ротиком модели). */
+  async sendToPog(text, user = '') {
+    const cfg = this.cfg;
+    const url = pogRequestUrl(cfg.pogUrl || TTS_SILERO_DEFAULTS.pogUrl, { text, user, tts: cfg.pogTts, voice: cfg.pogVoice });
+    if (!url) return this._pogResult(false, 'адрес VTS P.O.G. — только http://127.0.0.1:порт или http://localhost:порт');
+    const ctl = new AbortController();
+    const t = setTimeout(() => ctl.abort(), POG_TIMEOUT_MS);
+    t.unref?.();
+    try {
+      const r = await this.fetchFn(url, { signal: ctl.signal });
+      if (!r?.ok) return this._pogResult(false, `VTS P.O.G. ответил ${r?.status ?? '—'}`);
+      return this._pogResult(true, 'отправлено в VTS P.O.G.');
+    } catch (e) {
+      const why = e?.name === 'AbortError' ? 'не ответил за 5 с' : 'не запущен или другой порт';
+      return this._pogResult(false, `VTS P.O.G. ${why} (${cfg.pogUrl || TTS_SILERO_DEFAULTS.pogUrl})`);
+    } finally {
+      clearTimeout(t);
+    }
+  }
+
+  _pogResult(ok, text) {
+    this._result(ok, text);
+    return ok ? { ok: true } : { ok: false, error: text };
   }
 
   get cfg() { return this.settings?.ttsSilero ?? TTS_SILERO_DEFAULTS; }
@@ -698,6 +760,7 @@ export class TtsSilero {
     const version = installedGramVersion(this.root);
     return {
       enabled: this.cfg.enabled === true,
+      engine: this.usePog ? 'vtspog' : 'silero',
       installed: Boolean(version),
       version,
       wantVersion: TTS_GRAMJS_VERSION,
@@ -1034,7 +1097,8 @@ export class TtsSilero {
     const text = String(event?.message?.text ?? '');
     if (!login || !text) return;
     if (botUserId && String(event?.chatter_user_id ?? '') === String(botUserId)) return; // свои ответы бота не озвучиваем
-    const cmd = handleVoiceCommand(login, text, cfg, this.voices, { level: ttsUserLevel(event) });
+    // голоса !voice — это голоса Silero; в режиме VTS P.O.G. голос выбирает P.O.G.
+    const cmd = this.usePog ? { handled: false } : handleVoiceCommand(login, text, cfg, this.voices, { level: ttsUserLevel(event) });
     if (cmd.handled) {
       if (cmd.reply && this.say) await this.say(String(event?.broadcaster_user_id ?? ''), `@${login} ${cmd.reply}`);
       return;
@@ -1050,6 +1114,7 @@ export class TtsSilero {
       this._ttsLastAt.set(login, Date.now());
       if (this._ttsLastAt.size > 5000) this._ttsLastAt.clear(); // память не растёт бесконечно
     }
+    if (this.usePog) { await this.sendToPog(prepared, login); return; }
     const { voice } = ttsVoiceForUser(login, cfg, this.voices);
     this.enqueue(buildSileroRequest(voice, prepared));
   }
@@ -1069,6 +1134,9 @@ export class TtsSilero {
     const login = String(event?.user_login ?? '').toLowerCase();
     const prepared = ttsPrepareText(login, String(event?.user_input ?? ''), { ...cfg, ignoreCommands: false });
     if (!prepared) return { handled: true, ok: false, reason: 'нечего озвучить (пусто или отфильтровано)' };
+    if (this.usePog) {
+      return this.sendToPog(prepared, login).then((r) => (r.ok ? { handled: true, ok: true } : { handled: true, ok: false, reason: r.error }));
+    }
     const { voice } = ttsVoiceForUser(login, cfg, this.voices);
     const r = this.enqueue(buildSileroRequest(voice, prepared));
     return r.ok ? { handled: true, ok: true } : { handled: true, ok: false, reason: r.error };
@@ -1088,6 +1156,11 @@ export class TtsSilero {
 
   /** «▶ Тест» из панели: фраза через весь конвейер (Telegram → Silero → /tts). */
   test(text = '') {
+    if (this.usePog) {
+      const t = ttsPrepareText('', String(text || 'Проверка связи. Раз, два, три.'), { ...this.cfg, blacklistUsers: [], blacklistPhrases: [], ignoreCommands: false })
+        ?? 'проверка связи';
+      return this.sendToPog(t, 'тест');
+    }
     if (!installedGramVersion(this.root)) return { ok: false, error: 'GramJS не установлен' };
     if (!this.connected && this.cfg.enabled !== true) return { ok: false, error: 'Озвучка выключена — включи тумблер и сохрани' };
     if (!this.connected) return { ok: false, error: this.connecting ? 'Ещё подключаюсь к Telegram — секунду' : 'Telegram не подключён — войди в аккаунт' };

@@ -7387,6 +7387,45 @@ ${fence}`;
       await fake.handleChat({ chatter_user_login: 'petya', chatter_user_id: '9', broadcaster_user_id: '1', message: { text: 'обычное сообщение' } });
       ok('TTS награда: в режиме «только награда» обычный чат не читается', queued.length === before);
     }
+    // 🐸 VTS P.O.G.: текст уходит в локальный API программы, а не в Silero
+    {
+      ok('P.O.G.: адрес — только http и только этот ПК',
+        tts.normalizePogUrl('http://127.0.0.1:3800/') === 'http://127.0.0.1:3800' && tts.normalizePogUrl('http://localhost:3800') === 'http://localhost:3800'
+        && tts.normalizePogUrl('http://evil.com:3800') === null && tts.normalizePogUrl('https://127.0.0.1:3800') === null
+        && tts.normalizePogUrl('http://a:b@127.0.0.1:3800') === null && tts.normalizePogUrl('мусор') === null);
+      const u = tts.pogRequestUrl('http://127.0.0.1:3800', { text: 'привет & пока', user: 'vasya', tts: 'tiktok', voice: 'en_us_001' });
+      ok('P.O.G.: /pog?text=&user=&tts=&voice=, текст закодирован, кривой движок не шлём',
+        u === 'http://127.0.0.1:3800/pog?text=%D0%BF%D1%80%D0%B8%D0%B2%D0%B5%D1%82%20%26%20%D0%BF%D0%BE%D0%BA%D0%B0&user=vasya&tts=tiktok&voice=en_us_001'
+        && !tts.pogRequestUrl('http://127.0.0.1:3800', { text: 'x', tts: 'hack' }).includes('tts='));
+      const sentP = [];
+      const queuedP = [];
+      const fp = Object.create(tts.TtsSilero.prototype);
+      Object.defineProperty(fp, 'cfg', { get: () => fp._cfg });
+      fp.voices = memStore;
+      fp.log = () => {};
+      fp.enqueue = (req) => { queuedP.push(req); return { ok: true }; };
+      fp.fetchFn = async (url) => { sentP.push(url); if (fp._down) throw new Error('ECONNREFUSED'); return { ok: true, status: 200 }; };
+      fp._cfg = { ...cfgT, enabled: true, engine: 'vtspog', pogUrl: 'http://127.0.0.1:3800', pogTts: '', pogVoice: '' };
+      await fp.handleChat({ chatter_user_login: 'petya', chatter_user_id: '9', broadcaster_user_id: '1', message: { text: 'привет чат' } });
+      ok('P.O.G.: сообщение чата уходит в P.O.G., не в очередь Silero', sentP.length === 1 && /\/pog\?text=/.test(sentP[0]) && /user=petya/.test(sentP[0]) && queuedP.length === 0);
+      await fp.handleChat({ chatter_user_login: 'petya', chatter_user_id: '9', broadcaster_user_id: '1', message: { text: '!voice' } });
+      ok('P.O.G.: !voice (голоса Silero) не перехватывается — команды не озвучиваются', sentP.length === 1);
+      fp._cfg = { ...fp._cfg, source: 'reward', rewardName: 'Озвучить' };
+      const rOk = await fp.handleRedemption({ reward: { title: 'Озвучить' }, user_login: 'Vasya', user_input: 'за баллы' });
+      fp._down = true;
+      const rBad = await fp.handleRedemption({ reward: { title: 'Озвучить' }, user_login: 'Vasya', user_input: 'за баллы' });
+      ok('P.O.G.: награда — ок; P.O.G. не запущен → вернуть баллы с причиной',
+        rOk.ok === true && rBad.ok === false && /не запущен/.test(rBad.reason) && queuedP.length === 0);
+      const tst = await fp.test('');
+      ok('P.O.G.: «▶ Тест» — в P.O.G., честная ошибка без GramJS-проверок', tst.ok === false && /VTS P\.O\.G\./.test(tst.error));
+      const curP = {};
+      const wP = [];
+      mergeTtsSilero(curP, { engine: 'vtspog', pogUrl: 'http://localhost:3801', pogTts: 'tiktok', pogVoice: ' en_us_001 ' }, wP);
+      mergeTtsSilero(curP, { engine: 'nope', pogUrl: 'http://1.2.3.4:3800', pogTts: 'hack' }, wP);
+      ok('P.O.G.: мердж — белые списки, чужие адреса не принимаются',
+        curP.engine === 'vtspog' && curP.pogUrl === 'http://localhost:3801' && curP.pogTts === '' && curP.pogVoice === 'en_us_001' && wP.length === 2);
+      ok('P.O.G.: по умолчанию — Silero (ничего не меняется у тех, кто обновился)', tts.TTS_SILERO_DEFAULTS.engine === 'silero');
+    }
     const warnR = [];
     mergeTtsSilero(curG, { source: 'reward', rewardName: '  Озвучить сообщение  ' }, warnR);
     ok('TTS мердж: режим и название награды', curG.source === 'reward' && curG.rewardName === 'Озвучить сообщение' && warnR.length === 0);

@@ -1599,9 +1599,26 @@
 
             <details class="tts-group">
               <summary class="tts-group-title">⚙️ Синтезатор</summary>
-              <label>бот-синтезатор в Telegram <input id="tts-target" maxlength="33" placeholder="silero_voice_bot" /></label>
-              <label>ждать ответ бота, сек <input type="number" id="tts-timeout" min="10" max="180" style="width:80px" /></label>
-              <label>громкость на /tts, % <input type="number" id="tss-volume" min="0" max="100" style="width:80px" /></label>
+              <label>кто озвучивает <select id="tts-engine">
+                <option value="silero">🗣 Silero (бот в Telegram)</option>
+                <option value="vtspog">🐸 VTS P.O.G. (программа на этом ПК)</option>
+              </select></label>
+              <div id="tts-silero-opts">
+                <label>бот-синтезатор в Telegram <input id="tts-target" maxlength="33" placeholder="silero_voice_bot" /></label>
+                <label>ждать ответ бота, сек <input type="number" id="tts-timeout" min="10" max="180" style="width:80px" /></label>
+                <label>громкость на /tts, % <input type="number" id="tss-volume" min="0" max="100" style="width:80px" /></label>
+              </div>
+              <div id="tts-pog-opts" class="hidden">
+                <p class="hint">Бот отбирает сообщения по настройкам выше и отдаёт текст в VTS P.O.G. — озвучивает он (своим движком, с движением рта модели). Telegram и GramJS не нужны; голоса Silero и <code>!voice</code> в этом режиме не работают. В P.O.G. должен быть включён TTS.</p>
+                <label>адрес VTS P.O.G. <input id="tts-pog-url" maxlength="60" placeholder="http://127.0.0.1:3800" /></label>
+                <label>движок <select id="tts-pog-tts">
+                  <option value="">как выбрано в P.O.G.</option>
+                  <option value="amazon">amazon</option><option value="tiktok">tiktok</option><option value="elevenlabs">elevenlabs</option>
+                  <option value="windows">windows</option><option value="monster">monster</option><option value="SE">SE</option>
+                  <option value="animalese">animalese</option><option value="SAM">SAM</option><option value="random">random</option>
+                </select></label>
+                <label>голос <span class="hint">— название из списка голосов движка в P.O.G.; пусто — по умолчанию</span> <input id="tts-pog-voice" maxlength="80" /></label>
+              </div>
             </details>
 
             <div class="row">

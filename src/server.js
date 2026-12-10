@@ -691,7 +691,7 @@ export function createHttpServer({ app }) {
     }
     if (route === '/api/tts/test' && req.method === 'POST') {
       const body = await readJsonBody(req, 4_000);
-      const r = app.ttsSilero.test(String(body?.text ?? '').slice(0, 300));
+      const r = await app.ttsSilero.test(String(body?.text ?? '').slice(0, 300)); // VTS P.O.G. — асинхронно
       sendJson(res, r.ok ? 200 : 400, r);
       return;
     }

@@ -21,7 +21,7 @@
 import { sanitizeAlertsList, sanitizePresetsList } from './donatealerts.js';
 import { sanitizeChannel, sanitizePrivacy, sanitizeIntervalHours, sanitizeDailyHoursLimit } from './vod.js';
 import { normalizeTheme } from './chatwidget.js';
-import { normalizeVoiceList, normalizeVoiceName, normalizeTextList, normalizeTargetBot, normalizeTtsTrigger, TTS_ACCESS_LEVELS, TTS_SOURCES } from './tts-silero.js';
+import { normalizeVoiceList, normalizeVoiceName, normalizeTextList, normalizeTargetBot, normalizeTtsTrigger, TTS_ACCESS_LEVELS, TTS_SOURCES, TTS_ENGINES, POG_TTS_ENGINES, normalizePogUrl } from './tts-silero.js';
 import { prefixError, triggerConflicts, defaultCmdPrefix } from './cmd-prefix.js';
 import { normalizeGoalDesign } from '../public/goal-render.js';
 import { mergeGoalWidgetSettings } from './goal-widgets.js';
@@ -588,6 +588,17 @@ export function mergeTtsSilero(cur, a, warnings = []) {
     else warnings.push('TTS: неизвестный режим «что озвучивать» — оставлен прежний');
   }
   if (a.rewardName !== undefined) cur.rewardName = String(a.rewardName ?? '').trim().slice(0, 45); // лимит названия награды Twitch — 45
+  if (a.engine !== undefined) {
+    if (TTS_ENGINES.includes(a.engine)) cur.engine = a.engine;
+    else warnings.push('TTS: неизвестный синтезатор — оставлен прежний');
+  }
+  if (a.pogUrl !== undefined) {
+    const u = normalizePogUrl(a.pogUrl);
+    if (u) cur.pogUrl = u;
+    else warnings.push('TTS: адрес VTS P.O.G. — только http://127.0.0.1:порт или http://localhost:порт; оставлен прежний');
+  }
+  if (a.pogTts !== undefined) cur.pogTts = POG_TTS_ENGINES.includes(a.pogTts) ? a.pogTts : '';
+  if (a.pogVoice !== undefined) cur.pogVoice = String(a.pogVoice ?? '').trim().slice(0, 80);
   if ((cur.source === 'reward' || cur.source === 'both') && !String(cur.rewardName ?? '').trim()) {
     warnings.push('TTS: режим «награда» без названия награды — озвучивать будет нечего');
   }

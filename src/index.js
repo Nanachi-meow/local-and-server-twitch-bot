@@ -421,7 +421,7 @@ async function onWheelRedemption(event) {
  * редемпция отменяется и Twitch возвращает баллы (нужен скоуп channel:manage:redemptions у стримера).
  */
 async function onTtsRedemption(event) {
-  const res = ttsSilero.handleRedemption(event);
+  const res = await ttsSilero.handleRedemption(event); // VTS P.O.G. — асинхронно
   if (!res.handled || res.ok) return;
   const login = String(event?.user_login ?? '').toLowerCase();
   const title = String(event?.reward?.title ?? '');
