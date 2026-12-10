@@ -1054,3 +1054,6 @@ table.cmds + .addrow { margin-top: 12px; }
 
 /* пасхалка по просьбе хозяйки: еле видно, ни на что не влияет */
 .kisly { position: fixed; right: 10px; bottom: 6px; font-size: 10px; color: var(--muted); opacity: .14; pointer-events: none; user-select: none; z-index: 1; }
+
+/* «⚙ Алерт — файл · звук · 6с» в карточке события: не шире карточки, длинное — «…» */
+button.act.a-open { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; text-align: left; }

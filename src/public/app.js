@@ -1423,7 +1423,7 @@ async function loadSettings() {
       </label>
       <label><input type="checkbox" class="f-pin" ${cfg.pin ? 'checked' : ''} /> закрепить на 20 минут (для режима «текст»)</label>
       <label><input type="checkbox" class="f-enabled" ${cfg.enabled ? 'checked' : ''} /> реакция включена</label>
-      <button class="act ghost a-open" title="медиа, звук, громкость алерта на оверлее">${alertSummaryHTML(a, kind)}</button>
+      <button class="act ghost a-open" title="${esc(`${alertSummaryText(a)}\n${ALERT_OPEN_TITLE}`)}">${alertSummaryHTML(a, kind)}</button>
       <div class="row">
         <button class="act ev-save">Сохранить</button>
         <button class="act ghost ev-test" data-kind="${kind}">Тест чата</button>
@@ -1441,19 +1441,26 @@ async function loadSettings() {
 }
 
 // однострочный статус алерта на кнопке карточки: клик = открыть модалку
-function alertSummaryHTML(a = {}, kind = '') {
+function alertSummaryText(a = {}) {
   const on = a.enabled !== false;
   const media = a.media ? `🎬 ${a.media}` : 'эмодзи';
   const sound = a.sound ? `🔊 ${a.sound}` : 'без звука';
   const dur = `${a.duration ?? 6}с`;
   return `⚙ Алерт — ${on ? `${media} · ${sound} · ${dur}` : 'выключен'}`;
 }
+// длинные имена файлов не вылезают за карточку: обрезка «…», полный текст — в подсказке
+function alertSummaryHTML(a = {}, kind = '') {
+  return esc(alertSummaryText(a));
+}
+const ALERT_OPEN_TITLE = 'медиа, звук, громкость алерта на оверлее';
 
 // перечитать поля карточки и переписать текст кнопки «⚙ Алерт»
 function refreshAlertSummary(card) {
   const btn = card.querySelector('.a-open');
   if (!btn) return;
-  btn.innerHTML = alertSummaryHTML(window.__settings?.alerts?.[card.dataset.kind] ?? {}, card.dataset.kind);
+  const a = window.__settings?.alerts?.[card.dataset.kind] ?? {};
+  btn.innerHTML = alertSummaryHTML(a, card.dataset.kind);
+  btn.title = `${alertSummaryText(a)}\n${ALERT_OPEN_TITLE}`;
 }
 
 // «＋ загрузить файл…» прямо в селектах медиа/звука (внутри модалки)

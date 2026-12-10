@@ -307,6 +307,15 @@ ok('доступ: после отката мод снова может', soModBa
     !appMod.includes('class="m-enabled"') && appMod.includes("e.target.closest('.m-toggle')") && appMod.includes('openNames.has(m.name)'));
 }
 
+// ---------- карточки событий: кнопка «⚙ Алерт» не вылезает за карточку ----------
+{
+  const appA = fs.readFileSync(new URL('../src/public/app.js', import.meta.url), 'utf8');
+  const cssA = fs.readFileSync(new URL('../src/public/style.css', import.meta.url), 'utf8');
+  ok('⚙ Алерт: обрезка «…» в пределах карточки, полный текст — в подсказке, имена файлов экранируются',
+    /button\.act\.a-open \{[^}]*max-width: 100%[^}]*text-overflow: ellipsis/.test(cssA)
+    && appA.includes('return esc(alertSummaryText(a));') && appA.includes('btn.title = `${alertSummaryText(a)}'));
+}
+
 // ---------- 🛡 модуль mod-guard и доп. события Twitch для модулей ----------
 {
   const { ModuleManager, MODULE_TWITCH_EVENTS } = await import('../src/bot/modules.js');
