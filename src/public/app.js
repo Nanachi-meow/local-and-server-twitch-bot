@@ -6627,29 +6627,58 @@ $('#vod-run').addEventListener('click', async () => {
 
 // ---------------- модули ----------------
 
+/** Ключ настройки без подписи от модуля → читаемо: «длинаПоУмолчанию» → «длина по умолчанию». */
+function modSettingLabel(key) {
+  return String(key)
+    .replace(/_+/g, ' ')
+    .replace(/([a-zа-яё0-9])([A-ZА-ЯЁ])/g, '$1 $2')
+    .toLowerCase()
+    .trim();
+}
+
+/** Значение «да/нет» любого вида (true, 'да', 'нет', 'off', 0…) → boolean для галочки. */
+function modSettingYes(v) {
+  return !/^(нет|no|false|0|off|выкл|)$/i.test(String(v ?? '').trim());
+}
+
+/** Чип «вкл/выкл» в заголовке карточки модуля — он же переключатель. */
+function modToggleHTML(on) {
+  return `<button type="button" class="chip m-toggle ${on ? 'ok' : ''}" data-on="${on ? 1 : 0}" title="${on ? 'нажми, чтобы выключить' : 'нажми, чтобы включить'}">${on ? '✅ вкл' : '⏸ выкл'}</button>`;
+}
+
 async function loadModules() {
   const { modules } = await api('/api/modules');
+  // раскрытые карточки остаются раскрытыми после перерисовки
+  const openNames = new Set($$('#modules-list .rp-item[open]').map((d) => d.dataset.name));
   $('#modules-count').textContent = modules.length ? `модулей: ${modules.length}` : 'модулей нет';
   const box = $('#modules-list');
   box.innerHTML = modules.map((m) => {
+    const meta = m.settingsMeta ?? {};
     const settingsRows = Object.entries(m.settings ?? {}).map(([k, v]) => {
-      if (typeof v === 'boolean') {
-        return `<label class="hint"><input class="m-set" data-key="${esc(k)}" type="checkbox" ${v ? 'checked' : ''} /> ${esc(k)}</label>`;
+      const mt = meta[k] ?? {};
+      const label = esc(mt.label || modSettingLabel(k));
+      const title = mt.hint ? ` title="${esc(mt.hint)}"` : '';
+      const type = mt.type || (typeof v === 'boolean' ? 'bool' : typeof v === 'number' ? 'number' : 'text');
+      if (type === 'bool') {
+        return `<label class="hint"${title}><input class="m-set" data-key="${esc(k)}" data-kind="bool" type="checkbox" ${modSettingYes(v) ? 'checked' : ''} /> ${label}</label>`;
       }
-      return `<label class="hint">${esc(k)} <input class="m-set" data-key="${esc(k)}" type="${typeof v === 'number' ? 'number' : 'text'}" value="${esc(String(v))}" style="width:170px" /></label>`;
+      if (type === 'select' && Array.isArray(mt.options)) {
+        const has = mt.options.some(([ov]) => String(ov) === String(v));
+        const opts = (has ? mt.options : [[v, String(v)], ...mt.options])
+          .map(([ov, ol]) => `<option value="${esc(String(ov))}" data-t="${typeof ov}" ${String(ov) === String(v) ? 'selected' : ''}>${esc(ol)}</option>`).join('');
+        return `<label class="hint"${title}>${label} <select class="m-set" data-key="${esc(k)}" data-kind="select" style="width:170px">${opts}</select></label>`;
+      }
+      return `<label class="hint"${title}>${label} <input class="m-set" data-key="${esc(k)}" type="${type === 'number' ? 'number' : 'text'}" value="${esc(String(v))}" style="width:170px" /></label>`;
     }).join('') || '<p class="hint">настроек нет — модуль может объявить их в поле settings</p>';
     return `
-    <details class="rp-item" data-name="${esc(m.name)}">
+    <details class="rp-item" data-name="${esc(m.name)}" ${openNames.has(m.name) ? 'open' : ''}>
       <summary>
         <code>${esc(m.name)}</code>
-        ${m.error ? '<span class="chip">💥 не загрузился</span>' : `<span class="chip">${m.enabled ? '✅ вкл' : '⏸ выкл'}</span>`}
+        ${m.error ? '<span class="chip">💥 не загрузился</span>' : modToggleHTML(m.enabled)}
         <span class="hint">${esc(m.description || '')}</span>
       </summary>
       <div class="rp-config">
         ${m.error ? `<p class="hint">💥 ${esc(m.error)}</p>` : `
-        <div class="rp-row">
-          <label class="hint"><input class="m-enabled" type="checkbox" ${m.enabled ? 'checked' : ''} /> включен</label>
-        </div>
         <label class="hint">команды: ${m.commands.map((c) => `<code>!${esc(c)}</code>`).join(' ') || '—'}</label>
         <label class="hint">события: ${m.hooks.map((h) => `<code>${esc(h)}</code>`).join(' ') || '—'}</label>
         <label class="hint">настройки (хранятся в data/modules.json)</label>
@@ -6679,14 +6708,24 @@ $('#mod-open-dir').addEventListener('click', async () => {
   } catch (e) { toast(e.message, true); }
 });
 
-$('#modules-list').addEventListener('change', async (e) => {
-  const item = e.target.closest('.rp-item[data-name]');
-  if (!item || !e.target.classList.contains('m-enabled')) return;
+// вкл/выкл модуля — кликом по чипу в заголовке (клик не раскрывает и не сворачивает карточку)
+$('#modules-list').addEventListener('click', async (e) => {
+  const btn = e.target.closest('.m-toggle');
+  if (!btn) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const item = btn.closest('.rp-item[data-name]');
+  if (!item || btn.disabled) return;
+  const enabled = btn.dataset.on !== '1';
+  btn.disabled = true;
   try {
-    await api('/api/modules', { method: 'PUT', body: JSON.stringify({ name: item.dataset.name, enabled: e.target.checked }) });
-    toast(`Модуль ${e.target.checked ? 'включён' : 'выключен'}`);
+    await api('/api/modules', { method: 'PUT', body: JSON.stringify({ name: item.dataset.name, enabled }) });
+    toast(`Модуль ${enabled ? 'включён' : 'выключен'}`);
     loadModules();
-  } catch (err) { toast(err.message, true); }
+  } catch (err) {
+    toast(err.message, true);
+    btn.disabled = false;
+  }
 });
 
 $('#modules-list').addEventListener('click', async (e) => {
@@ -6694,6 +6733,11 @@ $('#modules-list').addEventListener('click', async (e) => {
   if (!item || !e.target.classList.contains('m-save')) return;
   const settings = {};
   item.querySelectorAll('.m-set').forEach((inp) => {
+    if (inp.dataset.kind === 'select') {
+      const t = inp.selectedOptions[0]?.dataset.t; // тип значения из options модуля: число/да-нет остаются собой
+      settings[inp.dataset.key] = t === 'number' ? Number(inp.value) : t === 'boolean' ? inp.value === 'true' : inp.value;
+      return;
+    }
     settings[inp.dataset.key] = inp.type === 'checkbox' ? inp.checked : (inp.type === 'number' ? Number(inp.value) : inp.value);
   });
   try {

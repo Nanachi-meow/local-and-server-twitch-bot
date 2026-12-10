@@ -63,6 +63,11 @@ header {
 /* 📣 новая версия бота: заметный, но не кричащий бейдж; клик — подсказка про update.bat */
 .chip.upd { cursor: pointer; color: var(--ok); background: color-mix(in srgb, var(--ok) 12%, var(--card2)); border-color: color-mix(in srgb, var(--ok) 45%, transparent); }
 .chip.upd:hover { filter: brightness(1.2); }
+button.chip { font: inherit; font-size: 13px; background: var(--card2); color: var(--muted); border: 1px solid var(--line); }
+.chip.m-toggle { cursor: pointer; }
+.chip.m-toggle.ok { color: var(--ok); }
+.chip.m-toggle:hover { filter: brightness(1.25); border-color: var(--accent); }
+.chip.m-toggle:disabled { opacity: .5; cursor: wait; }
 
 nav {
   display: flex;

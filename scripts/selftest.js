@@ -271,6 +271,42 @@ ok('доступ: после отката мод снова может', soModBa
   engine.setBroadcaster(null, null);
 }
 
+// ---------- 🧩 карточки модулей: подписи и виды полей (settingsMeta), вкл/выкл кликом по чипу ----------
+{
+  const { sanitizeSettingsMeta } = await import('../src/bot/modules.js');
+  const sm = sanitizeSettingsMeta({
+    a: { label: '  подпись  ', hint: 'х'.repeat(300), type: 'bool' },
+    b: { options: ['x', ['y', 'игрек'], { bad: 1 }] },
+    c: { type: 'select' },
+    d: 'мусор',
+    e: { type: 'хакерский' },
+  });
+  ok('модули: settingsMeta — подпись обрезана, подсказка ≤200, bool сохранён',
+    sm.a.label === 'подпись' && sm.a.hint.length === 200 && sm.a.type === 'bool');
+  ok('модули: settingsMeta — options → select, объекты-мусор выброшены',
+    sm.b.type === 'select' && JSON.stringify(sm.b.options) === '[["x","x"],["y","игрек"]]');
+  ok('модули: settingsMeta — select без options, строки и чужие типы не проходят', !sm.c && !sm.d && !sm.e);
+  ok('модули: settingsMeta — не объект → пусто', JSON.stringify(sanitizeSettingsMeta(null)) === '{}' && JSON.stringify(sanitizeSettingsMeta([1])) === '{}');
+
+  const clipDef = (await import('../modules/clip.js')).default;
+  const clipMeta = sanitizeSettingsMeta(clipDef.settingsMeta);
+  ok('clip: у всех настроек есть подписи, доступ — список ролей, название обязательно — галочка',
+    Object.keys(clipDef.settings).every((k) => clipMeta[k]?.label)
+    && clipMeta.доступ.type === 'select' && clipMeta.доступ.options.map(([v]) => v).join() === 'everyone,sub,vip,mod'
+    && clipMeta.названиеОбязательно.type === 'bool' && clipDef.settings.названиеОбязательно === true);
+
+  const appMod = fs.readFileSync(new URL('../src/public/app.js', import.meta.url), 'utf8');
+  const fnM = (name) => appMod.match(new RegExp(`function ${name}\\([^]*?\\n}\\n`))[0];
+  const modSettingLabel = new Function(`${fnM('modSettingLabel')}\nreturn modSettingLabel;`)();
+  const modSettingYes = new Function(`${fnM('modSettingYes')}\nreturn modSettingYes;`)();
+  ok('модули: ключ без подписи читается по-человечески',
+    modSettingLabel('длинаПоУмолчанию') === 'длина по умолчанию' && modSettingLabel('inactiveDays') === 'inactive days' && modSettingLabel('my_key') === 'my key');
+  ok('модули: галочка понимает да/нет любого вида',
+    modSettingYes(true) && modSettingYes('да') && !modSettingYes(false) && !modSettingYes('нет') && !modSettingYes('off') && !modSettingYes(''));
+  ok('модули: галочки «включен» нет, вкл/выкл — кнопкой-чипом в заголовке, раскрытые карточки не схлопываются',
+    !appMod.includes('class="m-enabled"') && appMod.includes("e.target.closest('.m-toggle')") && appMod.includes('openNames.has(m.name)'));
+}
+
 // ---------- 📰 «Что нового»: CHANGELOG.md → /api/changelog → окно в панели ----------
 {
   const { parseChangelog, loadChangelog } = await import('../src/bot/changelog.js');

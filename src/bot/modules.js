@@ -212,6 +212,7 @@ export class ModuleManager {
       commands: Object.keys(def?.commands ?? {}),
       hooks: Object.keys(def?.events ?? {}),
       settings: { ...(this._config.settings[name] ?? {}) },
+      settingsMeta: sanitizeSettingsMeta(def?.settingsMeta),
       // панель видит, какие ключи модуль держит в data/module-store/<имя>.json
       storageKeys: Object.keys(this._storeFor(name).data),
     }));
@@ -574,4 +575,33 @@ export class ModuleManager {
       log: (message, level = 'info') => this.logs.system.push({ level, message: `[${modName}] ${message}` }),
     };
   }
+}
+
+/**
+ * Подписи и виды полей настроек модуля для панели (необязательно):
+ *   settingsMeta: { ключ: { label: 'подпись', hint: 'подсказка',
+ *                           type: 'bool' | 'select' | 'number' | 'text',
+ *                           options: [['значение', 'подпись'], …] | ['значение', …] } }
+ * Наружу уходит только чистый JSON с обрезанными строками; мусор отбрасывается.
+ */
+export function sanitizeSettingsMeta(raw) {
+  const out = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  const TYPES = new Set(['bool', 'select', 'number', 'text']);
+  for (const [key, m] of Object.entries(raw).slice(0, 50)) {
+    if (!m || typeof m !== 'object' || Array.isArray(m)) continue;
+    const e = {};
+    if (typeof m.label === 'string' && m.label.trim()) e.label = m.label.trim().slice(0, 80);
+    if (typeof m.hint === 'string' && m.hint.trim()) e.hint = m.hint.trim().slice(0, 200);
+    if (TYPES.has(m.type)) e.type = m.type;
+    if (Array.isArray(m.options)) {
+      const opts = m.options.slice(0, 30).map((o) => (Array.isArray(o) ? [o[0], o[1] ?? o[0]] : [o, o]))
+        .filter(([v]) => ['string', 'number', 'boolean'].includes(typeof v))
+        .map(([v, l]) => [v, String(l).slice(0, 60)]);
+      if (opts.length) { e.options = opts; e.type ??= 'select'; }
+    }
+    if (e.type === 'select' && !e.options) delete e.type;
+    if (Object.keys(e).length) out[String(key).slice(0, 60)] = e;
+  }
+  return out;
 }
