@@ -719,9 +719,10 @@ table.cmds input[type='checkbox'],
 .form { display: flex; flex-direction: column; gap: 6px; max-width: 620px; }
 .form label { color: var(--muted); font-size: 13px; margin-top: 8px; }
 /* 🗣 TTS: настройки озвучки по группам */
-.tts-group { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; padding: 10px 14px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--card2); }
-.tts-group-title { font-weight: 600; font-size: 14px; color: var(--text); }
-.tts-group label:first-of-type { margin-top: 2px; }
+.tts-group { margin-top: 10px; padding: 8px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--card2); }
+.tts-group[open] { display: flex; flex-direction: column; gap: 6px; padding-bottom: 12px; }
+.tts-group-title { font-weight: 600; font-size: 14px; color: var(--text); cursor: pointer; padding: 2px 0; }
+.tts-group-title:hover { color: color-mix(in srgb, var(--accent) 55%, var(--text)); }
 
 .authbtns { display: flex; gap: 10px; margin: 12px 0; }
 
