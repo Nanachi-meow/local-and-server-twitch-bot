@@ -161,6 +161,8 @@
        iframe рождается при показе и умирает при скрытии (плеер не играет впустую) -->
   <div id="ov-chat" class="ov-frame"></div>
   <div id="ov-music" class="ov-frame"></div>
+  <!-- 🎯 сбор (страница /goal) — так же iframe-рамкой, только с раскладкой и галкой -->
+  <div id="ov-goal" class="ov-frame"></div>
   <div id="conn">…</div>
 <script src="/sr-player.js"></script>
 <script>
@@ -195,7 +197,7 @@
   let ovPreviewLayout = null;
   if (SOLO_WOD) {
     const hideCss = document.createElement('style');
-    hideCss.textContent = '#stage, #sr-now, #events, #donatimer-widget, #da-widget, #so-widget, #wheel-widget, #ov-chat, #ov-music { display: none !important; }';
+    hideCss.textContent = '#stage, #sr-now, #events, #donatimer-widget, #da-widget, #so-widget, #wheel-widget, #ov-chat, #ov-music, #ov-goal { display: none !important; }';
     document.head.appendChild(hideCss);
   }
 
@@ -283,11 +285,11 @@
   const OV_WIDGET_DOM = {
     alerts: 'stage', eventFeed: 'events', wheel: 'wheel-widget', wod: 'wod-widget',
     donatimer: 'donatimer-widget', so: 'so-widget', donateAlerts: 'da-widget', nowPlaying: 'sr-now',
-    chat: 'ov-chat', music: 'ov-music',
+    chat: 'ov-chat', music: 'ov-music', goal: 'ov-goal',
   };
 
-  // страницы-виджеты внутри раскладки: свой адрес у чата/плеера
-  const OV_FRAME_SRC = { chat: '/chat', music: '/music' };
+  // страницы-виджеты внутри раскладки: свой адрес у чата/плеера/сбора
+  const OV_FRAME_SRC = { chat: '/chat', music: '/music', goal: '/goal' };
 
   /** Держать iframe в коробке: show=true — вставить (или оставить, если адрес тот
    *  же: минутная перечитка не перезагружает чат/плеер), false — убрать целиком. */
@@ -360,6 +362,7 @@
       // чат/плеер/внешние живут только в раскладке: без неё их нет
       ovFrameSync(document.getElementById('ov-chat'), OV_FRAME_SRC.chat, false);
       ovFrameSync(document.getElementById('ov-music'), OV_FRAME_SRC.music, false);
+      ovFrameSync(document.getElementById('ov-goal'), OV_FRAME_SRC.goal, false);
       ovExternalSync([], null);
       if (box) {
         for (const id of Object.values(OV_WIDGET_DOM)) {

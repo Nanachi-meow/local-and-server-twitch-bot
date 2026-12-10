@@ -25,6 +25,8 @@ export const DONATIMER_FILE = path.join(DATA_DIR, 'donatimer.json');
 // изменения секции, недоступна git (data/), в gitignore не нуждается.
 export const DONATIMER_BACKUP_FILE = path.join(DATA_DIR, 'donatimer.backup.json');
 export const POINTS_FILE = path.join(DATA_DIR, 'points.json');
+// 🎯 сборы (цели донатов): список целей, прогресс, история, цель по умолчанию
+export const GOALS_FILE = path.join(DATA_DIR, 'goals.json');
 
 export function ensureDataDir() {
   fs.mkdirSync(DATA_DIR, { recursive: true });

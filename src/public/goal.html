@@ -1,0 +1,173 @@
+<!-- © Nanachi-meow. Этот код принадлежит автору. Использование кода (целиком или по частям) для обучения ИИ/ML-моделей запрещено без письменного разрешения автора. This code must not be used to train AI/ML models without the author's written permission. -->
+<!DOCTYPE html>
+<!-- 🎯 Сбор (цель донатов): отдельная страница для OBS. Размер источника — как зона
+     виджета из редактора (по умолчанию 600×140); другой размер — виджет вписывается
+     с пропорцией. Фон прозрачный. Та же страница живёт рамкой в общем оверлее /overlay.
+     Адрес: /goal — цель по умолчанию; /goal?id=<id> — конкретная цель;
+     /goal?demo=1 — пример с тестовыми числами (превью раскладки в панели).
+     Рендер общий с редактором панели: /goal-render.js. -->
+<html lang="ru">
+<head>
+<meta charset="utf-8" />
+<title>Сбор</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 100%; height: 100%; background: transparent; overflow: hidden; }
+  body { font-family: 'Segoe UI', Arial, sans-serif; }
+  #root { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); }
+  #conn {
+    position: fixed; top: 4px; left: 50%; transform: translateX(-50%);
+    color: #fff; font-size: 12px; text-shadow: 0 1px 4px #000; opacity: .8; white-space: nowrap;
+  }
+</style>
+<style id="gw-css"></style>
+</head>
+<body>
+  <div id="root"></div>
+  <div id="conn"></div>
+<script type="module">
+  import {
+    GOAL_WIDGET_CSS, normalizeGoalDesign, goalSceneHtml, goalApplyProgress,
+    goalCelebrate, goalCelebrateLabel,
+  } from '/goal-render.js';
+
+  document.getElementById('gw-css').textContent = GOAL_WIDGET_CSS;
+  const params = new URLSearchParams(location.search);
+  const PIN_ID = params.get('id') || '';
+  const DEMO = params.get('demo') === '1';
+  const root = document.getElementById('root');
+  const conn = document.getElementById('conn');
+
+  // пример для превью (?demo=1): честно тестовые числа, живые цели не трогаются
+  const DEMO_GOAL = { id: 'demo', title: 'На новый микрофон', target: 10000, collected: 6500, active: true, startAt: null, endedAt: null, endAt: Date.now() + (2 * 24 + 3) * 3_600_000 };
+
+  let st = null;          // последний срез сервера (widgetState)
+  let shown = 0;          // показанная сумма (анимация роста)
+  let shownGoalId = null;
+  let sceneKey = '';
+  let tween = null;
+  let pendingCelebrate = null;
+  let clockOffset = 0;    // часы бота минус часы страницы (OBS на другом ПК)
+
+  function currentGoal() {
+    if (DEMO) return DEMO_GOAL;
+    if (!st || st.enabled !== true) return null;
+    const list = Array.isArray(st.goals) ? st.goals : [];
+    return list.find((g) => g.id === (PIN_ID || st.defaultGoalId)) ?? null;
+  }
+
+  function render(force = false) {
+    const goal = currentGoal();
+    const design = normalizeGoalDesign(st?.design);
+    if (!goal) {
+      root.innerHTML = '';
+      sceneKey = '';
+      shownGoalId = null;
+      return;
+    }
+    const k = Math.min(window.innerWidth / design.w, window.innerHeight / design.h) || 1;
+    // минутная метка в ключе: «осталось …» обновляется раз в минуту без лишних пересборок
+    const key = JSON.stringify([design, goal.id, goal.title, goal.target, goal.endAt, goal.startAt, goal.active, goal.endedAt, Math.round(k * 1000), Math.floor((Date.now() + clockOffset) / 60_000)]);
+    if (goal.id !== shownGoalId) { shownGoalId = goal.id; shown = Number(goal.collected) || 0; tween = null; }
+    if (force || key !== sceneKey) {
+      sceneKey = key;
+      root.innerHTML = goalSceneHtml(design, goal, { k, now: Date.now() + clockOffset });
+    }
+    goalApplyProgress(root, goal, shown);
+    animateTo(Number(goal.collected) || 0);
+  }
+
+  // плавный рост (и честный откат при ручной правке вниз): ~0.9 сек, ease-out
+  function animateTo(target) {
+    if (Math.abs(target - shown) < 0.005) { shown = target; fireCelebrate(); return; }
+    const from = shown;
+    const t0 = performance.now();
+    const my = {};
+    tween = my;
+    const step = (t) => {
+      if (tween !== my) return;
+      const p = Math.min(1, (t - t0) / 900);
+      shown = from + (target - from) * (1 - (1 - p) ** 3);
+      goalApplyProgress(root, currentGoal(), shown);
+      if (p < 1) requestAnimationFrame(step);
+      else { shown = target; tween = null; fireCelebrate(); }
+    };
+    requestAnimationFrame(step);
+  }
+
+  // праздник — после того, как заливка доехала (веха/цель видны в момент салюта)
+  function fireCelebrate() {
+    if (!pendingCelebrate) return;
+    const list = pendingCelebrate;
+    pendingCelebrate = null;
+    if (normalizeGoalDesign(st?.design).celebrate === false) return;
+    const c = list.find((x) => x.kind === 'goal') ?? list[list.length - 1];
+    goalCelebrate(root.querySelector('.gw'), goalCelebrateLabel(c));
+  }
+
+  function apply(next, ev = null) {
+    st = next;
+    if (Number.isFinite(Number(next?.serverNow))) clockOffset = Number(next.serverNow) - Date.now();
+    const goal = currentGoal();
+    if (ev?.celebrate && goal && (DEMO || ev.goalId === goal.id || (!ev.goalId && !PIN_ID))) pendingCelebrate = ev.celebrate;
+    render();
+  }
+
+  async function loadState() {
+    let ok = false;
+    try {
+      const r = await fetch('/api/goal/widget');
+      if (r.ok) { apply(await r.json()); ok = true; }
+    } catch { /* бот моргнул — живём последним срезом */ }
+    if (!ok && !lastEsOk) connectFeed();
+  }
+
+  // ---------- SSE: живой реконнект (как у /chat: каждая попытка — новый EventSource) ----------
+  const FEED_FIRST_MS = 2_000;
+  const FEED_MAX_MS = 30_000;
+  let es = null;
+  let lastEsOk = true;
+  let feedDelay = FEED_FIRST_MS;
+  let connectTimer = null;
+  function scheduleFeed() {
+    clearTimeout(connectTimer);
+    conn.textContent = `нет связи с ботом… переподключаюсь (${Math.round(feedDelay / 1000)} сек)`;
+    connectTimer = setTimeout(() => {
+      connectTimer = null;
+      feedDelay = Math.min(feedDelay * 2, FEED_MAX_MS);
+      connectFeed();
+    }, feedDelay);
+  }
+  function connectFeed() {
+    clearTimeout(connectTimer);
+    connectTimer = null;
+    try { es?.close(); } catch {}
+    es = new EventSource('/overlay/feed');
+    es.onopen = () => {
+      const wasDown = !lastEsOk;
+      lastEsOk = true;
+      feedDelay = FEED_FIRST_MS;
+      conn.textContent = '';
+      if (wasDown) loadState(); // пока не было связи, сбор мог вырасти — сверяемся
+    };
+    es.onerror = () => {
+      lastEsOk = false;
+      es.close();
+      scheduleFeed();
+    };
+    es.onmessage = (m) => {
+      try {
+        const ev = JSON.parse(m.data);
+        if (ev.kind === 'goal') apply(ev, ev);
+      } catch { /* чужое/битое событие — мимо */ }
+    };
+  }
+
+  connectFeed();
+  loadState();
+  setInterval(loadState, 60_000);
+  setInterval(() => render(), 30_000); // «осталось …» тикает раз в минуту (ключ сцены — по минутам)
+  window.addEventListener('resize', () => render(true));
+</script>
+</body>
+</html>

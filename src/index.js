@@ -14,6 +14,8 @@ import { LiveTracker } from './bot/live.js';
 import { SongsManager } from './bot/songs.js';
 import { DonaTimer } from './bot/donatimer.js';
 import { DonateAlerts } from './bot/donatealerts.js';
+// 🎯 сборы (цели донатов): из коробки выключены (settings.donationGoals.enabled=false)
+import { GoalsManager } from './bot/goals.js';
 import { ChatWidget, normalizeTheme } from './bot/chatwidget.js';
 import { VodAutoSave } from './bot/vod.js';
 // 🗣 озвучка чата через @silero_voice_bot (Telegram-юзербот, GramJS — необязательная зависимость)
@@ -27,7 +29,7 @@ import { ModuleWriter } from './bot/module-writer.js';
 import { McpServer } from './bot/mcp.js';
 import { randomBytes } from 'node:crypto';
 // мердж-слой секций настроек: тонкий PUT обязан сохранять неспомянутые поля (слёт настроек)
-import { mergeSongs, mergeDonaTimer, mergeDonations, mergeDonateAlerts, mergeProxy, mergeVod, mergeAgent, mergeModuleWriter, mergeWordOfDay, mergeUpdates, mergeOverlayLayout, mergeOverlayPresets, mergeChatWidgetThemes, mergeTtsSilero, mergeCommandsSettings, normalizeAutoShoutoutUsers, donaTimerBackupSlice, donaTimerRestorePicks } from './bot/settings-merge.js';
+import { mergeSongs, mergeDonaTimer, mergeDonations, mergeDonateAlerts, mergeProxy, mergeVod, mergeAgent, mergeModuleWriter, mergeWordOfDay, mergeUpdates, mergeOverlayLayout, mergeOverlayPresets, mergeChatWidgetThemes, mergeTtsSilero, mergeCommandsSettings, normalizeAutoShoutoutUsers, donaTimerBackupSlice, donaTimerRestorePicks, mergeDonationGoals } from './bot/settings-merge.js';
 import { CoreRunner, parseSubscription, parseProxyLink } from './bot/proxy-cores.js';
 import { setCoreAddress, httpRequest, probeSocksPortWithRetries } from './bot/proxy.js';
 import { loadJson, DONATIMER_FILE, botPointsBalance, CONFIG_FILE, MODULES_DIR } from './store.js';
@@ -43,7 +45,7 @@ import { diagStart, diagAttach, diagLog } from './bot/diag.js';
 import {
   loadConfig, saveConfig, isConfigured, effectivePort,
 } from './config.js';
-import { SETTINGS_FILE, saveJson, DONATIMER_BACKUP_FILE } from './store.js';
+import { SETTINGS_FILE, saveJson, DONATIMER_BACKUP_FILE, GOALS_FILE } from './store.js';
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
 
@@ -148,20 +150,25 @@ donaTimer.setStoreSave(() => saveJson(DONATIMER_FILE, donaTimer._store()));
 donaTimer.setSettingsSave(() => saveJson(SETTINGS_FILE, settings));
 // 💰 алерты донатов: хук вешается ПОСЛЕ создания, обработка в try/catch внутри
 // donatimer — таймер не пострадает, даже если алерты упадут
-const donateAlerts = new DonateAlerts({
-  settings,
-  overlay,
-  logs,
-  // дублирование в чат: основной канал (первый из списка), тот же helix.sendMessage
-  say: async (text) => {
-    const ch = channels.list()[0];
-    if (!ch || !auth.tokens?.userId || !text) return;
-    try {
-      await helix.sendMessage({ broadcasterId: ch.id, senderId: auth.tokens.userId, text: String(text).slice(0, 480) });
-    } catch { /* чат недоступен — алерт в оверлее важнее, дубль тихо пропускаем */ }
-  },
-});
-donaTimer.onDonation = (d) => { try { donateAlerts.handle(d); } catch { /* всё уже поймано внутри */ } };
+// дублирование в чат: основной канал (первый из списка), тот же helix.sendMessage
+const sayMainChannel = async (text) => {
+  const ch = channels.list()[0];
+  if (!ch || !auth.tokens?.userId || !text) return;
+  try {
+    await helix.sendMessage({ broadcasterId: ch.id, senderId: auth.tokens.userId, text: String(text).slice(0, 480) });
+  } catch { /* чат недоступен — алерт в оверлее важнее, дубль тихо пропускаем */ }
+};
+const donateAlerts = new DonateAlerts({ settings, overlay, logs, say: sayMainChannel });
+// 🎯 сборы: прогресс — data/goals.json (как donatimer.json); донат приходит тем же
+// хвостом onDonation, что и алерты: ПОСЛЕ дедупа addDonation, сумма уже в ₽.
+// Выключены сборы — onDonation ничего не делает (ни записи, ни пуша)
+const goals = new GoalsManager({ settings, logs, say: sayMainChannel });
+goals._load(loadJson(GOALS_FILE, null) ?? {});
+goals.setStoreSave(() => saveJson(GOALS_FILE, goals._store()));
+donaTimer.onDonation = (d) => {
+  try { donateAlerts.handle(d); } catch { /* всё уже поймано внутри */ }
+  try { goals.onDonation(d); } catch { /* сбор не должен ронять ни таймер, ни алерты */ }
+};
 live.setWatcher((kind, entry) => {
   if (kind === 'online') {
     donaTimer.onStreamStart();
@@ -679,6 +686,7 @@ const app = {
   songs,
   donaTimer,
   donateAlerts,
+  goals, // 🎯 сборы: /api/goals (панель), /api/goal/widget (страница /goal), экшены goal-*
   vod,
   updates, // 📣 проверка обновлений (state-срез + ручной чек экшеном updatecheck)
   chatWidget,
@@ -970,6 +978,12 @@ const app = {
     // созданием первого алерта — до этого поведение прежнее, никаких флагов
     if (patch.donateAlerts && typeof patch.donateAlerts === 'object') {
       mergeDonateAlerts(settings.donateAlerts ??= { alerts: [], presets: [] }, patch.donateAlerts);
+    }
+    // 🎯 сборы: тумблер/чат/дизайн виджета — валидация в merge-слое, здесь сайд-эффект:
+    // пуш kind 'goal' — страница /goal применяет новый дизайн (или гаснет) сразу
+    if (patch.donationGoals !== undefined && patch.donationGoals !== null && typeof patch.donationGoals === 'object') {
+      mergeDonationGoals(settings.donationGoals ??= { enabled: false }, patch.donationGoals);
+      goals.push();
     }
     // 💬 чат-виджет: настройки (Оверлеи → Чат-виджет; страница /chat)
     if (patch.chatWidget !== undefined && patch.chatWidget !== null && typeof patch.chatWidget === 'object') {
@@ -1330,6 +1344,18 @@ const app = {
       case 'wordofdayreset': {
         return processor.resetWordOfDay();
       }
+      // 🎯 сборы: управление целями из панели (ошибки — status 400 с человеческим текстом)
+      case 'goal-save': { // создать (без id) или изменить цель: title, target ₽, startAt/endAt (мс или null)
+        const g = body?.id ? goals.update(body.id, body) : goals.create(body);
+        return { goal: g, goals: goals.panelState() };
+      }
+      case 'goal-delete': goals.remove(body?.id); return { goals: goals.panelState() };
+      case 'goal-start': goals.start(body?.id); return { goals: goals.panelState() };
+      case 'goal-stop': goals.stop(body?.id); return { goals: goals.panelState() };
+      case 'goal-default': goals.setDefault(body?.id ?? null); return { goals: goals.panelState() };
+      case 'goal-adjust': goals.adjust(body?.id, Number(body?.delta ?? 0)); return { goals: goals.panelState() };
+      case 'goal-set': goals.setCollected(body?.id, Number(body?.value)); return { goals: goals.panelState() };
+      case 'goal-test': goals.testCelebrate(); return { tested: 'goal' };
       case 'donatimeradd': { // ±минуты вручную (body.min — можно отрицательные)
         return app.donaTimer.addManualSec(Math.round((Number(body?.min ?? 0)) * 60));
       }

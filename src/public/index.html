@@ -223,6 +223,7 @@
       <div class="subtabs">
         <button class="subtab active" data-subtab="events-common">🎉 Реакции на события</button>
         <button class="subtab" data-subtab="events-donate">💰 Донаты</button>
+        <button class="subtab" data-subtab="events-goals">🎯 Сборы</button>
       </div>
       <div id="sub-events-common">
       <div class="card">
@@ -360,6 +361,86 @@
               <select id="da-import-target"></select>
             </label>
             <span class="hint" id="da-import-hint"></span>
+          </div>
+        </div>
+      </div>
+
+      <div id="sub-events-goals" class="hidden">
+        <div class="card goal-card">
+          <h2>🎯 Сборы</h2>
+          <p class="hint">Цель доната со шкалой на стриме. Каждый новый донат (любой источник — webhook, опрос, ручной донат таймера; дубль не считается дважды) прибавляет свою сумму в ₽ к <b>цели по умолчанию</b> — если сборы включены, цель запущена (▶) и сейчас внутри её дат. Ручная правка «＋/−/выставить» пишется в историю отдельно от донатов. Из коробки сборы выключены.</p>
+          <div class="addrow">
+            <label title="выкл — донаты в цели не идут, виджет /goal пустой; таймер донатона и алерты работают как раньше"><input type="checkbox" id="goal-enabled" /> сборы включены (донаты идут в цель по умолчанию)</label>
+            <label class="hint">цель по умолчанию <select id="goal-default" style="min-width:200px"></select></label>
+            <button class="act" id="goal-new">＋ Добавить цель</button>
+          </div>
+          <p class="hint" id="goal-status"></p>
+          <div class="addrow">
+            <input id="goal-embed-url" class="wide" readonly />
+            <button class="act" id="goal-embed-copy">Скопировать</button>
+            <a class="act ghost" id="goal-embed-open" target="_blank">Открыть</a>
+          </div>
+          <p class="hint">Отдельная страница виджета — добавь в OBS как <b>Браузер-источник</b> с размером зоны виджета из редактора ниже (по умолчанию 600×140; другой размер — виджет впишется с пропорцией), фон прозрачный. Показывает цель по умолчанию; конкретную — адресом <code>/goal?id=…</code> (кнопка «🔗» в карточке цели). На общий оверлей <code>/overlay</code> виджет ставится галкой «🎯 сбор» во вкладке «📺 Оверлей → 🗂 Общий оверлей».</p>
+          <div class="evcard hidden" id="goal-form">
+            <h3 id="goal-form-title">Новая цель</h3>
+            <div class="addrow">
+              <label>название <input type="text" id="goal-f-title" maxlength="80" placeholder="например: на новый микрофон" style="width:260px" /></label>
+              <label>сумма, ₽ <input type="number" id="goal-f-target" min="1" step="1" style="width:120px" /></label>
+            </div>
+            <div class="addrow">
+              <label class="hint" title="пусто — с момента запуска (▶)">начало (необязательно) <input type="datetime-local" id="goal-f-start" /></label>
+              <label class="hint" title="пусто — без срока; строка «осталось …» на виджете скрыта">конец (необязательно) <input type="datetime-local" id="goal-f-end" /></label>
+            </div>
+            <div class="rp-row">
+              <button class="act" id="goal-f-save">💾 Сохранить цель</button>
+              <button class="act ghost" id="goal-f-cancel">✕ Отмена</button>
+            </div>
+          </div>
+          <div id="goal-list" class="goal-list"></div>
+          <div class="evcard">
+            <label><input type="checkbox" id="goal-chat-on" /> писать в чат, когда донат закрыл цель (сообщение бота на основном канале)</label>
+            <label>шаблон <input type="text" id="goal-chat-template" class="wide" maxlength="200" /></label>
+            <p class="hint">переменные: <code>{title}</code> — название, <code>{collected}</code> — собрано, <code>{target}</code> — цель. Ручная правка в чат не пишет.</p>
+            <div class="row"><button class="act" id="goal-chat-save">Сохранить</button></div>
+          </div>
+        </div>
+
+        <div class="card goal-card">
+          <h2>🎨 Дизайн виджета</h2>
+          <p class="hint">Один дизайн на все цели. Сцена — сам виджет: тяни объекты, уголки и края — размеры, рамка и shift+клик — выделение, магниты подскажут, кнопки объектов — слои (перетащи), <b>ctrl+z/y</b> отмена/возврат, <b>ctrl+c/x/v</b> — буфер (подложки и картинки), картинка из системного буфера — просто ctrl+v. Индикатор (полоса / вертикальная / круг / заливка картинкой) и тексты — по одному: их вид, стиль и шрифты — в свойствах выбранного объекта, спрятать — галка «видимый на стриме».</p>
+          <h3>🗂 Пресеты</h3>
+          <div id="gd-presets" class="gd-presets"></div>
+          <div class="rp-row" style="margin:10px 0 8px">
+            <button class="act ghost" id="gd-add-backdrop" title="подложка под виджет (цвет или картинка)">🟫 + подложка</button>
+            <button class="act ghost" id="gd-add-image" title="картинка-декор (png/jpg/webp/gif/svg)">🖼 + картинка</button>
+            <input type="file" id="gd-image-file" class="hidden" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml" />
+            <label class="hint" title="размер виджета = размер OBS-источника /goal">зона ш <input type="number" id="gd-w" min="120" max="1920" style="width:70px" /> в <input type="number" id="gd-h" min="60" max="1080" style="width:64px" /></label>
+            <label class="hint" title="фон сцены редактора: шахматка (прозрачность) или пример игровой картинки — проверить читаемость"><input type="checkbox" id="gd-gamebg" /> игровой фон</label>
+            <label class="hint" title="превью с выбранным процентом вместо живых чисел цели"><input type="checkbox" id="gd-pv-on" /> пример заполнения <input type="range" id="gd-pv" min="0" max="120" value="65" style="width:110px" /> <span id="gd-pv-val">65%</span></label>
+          </div>
+          <div class="rp-row" style="margin-bottom:8px">
+            <button class="act" id="gd-save">💾 Сохранить дизайн</button>
+            <button class="act ghost hidden" id="gd-undo-preset" title="вернуть раскладку, которая была до пресета">↩ Отменить пресет</button>
+            <button class="act ghost" id="gd-reset" title="стартовая раскладка (полоса с прогрессом внутри)">↺ Дефолт</button>
+            <button class="act ghost" id="gd-cel-preview" title="пульс и конфетти здесь, в редакторе">🎉 Праздник в превью</button>
+            <button class="act ghost" id="gd-cel-live" title="показать празднование на живом виджете /goal (зрители увидят, если источник в эфире)">🧪 Тест на виджете</button>
+          </div>
+          <p class="hint" id="gd-pv-note"></p>
+          <div id="gd-stage"></div>
+          <div class="evcard" style="margin-top:10px">
+            <div class="chips" id="gd-objects"></div>
+            <div id="gd-props"></div>
+          </div>
+          <h3>🏁 Вехи и празднование</h3>
+          <div class="evcard">
+            <label><input type="checkbox" id="gd-celebrate" /> праздновать вехи и закрытие цели (пульс + конфетти на виджете, без звука)</label>
+            <div id="gd-ms-list"></div>
+            <div class="addrow">
+              <input type="number" id="gd-ms-amount" min="1" step="1" placeholder="сумма, ₽" style="width:110px" />
+              <input type="text" id="gd-ms-label" maxlength="40" placeholder="подпись (необязательно)" style="width:220px" />
+              <button class="act ghost" id="gd-ms-add">＋ веха</button>
+            </div>
+            <p class="hint">Вехи — суммы внутри цели (общие для всех целей): засечки с подписями на полосах (галка «засечки вех» в свойствах индикатора) и праздник, когда сбор их перешагнул. Веха больше суммы цели не рисуется. Сохраняются вместе с дизайном.</p>
           </div>
         </div>
       </div>
@@ -568,7 +649,7 @@
         <div class="guide-body">
           <div class="card">
             <h2>🎛 Виджеты на оверлее</h2>
-            <p class="hint">Что есть на общем оверлее <code>/overlay</code>. Галка <b>не выключает</b> сам виджет (его родной тумблер — в его секции), а только убирает или возвращает его на этот оверлей: снятый пропадает из редактора ниже, но помнит своё место и размер. Отдельные источники <code>/dtimer</code>, <code>/wod</code>, <code>/chat</code>, <code>/music</code> галки не трогают. Применяется сразу.</p>
+            <p class="hint">Что есть на общем оверлее <code>/overlay</code>. Галка <b>не выключает</b> сам виджет (его родной тумблер — в его секции), а только убирает или возвращает его на этот оверлей: снятый пропадает из редактора ниже, но помнит своё место и размер. Отдельные источники <code>/dtimer</code>, <code>/wod</code>, <code>/chat</code>, <code>/music</code>, <code>/goal</code> галки не трогают. Применяется сразу.</p>
             <div class="evcard" id="ow-list"></div>
             <div class="rp-row" style="margin-top:8px">
               <input type="text" id="ow-ext-url" class="wide" maxlength="600" placeholder="https://… — ссылка на внешний виджет (Streamlabs, DonationAlerts, свой сайт)" />

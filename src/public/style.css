@@ -773,6 +773,71 @@ code, .copy {
 .da-toolbar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 10px 0; }
 .da-toolbar .act, .da-toolbar select { margin-top: 0; }
 
+/* 🎯 Сборы (События → подвкладка «Сборы») — фиолетовый тон панели, без ярко-синего */
+.goal-card { border-top: 3px solid #7c3aed; }
+.goal-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 10px; margin: 10px 0; }
+.goal-item.goal-default { border-color: #8b5cf6; }
+.goal-head { display: flex; gap: 12px; align-items: center; }
+.goal-ring {
+  --p: 0; flex: none; width: 64px; height: 64px; border-radius: 50%;
+  background: conic-gradient(#8b5cf6 calc(var(--p) * 1%), var(--line) 0);
+  display: grid; place-items: center;
+}
+.goal-ring span {
+  width: 50px; height: 50px; border-radius: 50%; background: var(--card2);
+  display: grid; place-items: center; font-weight: 700; font-size: 13px; color: var(--text);
+}
+.goal-meta { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.goal-meta b { color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.goal-chips { display: flex; gap: 6px; flex-wrap: wrap; }
+.goal-actions, .goal-adj { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-top: 8px; }
+.goal-actions .act, .goal-adj .act { margin-top: 0; }
+.goal-adj input[type="number"] { width: 100px; }
+.goal-hist { margin-top: 6px; }
+.goal-hist ul { list-style: none; margin: 6px 0 0; padding: 0; max-height: 220px; overflow: auto; font-size: 13px; }
+.goal-hist li { padding: 2px 0; border-bottom: 1px dashed var(--line); color: var(--muted); }
+.goal-hist li .plus { color: var(--ok); font-weight: 700; }
+.goal-hist li .minus { color: var(--err); font-weight: 700; }
+/* редактор дизайна: сцена EditorEngine, высоту ставит app.js (зона виджета + поля) */
+#gd-stage {
+  position: relative; width: 100%; max-width: 900px; height: 260px;
+  border-radius: 12px; overflow: hidden; margin: 0 auto;
+  background:
+    repeating-conic-gradient(rgba(255,255,255,.05) 0% 25%, rgba(0,0,0,.25) 0% 50%) 0 0 / 20px 20px;
+  border: 1px solid var(--line);
+  touch-action: none;
+}
+/* «игровой фон»: нейтральный рисованный пример (градиенты, без чужих картинок) */
+#gd-stage.gd-game, .gd-mini.gd-game {
+  background:
+    radial-gradient(ellipse at 20% 85%, rgba(34, 85, 51, .95) 0 22%, transparent 23%),
+    radial-gradient(ellipse at 75% 90%, rgba(46, 70, 40, .95) 0 26%, transparent 27%),
+    radial-gradient(circle at 82% 18%, rgba(255, 214, 140, .9) 0 4%, transparent 9%),
+    linear-gradient(180deg, #f2a65a 0%, #c9705b 38%, #6b4f7a 70%, #2a2238 100%);
+}
+/* внутренности объекта не ловят мышь (картинки не тащатся браузером), ручки ресайза движка — ловят */
+#gd-stage .plp-obj :not(.plp-resize) { pointer-events: none; }
+#gd-objects .chip { cursor: pointer; }
+#gd-objects .chip.sel { border-color: var(--accent); color: var(--text); font-weight: 600; }
+#gd-props .gd-grp { display: flex; gap: 8px 14px; flex-wrap: wrap; align-items: center; margin: 4px 0; }
+#gd-props .gd-grp > b { width: 100%; color: var(--text); font-size: 13px; margin-top: 6px; }
+#gd-props input[type="number"] { width: 70px; }
+.gd-presets { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px; }
+.gd-preset {
+  background: var(--card2); border: 1px solid var(--line); border-radius: 10px; padding: 6px;
+  cursor: pointer; display: flex; flex-direction: column; gap: 4px; color: var(--muted); font-size: 12px; text-align: left;
+}
+.gd-preset:hover { border-color: var(--accent); color: var(--text); }
+.gd-preset.gd-own { border-style: dashed; }
+.gd-mini {
+  height: 96px; border-radius: 8px; overflow: hidden; position: relative; pointer-events: none;
+  background: repeating-conic-gradient(rgba(255,255,255,.05) 0% 25%, rgba(0,0,0,.25) 0% 50%) 0 0 / 14px 14px;
+  display: flex; align-items: center; justify-content: center;
+}
+.gd-ms-row { display: flex; gap: 8px; align-items: center; margin: 4px 0; flex-wrap: wrap; }
+.gd-ms-row input[type="number"] { width: 110px; }
+.gd-ms-row .act { margin-top: 0; }
+
 /* сцена редактора алерта: превью 16:9 ('ширина карточки', k = clientWidth/1920) */
 #da-stage {
   position: relative; width: 100%; aspect-ratio: 16 / 9;

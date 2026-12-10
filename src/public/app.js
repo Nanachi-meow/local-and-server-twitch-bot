@@ -2236,6 +2236,7 @@ const OV_WIDGETS = [
   { id: 'nowPlaying', emoji: '🎶', label: '«сейчас играет» (плашка)' },
   { id: 'chat', emoji: '💬', label: 'чат' },
   { id: 'music', emoji: '🎵', label: 'плеер музыки (со звуком)' },
+  { id: 'goal', emoji: '🎯', label: 'сбор (цель донатов)' },
 ];
 // подпись объекта раскладки: встроенный виджет или внешний по ссылке
 function ovMeta(o) {
@@ -2269,6 +2270,7 @@ function ovDefaultLayout(wheelOverlay) {
       { id: 'nowPlaying', x: 1442, y: 4, w: 464, h: 113, z: 3, hidden: false }, // #sr-now — right:24 top:84
       { id: 'chat', x: 1480, y: 260, w: 400, h: 600, z: 9, hidden: true },           // 💬 /chat внутри оверлея — по галке
       { id: 'music', x: 40, y: 640, w: 640, h: 360, z: 10, hidden: true },            // 🎵 /music (со звуком) — по галке
+      { id: 'goal', x: 660, y: 20, w: 600, h: 140, z: 11, hidden: true },             // 🎯 /goal (сбор) — по галке
     ],
   };
 }
@@ -3212,6 +3214,7 @@ document.addEventListener('paste', async (e) => {
     else if (secOpen('wod-stage')) insert = wodInsertClipboardImage;
   } else if ($('#tab-songs')?.classList.contains('active')) insert = plpInsertClipboardImage;
   else if ($('#tab-autoso')?.classList.contains('active') && secOpen('aso-stage')) insert = asoInsertClipboardImage;
+  else if (goalsVisible()) insert = gdInsertClipboardImage; // 🎯 редактор дизайна сбора (События → Сборы)
   else if ($('#tab-events')?.classList.contains('active') && daEditorOpen()) insert = daInsertClipboardImage;
   if (!insert) return;
   e.preventDefault();
@@ -8019,6 +8022,797 @@ document.querySelector('[data-subtab="events-donate"]')?.addEventListener('click
   requestAnimationFrame(() => { if (daEditorOpen()) daEngine.rerender(); });
   daRender();
 });
+
+// ---------------- 🎯 Сборы (События → подвкладка «Сборы») ----------------
+// Цели донатов: состояние — GET /api/goals, управление — экшены /api/actions/goal-*
+// (через api(): тот же CSRF-гард панели). Дизайн виджета — сцена EditorEngine,
+// как у таймера донатона: зона виджета w×h, объекты indicator/title/progress/
+// time/bounds/backdrop/image. Внутренности объектов рисует общий модуль
+// /goal-render.js — тот же, что у страницы /goal: превью = виджет на стриме.
+
+let GR = null; // модуль /goal-render.js (app.js — классический скрипт, поэтому динамический import)
+const grReady = import('/goal-render.js').then((m) => {
+  GR = m;
+  const css = document.createElement('style');
+  css.textContent = m.GOAL_WIDGET_CSS;
+  document.head.appendChild(css);
+  return m;
+});
+let goalsSt = null;      // последний срез /api/goals
+let goalEditId = null;   // id цели в форме (null — новая)
+let goalListKey = '';    // список перерисовываем только при изменениях (ввод в полях не сбивается)
+let goalChatHydrated = false;
+const goalHistOpen = new Set(); // раскрытые «📜 история» переживают перерисовку
+
+const goalsVisible = () => Boolean($('#tab-events')?.classList.contains('active')
+  && !$('#sub-events-goals')?.classList.contains('hidden'));
+
+// статус цели словами (чистая — selftest извлекает)
+function goalStatusOf(g, now) {
+  if (!g) return '';
+  if (g.active !== true) return g.endedAt ? '■ завершена' : '⏸ не запущена';
+  if (g.startAt && now < g.startAt) return '🕒 запланирована';
+  if (g.endAt && now >= g.endAt) return '⌛ время вышло';
+  return '▶ идёт';
+}
+
+// честная строка «куда сейчас идут донаты» (чистая — selftest извлекает)
+function goalStatusLine(st, now) {
+  if (!st || st.enabled !== true) return '⏸ Сборы выключены — донаты в цели не идут, виджет /goal пустой.';
+  const g = (st.goals ?? []).find((x) => x.id === st.defaultGoalId);
+  if (!g) return '⚠ Цель по умолчанию не выбрана — донатам некуда идти.';
+  const s = goalStatusOf(g, now);
+  if (s !== '▶ идёт') return `⚠ Цель по умолчанию «${g.title}» сейчас не принимает донаты: ${s}.`;
+  return `✅ Донаты идут в «${g.title}».`;
+}
+
+// поле datetime-local ↔ метка времени (местное время браузера)
+function goalTsToLocal(ts) {
+  if (!ts) return '';
+  const d = new Date(ts);
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+function goalLocalToTs(v) {
+  if (!v) return null;
+  const t = new Date(v).getTime();
+  return Number.isFinite(t) ? t : null;
+}
+const goalWhen = (ts) => new Date(ts).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+
+async function loadGoals() {
+  await grReady;
+  goalsSt = await api('/api/goals');
+  goalsRender();
+  gdHydrate(goalsSt);
+  gdRefreshPreviewValues();
+}
+
+function goalCardHtml(g, st, now) {
+  const pct = GR.goalPercent(g.collected, g.target);
+  const isDef = g.id === st.defaultGoalId;
+  const hist = [...(g.history ?? [])].reverse().slice(0, 50);
+  const tt = GR.goalTimeText(g, now);
+  return `
+    <div class="evcard goal-item${isDef ? ' goal-default' : ''}" data-id="${esc(g.id)}">
+      <div class="goal-head">
+        <div class="goal-ring" style="--p:${Math.min(100, pct)}"><span>${pct}%</span></div>
+        <div class="goal-meta">
+          <b title="${esc(g.title)}">${esc(g.title)}</b>
+          <span>Собрано ${GR.fmtRub(g.collected)} / ${GR.fmtRub(g.target)} ₽</span>
+          <div class="goal-chips"><span class="chip">${esc(goalStatusOf(g, now))}</span>${isDef ? '<span class="chip">⭐ по умолчанию</span>' : ''}${tt ? `<span class="chip">${esc(tt)}</span>` : ''}</div>
+        </div>
+      </div>
+      <div class="goal-actions">
+        ${g.active ? '<button class="act ghost goal-stop" title="закончить: донаты в эту цель больше не идут">■ Закончить</button>'
+          : '<button class="act goal-start" title="запустить: донаты пойдут, если это цель по умолчанию">▶ Запустить</button>'}
+        ${isDef ? '' : '<button class="act ghost goal-mkdef" title="донаты пойдут в эту цель">⭐ по умолчанию</button>'}
+        <button class="act ghost goal-edit">✎ Изменить</button>
+        <button class="act ghost goal-link" title="скопировать адрес виджета именно этой цели (/goal?id=…)">🔗</button>
+        <button class="act ghost goal-del" title="удалить цель вместе с историей">🗑</button>
+      </div>
+      <div class="goal-adj">
+        <input type="number" class="goal-adj-amt" min="0" step="1" placeholder="₽" title="сумма ручной правки" />
+        <button class="act ghost goal-plus" title="добавить вручную (в историю — «вручную»)">＋</button>
+        <button class="act ghost goal-minus" title="списать вручную">−</button>
+        <button class="act ghost goal-setv" title="выставить собранное ровно в эту сумму">выставить</button>
+      </div>
+      <details class="goal-hist"${goalHistOpen.has(g.id) ? ' open' : ''}>
+        <summary class="hint">📜 история (${(g.history ?? []).length}${(g.history ?? []).length > 50 ? ', последние 50' : ''})</summary>
+        ${hist.length ? `<ul>${hist.map((h) => `<li>${esc(goalWhen(h.at))} <span class="${h.delta >= 0 ? 'plus' : 'minus'}">${h.delta >= 0 ? '+' : '−'}${GR.fmtRub(Math.abs(h.delta))} ₽</span> · ${h.source === 'donation' ? '💰 донат' : '✋ вручную'}${h.user ? ` · ${esc(h.user)}` : ''}</li>`).join('')}</ul>` : '<p class="hint">пока пусто</p>'}
+      </details>
+    </div>`;
+}
+
+function goalsRender() {
+  const st = goalsSt;
+  if (!st || !GR) return;
+  const now = Date.now();
+  $('#goal-enabled').checked = st.enabled === true;
+  $('#goal-status').textContent = goalStatusLine(st, now);
+  if (!goalChatHydrated) {
+    goalChatHydrated = true;
+    $('#goal-chat-on').checked = st.chatOnReach === true;
+    $('#goal-chat-template').value = st.chatTemplate ?? '';
+  }
+  const key = JSON.stringify([st.goals, st.defaultGoalId, Math.floor(now / 60_000)]);
+  if (key === goalListKey) return;
+  // идёт ввод суммы/фокус в списке — перерисуем после, не сбиваем
+  if (document.activeElement?.closest?.('#goal-list')) return;
+  goalListKey = key;
+  const sel = $('#goal-default');
+  sel.innerHTML = ['<option value="">— не выбрана —</option>',
+    ...st.goals.map((g) => `<option value="${esc(g.id)}"${g.id === st.defaultGoalId ? ' selected' : ''}>${esc(g.title)}</option>`)].join('');
+  const typed = new Map([...document.querySelectorAll('#goal-list .goal-item')].map((el) => [el.dataset.id, el.querySelector('.goal-adj-amt')?.value ?? '']));
+  $('#goal-list').innerHTML = st.goals.length
+    ? st.goals.map((g) => goalCardHtml(g, st, now)).join('')
+    : '<p class="hint">Целей нет — «＋ Добавить цель». Без цели донаты идут как раньше: таймер и алерты не меняются.</p>';
+  for (const el of document.querySelectorAll('#goal-list .goal-item')) {
+    const v = typed.get(el.dataset.id);
+    if (v) el.querySelector('.goal-adj-amt').value = v;
+  }
+}
+
+// ответ экшена несёт свежий срез — без лишнего запроса
+function goalsApply(r) {
+  if (!r?.goals) return;
+  goalsSt = r.goals;
+  goalListKey = '';
+  goalsRender();
+  gdRefreshPreviewValues();
+}
+async function goalAction(name, body = {}) {
+  const r = await api(`/api/actions/${name}`, { method: 'POST', body: JSON.stringify(body) });
+  goalsApply(r);
+  return r;
+}
+
+$('#goal-embed-url').value = `${location.origin}/goal`;
+$('#goal-embed-open').href = `${location.origin}/goal`;
+$('#goal-embed-copy').addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText($('#goal-embed-url').value); toast('Скопировано ✅'); }
+  catch { $('#goal-embed-url').select(); toast('Выделила поле — Ctrl+C', true); }
+});
+
+$('#goal-enabled').addEventListener('change', async (e) => {
+  const on = e.target.checked;
+  try {
+    await putSettings({ donationGoals: { enabled: on } });
+    await loadGoals();
+    toast(on ? '🎯 Сборы включены — донаты идут в цель по умолчанию' : 'Сборы выключены — донаты в цели не идут');
+  } catch (err) { e.target.checked = !on; toast(err.message, true); }
+});
+
+$('#goal-default').addEventListener('change', async (e) => {
+  try {
+    await goalAction('goal-default', { id: e.target.value || null });
+    toast(e.target.value ? '⭐ Цель по умолчанию выбрана' : 'Цель по умолчанию снята — донатам некуда идти', !e.target.value);
+  } catch (err) { toast(err.message, true); goalListKey = ''; goalsRender(); }
+});
+
+$('#goal-chat-save').addEventListener('click', async () => {
+  try {
+    await putSettings({ donationGoals: { chatOnReach: $('#goal-chat-on').checked, chatTemplate: $('#goal-chat-template').value } });
+    toast('Строка в чат сохранена ✅');
+  } catch (err) { toast(err.message, true); }
+});
+
+function goalFormOpen(g) {
+  goalEditId = g?.id ?? null;
+  $('#goal-form-title').textContent = g ? `✎ Цель «${g.title}»` : 'Новая цель';
+  $('#goal-f-title').value = g?.title ?? '';
+  $('#goal-f-target').value = g?.target ?? '';
+  $('#goal-f-start').value = goalTsToLocal(g?.startAt);
+  $('#goal-f-end').value = goalTsToLocal(g?.endAt);
+  $('#goal-form').classList.remove('hidden');
+  $('#goal-f-title').focus();
+}
+$('#goal-new').addEventListener('click', () => goalFormOpen(null));
+$('#goal-f-cancel').addEventListener('click', () => $('#goal-form').classList.add('hidden'));
+$('#goal-f-save').addEventListener('click', async () => {
+  try {
+    await goalAction('goal-save', {
+      ...(goalEditId ? { id: goalEditId } : {}),
+      title: $('#goal-f-title').value,
+      target: Number($('#goal-f-target').value),
+      startAt: goalLocalToTs($('#goal-f-start').value),
+      endAt: goalLocalToTs($('#goal-f-end').value),
+    });
+    $('#goal-form').classList.add('hidden');
+    toast(goalEditId ? 'Цель сохранена ✅' : 'Цель добавлена ✅ — запусти её кнопкой ▶');
+  } catch (err) { toast(err.message, true); }
+});
+
+$('#goal-list').addEventListener('toggle', (e) => {
+  const item = e.target.closest?.('.goal-item');
+  if (!item || !e.target.matches('details')) return;
+  if (e.target.open) goalHistOpen.add(item.dataset.id); else goalHistOpen.delete(item.dataset.id);
+}, true);
+
+$('#goal-list').addEventListener('click', async (e) => {
+  const item = e.target.closest('.goal-item');
+  if (!item) return;
+  const id = item.dataset.id;
+  const g = goalsSt?.goals?.find((x) => x.id === id);
+  if (!g) return;
+  const amt = () => {
+    const raw = item.querySelector('.goal-adj-amt')?.value ?? '';
+    return raw === '' ? NaN : Number(raw);
+  };
+  try {
+    if (e.target.closest('.goal-start')) {
+      await goalAction('goal-start', { id });
+      toast(`▶ «${g.title}» запущена${goalsSt.defaultGoalId === id ? '' : ' (донаты идут только в цель по умолчанию)'}`);
+    } else if (e.target.closest('.goal-stop')) {
+      await goalAction('goal-stop', { id });
+      toast(`■ «${g.title}» закончена — донаты в неё больше не идут`);
+    } else if (e.target.closest('.goal-mkdef')) {
+      await goalAction('goal-default', { id });
+      toast(`⭐ Донаты пойдут в «${g.title}»`);
+    } else if (e.target.closest('.goal-edit')) {
+      goalFormOpen(g);
+    } else if (e.target.closest('.goal-link')) {
+      const url = `${location.origin}/goal?id=${encodeURIComponent(id)}`;
+      try { await navigator.clipboard.writeText(url); toast('Адрес виджета этой цели скопирован ✅'); }
+      catch { toast(url); }
+    } else if (e.target.closest('.goal-del')) {
+      if (!confirm(`Удалить цель «${g.title}»? История пропадёт.`)) return;
+      await goalAction('goal-delete', { id });
+      toast('Цель удалена');
+    } else if (e.target.closest('.goal-plus') || e.target.closest('.goal-minus')) {
+      const n = amt();
+      if (!(n > 0)) { toast('Впиши сумму больше нуля', true); return; }
+      const minus = Boolean(e.target.closest('.goal-minus'));
+      item.querySelector('.goal-adj-amt').value = '';
+      await goalAction('goal-adjust', { id, delta: minus ? -n : n });
+      toast(`${minus ? '−' : '+'}${GR.fmtRub(n)} ₽ вручную ✅`);
+    } else if (e.target.closest('.goal-setv')) {
+      const n = amt();
+      if (!(n >= 0)) { toast('Впиши сумму (0 и больше)', true); return; }
+      item.querySelector('.goal-adj-amt').value = '';
+      await goalAction('goal-set', { id, value: n });
+      toast(`Собрано выставлено: ${GR.fmtRub(n)} ₽ ✅`);
+    }
+  } catch (err) { toast(err.message, true); }
+});
+
+// ---------- 🎨 редактор дизайна: сцена EditorEngine ----------
+const GD_PAD = 30; // поля вокруг зоны виджета в сцене редактора, px зоны
+let gdEd = { w: 600, h: 140, objects: [], milestones: [], celebrate: true }; // objects — живой массив движка
+let gdSaved = null;        // сохранённый дизайн (карточка «Ваши настройки»)
+let gdSavedKey = '';       // гидратация — только при реальной смене сохранённого
+let gdBefore = null;       // черновик до пресета/дефолта («↩ Вернуть как было»)
+let gdMedia = null;        // кэш картинок overlay-media/
+let gdValuesKey = '';
+const GD_TYPE_RU = { indicator: '📊 индикатор', title: '🏷 заголовок', progress: '💯 прогресс', time: '⏳ время', bounds: '↔ границы 0…цель', backdrop: '🟫 подложка', image: '🖼 картинка' };
+const GD_KIND_RU = { bar: 'полоса', vbar: 'вертикальная', circle: 'круг', image: 'заливка картинкой' };
+const GD_IMG_EXT = ['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg', 'apng'];
+
+function gdK() {
+  const s = $('#gd-stage');
+  return s && s.clientWidth ? Math.min(1.5, s.clientWidth / (gdEd.w + GD_PAD * 2)) : 1;
+}
+function gdLayoutStage() {
+  const s = $('#gd-stage');
+  if (s) s.style.height = `${Math.round((gdEd.h + GD_PAD * 2) * gdK())}px`;
+}
+
+// чем наполнено превью: живые числа цели по умолчанию, пример — если цели нет,
+// или «пример заполнения» с выбранным процентом
+function gdPreviewGoal() {
+  const real = goalsSt?.goals?.find((g) => g.id === goalsSt.defaultGoalId) ?? null;
+  const base = real ?? { id: 'sample', title: 'На новый микрофон', target: 10000, collected: 6500, active: true, startAt: null, endedAt: null, endAt: Date.now() + (2 * 24 + 3) * 3_600_000 };
+  if ($('#gd-pv-on')?.checked) {
+    const p = Number($('#gd-pv')?.value) || 0;
+    return { ...base, collected: Math.round(Number(base.target) * p) / 100 };
+  }
+  return base;
+}
+function gdPreviewNote() {
+  const real = goalsSt?.goals?.find((g) => g.id === goalsSt?.defaultGoalId);
+  if ($('#gd-pv-on')?.checked) return `превью: пример заполнения ${$('#gd-pv').value}% (на стриме — живые числа)`;
+  return real ? `превью: живые числа цели по умолчанию «${real.title}»` : 'превью: пример с тестовыми числами (цель по умолчанию не выбрана)';
+}
+
+function gdRenderObj(o, div, api) {
+  div.style.border = ''; // рамку рисует сам объект (индикатор/подложка) — движковую снимаем
+  div.style.opacity = String(o.visible === false ? (o.opacity / 100) * 0.25 : o.opacity / 100);
+  div.style.outline = o.visible === false ? '2px dashed #f59e0b' : '';
+  div.title = o.visible === false ? 'скрыт (не виден на стриме)' : '';
+  div.style.transform = o.rotate ? `rotate(${o.rotate}deg)` : '';
+  if (!GR) { div.textContent = GD_TYPE_RU[o.type] ?? o.type; return; }
+  const goal = gdPreviewGoal();
+  div.innerHTML = GR.goalObjInner(o, { goal, milestones: GR.normalizeGoalMilestones(gdEd.milestones), k: api.k(), now: Date.now(), preview: true });
+  GR.goalApplyProgress(div, goal, goal.collected);
+}
+
+// ---------- свойства: описания полей по типу объекта ----------
+const GD_WEIGHTS = [[400, 'обычный'], [600, 'полужирный'], [700, 'жирный'], [800, 'очень жирный'], [900, 'чёрный']];
+const GD_ALIGNS = [['left', 'слева'], ['center', 'по центру'], ['right', 'справа']];
+function gdGroups(o) {
+  const groups = [{ title: 'Объект', fields: [
+    { k: 'visible', t: 'chk', l: 'видимый на стриме' },
+    { k: 'opacity', t: 'range', l: 'прозрачность', min: 0, max: 100, u: '%' },
+    { k: 'rotate', t: 'range', l: 'поворот', min: -15, max: 15, u: '°' },
+  ] }];
+  if (GR.GOAL_TEXT_TYPES.includes(o.type)) {
+    if (o.type === 'progress') groups.push({ title: 'Текст прогресса', fields: [{ k: 'format', t: 'sel', l: 'формат', opts: [['amount', '5 000 / 10 000 ₽'], ['percent', '50%'], ['amountPercent', '5 000 ₽ (50%)'], ['full', '5 000 / 10 000 ₽ (50%)']] }] });
+    if (o.type === 'bounds') groups.push({ title: 'Границы', fields: [{ k: 'orient', t: 'sel', l: 'расположение', opts: [['h', 'в строку: 0 … цель'], ['v', 'в столбик: цель сверху, 0 снизу']] }] });
+    if (o.type === 'time') groups.push({ title: 'Время', fields: [{ k: '_hint', t: 'note', l: '«осталось 2 д 3 ч»; у цели без даты конца строка на стриме скрыта' }] });
+    groups.push({ title: 'Шрифт', fields: [
+      { k: 'fontFamily', t: 'font', l: 'семейство' },
+      { k: 'fontSize', t: 'num', l: 'размер', min: 8, max: 160 },
+      { k: 'color', t: 'color', l: 'цвет' },
+      { k: 'fontWeight', t: 'sel', l: 'жирность', opts: GD_WEIGHTS, num: true },
+      { k: 'align', t: 'sel', l: 'выравнивание', opts: GD_ALIGNS },
+      { k: 'stroke', t: 'range', l: 'обводка', min: 0, max: 10, u: 'px' },
+      { k: 'strokeColor', t: 'color', l: 'цвет обводки' },
+      { k: 'shadow', t: 'chk', l: 'тень' },
+    ] });
+  } else if (o.type === 'indicator') {
+    const f = [{ k: 'kind', t: 'sel', l: 'тип', opts: [['bar', 'горизонтальная полоса'], ['vbar', 'вертикальная полоса'], ['circle', 'круг'], ['image', 'заливка картинкой']], rebuild: true }];
+    if (o.kind === 'image') {
+      f.push(
+        { k: 'imageFull', t: 'img', l: 'полная', fit: true },
+        { k: 'imageEmpty', t: 'img', l: 'пустая', none: '— нет: полная, приглушённая —' },
+        { k: 'imageDir', t: 'sel', l: 'направление', opts: [['up', 'снизу вверх'], ['down', 'сверху вниз'], ['right', 'слева направо'], ['left', 'справа налево'], ['circle', 'по кругу']] },
+        { k: '_fit', t: 'fit', l: '⤢ рамку под пропорции картинки' },
+        { k: '_hint', t: 'note', l: 'PNG с прозрачностью (бутылка, сердце) заливается по форме: пустая снизу, полная сверху под обрезкой.' },
+      );
+      groups.push({ title: 'Индикатор', fields: f });
+      return groups;
+    }
+    if (o.kind === 'circle') {
+      f.push({ k: 'thickness', t: 'num', l: 'толщина кольца', min: 2, max: 200 }, { k: 'radius', t: 'chk', l: 'круглые концы дуги', map: (v) => v > 0, unmap: (b) => (b ? 18 : 0) });
+    } else {
+      f.push({ k: 'radius', t: 'num', l: 'закругление', min: 0, max: 500 }, { k: 'ticks', t: 'chk', l: 'засечки вех' });
+    }
+    f.push({ k: 'borderWidth', t: 'num', l: 'обводка, px', min: 0, max: 20 }, { k: 'borderColor', t: 'color', l: 'цвет обводки' }, { k: 'trackColor', t: 'color', l: 'фон шкалы' });
+    groups.push({ title: 'Индикатор', fields: f });
+    const fill = [{ k: 'fillMode', t: 'sel', l: 'заливка', opts: [['solid', 'цвет'], ['gradient', 'градиент']], rebuild: true }, { k: 'fillColor', t: 'color', l: o.fillMode === 'gradient' ? 'цвет 1' : 'цвет' }];
+    if (o.fillMode === 'gradient') fill.push({ k: 'fillColor2', t: 'color', l: 'цвет 2' }, { k: 'fillAngle', t: 'range', l: 'угол', min: 0, max: 360, u: '°' });
+    groups.push({ title: 'Заливка', fields: fill });
+  } else if (o.type === 'backdrop') {
+    groups.push({ title: 'Подложка', fields: [
+      { k: 'color', t: 'color', l: 'цвет' },
+      { k: 'radius', t: 'num', l: 'закругление', min: 0, max: 500 },
+      { k: 'borderWidth', t: 'num', l: 'обводка, px', min: 0, max: 20 },
+      { k: 'borderColor', t: 'color', l: 'цвет обводки' },
+      { k: 'image', t: 'img', l: 'картинка вместо цвета' },
+    ] });
+  } else {
+    groups.push({ title: 'Картинка', fields: [{ k: 'image', t: 'img', l: 'файл' }, { k: 'radius', t: 'num', l: 'закругление', min: 0, max: 500 }] });
+  }
+  return groups;
+}
+
+function gdField(f, o) {
+  const v = f.map ? f.map(o[f.k]) : o[f.k];
+  switch (f.t) {
+    case 'num': return `<label class="hint">${f.l} <input type="number" data-gp="${f.k}" min="${f.min}" max="${f.max}" value="${esc(v)}" /></label>`;
+    case 'range': return `<label class="hint">${f.l} <input type="range" data-gp="${f.k}" min="${f.min}" max="${f.max}" value="${esc(v)}" style="width:100px" /> <span data-gpv="${f.k}">${esc(v)}${f.u ?? ''}</span></label>`;
+    case 'color': return `<label class="hint">${f.l} <input type="color" data-gp="${f.k}" value="${esc(v)}" /></label>`;
+    case 'chk': return `<label class="hint"><input type="checkbox" data-gp="${f.k}"${v ? ' checked' : ''} /> ${f.l}</label>`;
+    case 'sel': return `<label class="hint">${f.l} <select data-gp="${f.k}">${f.opts.map(([ov, ol]) => `<option value="${esc(ov)}"${String(ov) === String(v) ? ' selected' : ''}>${esc(ol)}</option>`).join('')}</select></label>`;
+    case 'font': return `<label class="hint">${f.l} <select data-gp="${f.k}" style="max-width:240px">${fontOptions(v)}</select></label>`;
+    case 'img': return `<label class="hint">${f.l} <select data-gp="${f.k}" data-gimg="1" style="max-width:220px"><option value="">${esc(f.none ?? '— не задано —')}</option>${v ? `<option value="${esc(v)}" selected>${esc(v)}</option>` : ''}</select> <button class="act ghost" data-gup="${f.k}" title="загрузить картинку с компьютера">⬆</button></label>`;
+    case 'fit': return `<button class="act ghost" data-gfit="1" title="высота рамки — по пропорциям картинки «полная»: обрезка заливки совпадёт с картинкой">${f.l}</button>`;
+    default: return `<span class="hint">${esc(f.l)}</span>`;
+  }
+}
+
+function gdProps(o) {
+  if (!GR) return '';
+  return gdGroups(o).map((g) => `<div class="gd-grp"><b>${esc(g.title)}</b>${g.fields.map((f) => gdField(f, o)).join('')}</div>`).join('');
+}
+
+async function gdMediaList() {
+  if (!gdMedia) gdMedia = ((await api('/api/media')).files ?? []).filter((f) => GD_IMG_EXT.includes(fileExt(f)));
+  return gdMedia;
+}
+
+// загрузка картинки в overlay-media/ (сырые байты — как у остальных редакторов)
+async function gdPickUpload() {
+  const inp = document.createElement('input');
+  inp.type = 'file';
+  inp.accept = 'image/png,image/jpeg,image/webp,image/gif,image/svg+xml';
+  const file = await new Promise((resolve) => { inp.onchange = () => resolve(inp.files?.[0] ?? null); inp.click(); });
+  if (!file) return null;
+  const r = await fetch(`/api/media/upload?name=${encodeURIComponent(file.name)}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file,
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+  gdMedia = null;
+  return file.name;
+}
+
+// рамка индикатора-картинки под пропорции «полной»: обрезка совпадает с картинкой
+function gdFitToImage(o, api) {
+  if (!o.imageFull) { toast('Сначала выбери картинку «полная»', true); return; }
+  const img = new Image();
+  img.onload = () => {
+    if (!img.naturalWidth || !img.naturalHeight) return;
+    api.push();
+    o.h = Math.max(8, Math.round((o.w * img.naturalHeight) / img.naturalWidth));
+    api.rerender();
+  };
+  img.src = `/media/${encodeURIComponent(o.imageFull)}`;
+}
+
+function gdBind(o, api) {
+  const box = $('#gd-props');
+  if (!box || !GR) return;
+  const fields = new Map(gdGroups(o).flatMap((g) => g.fields).map((f) => [f.k, f]));
+  const norm = () => Object.assign(o, GR.normalizeGoalObject(o));
+  for (const el of box.querySelectorAll('[data-gp]')) {
+    const f = fields.get(el.dataset.gp);
+    if (!f) continue;
+    const read = () => {
+      let v = el.type === 'checkbox' ? el.checked : el.value;
+      if (f.t === 'num' || f.t === 'range' || f.num) v = Number(v);
+      return f.unmap ? f.unmap(v) : v;
+    };
+    const live = ['range', 'color', 'number'].includes(el.type);
+    if (live) {
+      el.addEventListener('input', () => {
+        api.pushThrottled();
+        o[f.k] = read();
+        const s = box.querySelector(`[data-gpv="${f.k}"]`);
+        if (s) s.textContent = `${el.value}${f.u ?? ''}`;
+        norm();
+        api.renderOnly();
+      });
+      el.addEventListener('change', () => { norm(); api.rerender(); });
+    } else {
+      el.addEventListener('change', () => {
+        api.push();
+        o[f.k] = read();
+        norm();
+        if (f.k === 'imageFull' && o.imageFull) gdFitToImage(o, api);
+        api.rerender();
+      });
+    }
+  }
+  // списки картинок — асинхронно, текущий выбор уже стоит
+  gdMediaList().then((files) => {
+    for (const el of box.querySelectorAll('[data-gimg]')) {
+      const cur = o[el.dataset.gp] || '';
+      const first = el.querySelector('option')?.outerHTML ?? '';
+      el.innerHTML = first + files.map((f) => `<option value="${esc(f)}"${f === cur ? ' selected' : ''}>${esc(f)}</option>`).join('');
+      el.value = cur;
+    }
+  }).catch(() => {});
+  for (const b of box.querySelectorAll('[data-gup]')) {
+    b.addEventListener('click', async (e) => {
+      e.preventDefault();
+      try {
+        const name = await gdPickUpload();
+        if (!name) return;
+        api.push();
+        o[b.dataset.gup] = name;
+        norm();
+        toast(`«${name}» загружен ✅`);
+        if (b.dataset.gup === 'imageFull') gdFitToImage(o, api);
+        api.rerender();
+      } catch (err) { toast(err.message, true); }
+    });
+  }
+  box.querySelector('[data-gfit]')?.addEventListener('click', () => gdFitToImage(o, api));
+}
+
+const gdType = (type, copyable) => ({
+  label: GD_TYPE_RU[type],
+  copyable, // индикатор и тексты — по одному на виджет: не копируются и не удаляются (только прячутся)
+  render: gdRenderObj,
+  props: (o) => gdProps(o),
+  bind: (o, api) => gdBind(o, api),
+});
+
+const gdEngine = EditorEngine.create({
+  stage: $('#gd-stage'),
+  chips: $('#gd-objects'),
+  props: $('#gd-props'),
+  objects: gdEd.objects,
+  k: gdK,
+  zone: () => ({ ox: GD_PAD, oy: GD_PAD, w: gdEd.w, h: gdEd.h, label: `зона виджета ${gdEd.w}×${gdEd.h} = размер OBS-источника /goal` }),
+  onChange: () => editorDirtyOn('goal'),
+  hotkeyGate: goalsVisible,
+  pasteScheduler: deferEditorInternalPaste, // ctrl+v с картинкой из буфера важнее внутреннего
+  chipText: (o) => `${o.visible === false ? '🚫 ' : ''}${GD_TYPE_RU[o.type] ?? esc(o.type)}${o.type === 'indicator' ? ` · ${GD_KIND_RU[o.kind] ?? ''}` : ''}`,
+  propsHint: '<p class="hint">Индикатор и тексты — по одному на виджет: не удаляются, а прячутся галкой «видимый на стриме». Подложек и картинок — сколько угодно.</p>',
+  types: {
+    indicator: gdType('indicator', false),
+    title: gdType('title', false),
+    progress: gdType('progress', false),
+    time: gdType('time', false),
+    bounds: gdType('bounds', false),
+    backdrop: gdType('backdrop', true),
+    image: gdType('image', true),
+  },
+});
+// №16: жесты движка и поля свойств — черновик «грязный» (паттерн dt)
+{
+  const pushRaw = gdEngine.push.bind(gdEngine);
+  const pushThrRaw = gdEngine.pushThrottled.bind(gdEngine);
+  gdEngine.push = () => { editorDirtyOn('goal'); pushRaw(); };
+  gdEngine.pushThrottled = () => { editorDirtyOn('goal'); pushThrRaw(); };
+}
+
+function gdDraft() {
+  return { w: gdEd.w, h: gdEd.h, objects: gdEd.objects, milestones: gdEd.milestones, celebrate: gdEd.celebrate };
+}
+const gdSnapshot = () => JSON.parse(JSON.stringify(gdDraft()));
+
+function gdSyncWidgetInputs() {
+  $('#gd-w').value = gdEd.w;
+  $('#gd-h').value = gdEd.h;
+  $('#gd-celebrate').checked = gdEd.celebrate !== false;
+  gdMsRender();
+}
+
+// дизайн (нормальный) → черновик редактора; массив objects тот же — движок держит ссылку
+function gdApplyDesign(d) {
+  gdEd.w = d.w;
+  gdEd.h = d.h;
+  gdEd.milestones = d.milestones.map((m) => ({ ...m }));
+  gdEd.celebrate = d.celebrate !== false;
+  gdEd.objects.length = 0;
+  gdEd.objects.push(...JSON.parse(JSON.stringify(d.objects)));
+  gdSyncWidgetInputs();
+  gdLayoutStage();
+  gdEngine.select(-1); // прежнее выделение указывало в старую сцену — снимаем (заодно рендер)
+  gdRenderPresets();
+}
+
+function gdHydrate(st) {
+  if (!GR) return;
+  const saved = GR.normalizeGoalDesign(st?.design);
+  const key = JSON.stringify(saved);
+  if (key === gdSavedKey) return; // сохранённое не менялось — сцену (и жест мышью) не трогаем
+  gdSavedKey = key;
+  gdSaved = saved;
+  if (editorDirty.has('goal')) { gdRenderPresets(); return; } // несохранённый черновик не затираем
+  gdApplyDesign(saved);
+}
+
+// живые числа в превью: сумма — точечно (без пересборки сцены), название/цель/
+// время — пересборкой раз в смену (минутная метка — «осталось …»)
+function gdRefreshPreviewValues() {
+  if (!GR) return;
+  const goal = gdPreviewGoal();
+  $('#gd-pv-note').textContent = gdPreviewNote();
+  const key = JSON.stringify([goal.id, goal.title, goal.target, goal.endAt, goal.startAt, goal.active, goal.endedAt, Math.floor(Date.now() / 60_000)]);
+  if (key !== gdValuesKey) {
+    gdValuesKey = key;
+    gdEngine.renderOnly();
+    return;
+  }
+  GR.goalApplyProgress($('#gd-stage'), goal, goal.collected);
+}
+
+function gdRenderPresets() {
+  const box = $('#gd-presets');
+  if (!box || !GR) return;
+  const goal = gdPreviewGoal();
+  const game = $('#gd-gamebg')?.checked;
+  const cards = [
+    ...(gdSaved ? [{ id: '__own', name: '⭐ Ваши настройки (сохранённые)', design: gdSaved, own: true }] : []),
+    ...GR.GOAL_PRESETS.map((p) => ({ id: p.id, name: p.name, design: { w: p.w, h: p.h, objects: p.objects, milestones: gdEd.milestones } })),
+  ];
+  box.innerHTML = cards.map((c) => {
+    const d = GR.normalizeGoalDesign(c.design);
+    const k = Math.min(190 / d.w, 88 / d.h);
+    return `<button type="button" class="gd-preset${c.own ? ' gd-own' : ''}" data-preset="${esc(c.id)}" title="${c.own ? 'вернуть черновик к сохранённому дизайну' : 'применить пресет (с подтверждением)'}">
+      <div class="gd-mini${game ? ' gd-game' : ''}">${GR.goalSceneHtml(d, goal, { k })}</div><span>${esc(c.name)}</span></button>`;
+  }).join('');
+  for (const mini of box.querySelectorAll('.gd-mini')) GR.goalApplyProgress(mini, goal, goal.collected);
+}
+
+$('#gd-presets').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-preset]');
+  if (!b || !GR) return;
+  const id = b.dataset.preset;
+  if (id === '__own') {
+    if (!gdSaved) return;
+    if (editorDirty.has('goal') && !confirm('Вернуть черновик к сохранённому дизайну? Несохранённые правки пропадут (вернуть — «↩ Вернуть как было»).')) return;
+    gdBefore = gdSnapshot();
+    gdApplyDesign(gdSaved);
+    editorDirtyOff('goal');
+    $('#gd-undo-preset').classList.remove('hidden');
+    toast('Черновик = сохранённый дизайн');
+    return;
+  }
+  const p = GR.GOAL_PRESETS.find((x) => x.id === id);
+  if (!p) return;
+  if (!confirm(`Применить пресет «${p.name}»? Раскладка и стиль заменятся (вехи и празднование останутся). Вернуть — кнопкой «↩ Вернуть как было».`)) return;
+  gdBefore = gdSnapshot();
+  gdApplyDesign(GR.applyGoalPreset(gdDraft(), p));
+  editorDirtyOn('goal');
+  $('#gd-undo-preset').classList.remove('hidden');
+  toast(`Пресет «${p.name}» в черновике — не забудь «💾 Сохранить дизайн»`);
+});
+
+$('#gd-undo-preset').addEventListener('click', () => {
+  if (!gdBefore || !GR) return;
+  gdApplyDesign(GR.normalizeGoalDesign(gdBefore));
+  gdBefore = null;
+  editorDirtyOn('goal');
+  $('#gd-undo-preset').classList.add('hidden');
+  toast('Вернула как было (не забудь сохранить)');
+});
+
+$('#gd-reset').addEventListener('click', () => {
+  if (!GR || !confirm('Стартовая раскладка (полоса с прогрессом внутри)? Вехи и празднование останутся.')) return;
+  gdBefore = gdSnapshot();
+  gdApplyDesign(GR.normalizeGoalDesign({ milestones: gdEd.milestones, celebrate: gdEd.celebrate }));
+  editorDirtyOn('goal');
+  $('#gd-undo-preset').classList.remove('hidden');
+  toast('Дефолтная раскладка (не забудь сохранить)');
+});
+
+$('#gd-save').addEventListener('click', async () => {
+  try {
+    await putSettings({ donationGoals: { design: gdDraft() } });
+    editorDirtyOff('goal');
+    gdBefore = null;
+    $('#gd-undo-preset').classList.add('hidden');
+    gdSavedKey = ''; // перечитать сохранённое (сервер нормализовал) — сцена встанет ровно как на стриме
+    await loadGoals();
+    toast('Дизайн сбора сохранён ✅ — виджет /goal обновился');
+  } catch (err) { toast(err.message, true); }
+});
+
+const gdSizeApply = () => {
+  gdEngine.push();
+  gdEd.w = Math.max(120, Math.min(1920, Math.round(Number($('#gd-w').value) || 600)));
+  gdEd.h = Math.max(60, Math.min(1080, Math.round(Number($('#gd-h').value) || 140)));
+  gdSyncWidgetInputs();
+  gdLayoutStage();
+  gdEngine.rerender();
+};
+$('#gd-w').addEventListener('change', gdSizeApply);
+$('#gd-h').addEventListener('change', gdSizeApply);
+
+$('#gd-gamebg').addEventListener('change', () => {
+  const on = $('#gd-gamebg').checked;
+  $('#gd-stage').classList.toggle('gd-game', on);
+  try { localStorage.setItem('panel:goal:gamebg', on ? '1' : ''); } catch {}
+  gdRenderPresets();
+});
+try {
+  if (localStorage.getItem('panel:goal:gamebg') === '1') {
+    $('#gd-gamebg').checked = true;
+    $('#gd-stage').classList.add('gd-game');
+  }
+} catch {}
+
+const gdPvApply = () => {
+  $('#gd-pv-val').textContent = `${$('#gd-pv').value}%`;
+  gdValuesKey = '';
+  gdRefreshPreviewValues();
+  gdRenderPresets();
+};
+$('#gd-pv').addEventListener('input', () => { if (!$('#gd-pv-on').checked) $('#gd-pv-on').checked = true; gdPvApply(); });
+$('#gd-pv-on').addEventListener('change', gdPvApply);
+
+$('#gd-celebrate').addEventListener('change', () => {
+  gdEd.celebrate = $('#gd-celebrate').checked;
+  editorDirtyOn('goal');
+});
+
+// ---------- вехи ----------
+function gdMsRender() {
+  const box = $('#gd-ms-list');
+  if (!box) return;
+  box.innerHTML = gdEd.milestones.length
+    ? gdEd.milestones.map((m, i) => `<div class="gd-ms-row" data-i="${i}">🏁
+        <input type="number" class="gd-ms-a" min="1" step="1" value="${esc(m.amount)}" title="сумма, ₽" />
+        <input type="text" class="gd-ms-l" maxlength="40" value="${esc(m.label)}" placeholder="подпись (пусто — сумма)" style="width:220px" />
+        <button class="act ghost gd-ms-del" title="удалить веху">🗑</button></div>`).join('')
+    : '<p class="hint">Вех нет.</p>';
+}
+function gdMsCommit() {
+  gdEd.milestones = GR ? GR.normalizeGoalMilestones(gdEd.milestones) : gdEd.milestones;
+  editorDirtyOn('goal');
+  gdMsRender();
+  gdEngine.renderOnly();
+}
+$('#gd-ms-add').addEventListener('click', () => {
+  const amount = Number($('#gd-ms-amount').value);
+  if (!(amount > 0)) { toast('Сумма вехи — больше нуля', true); return; }
+  if (gdEd.milestones.length >= 20) { toast('Вех максимум 20', true); return; }
+  gdEd.milestones.push({ amount, label: $('#gd-ms-label').value.trim() });
+  $('#gd-ms-amount').value = '';
+  $('#gd-ms-label').value = '';
+  gdMsCommit();
+});
+$('#gd-ms-list').addEventListener('change', (e) => {
+  const row = e.target.closest('.gd-ms-row');
+  if (!row) return;
+  const m = gdEd.milestones[Number(row.dataset.i)];
+  if (!m) return;
+  if (e.target.matches('.gd-ms-a')) m.amount = Number(e.target.value);
+  if (e.target.matches('.gd-ms-l')) m.label = e.target.value;
+  gdMsCommit();
+});
+$('#gd-ms-list').addEventListener('click', (e) => {
+  const row = e.target.closest('.gd-ms-row');
+  if (!row || !e.target.closest('.gd-ms-del')) return;
+  gdEd.milestones.splice(Number(row.dataset.i), 1);
+  gdMsCommit();
+});
+
+// ---------- добавить подложку / картинку ----------
+$('#gd-add-backdrop').addEventListener('click', () => {
+  if (!GR) return;
+  gdEngine.push();
+  gdEd.objects.push(GR.normalizeGoalObject({ id: `backdrop-${Date.now().toString(36)}`, type: 'backdrop', x: 0, y: 0, w: gdEd.w, h: gdEd.h, opacity: 70, z: 0 }));
+  gdEngine.rerender();
+  gdEngine.select(gdEd.objects.length - 1);
+  toast('Подложка добавлена под всё 🟫');
+});
+function gdInsertImage(name) {
+  if (!GR) return;
+  gdEngine.push();
+  const s = Math.min(120, gdEd.h);
+  gdEd.objects.push(GR.normalizeGoalObject({ id: `image-${Date.now().toString(36)}`, type: 'image', x: Math.round((gdEd.w - s) / 2), y: Math.round((gdEd.h - s) / 2), w: s, h: s, z: gdEd.objects.length + 1, image: name }));
+  gdEngine.rerender();
+  gdEngine.select(gdEd.objects.length - 1);
+}
+function gdInsertClipboardImage(name) { gdInsertImage(name); }
+$('#gd-add-image').addEventListener('click', () => $('#gd-image-file').click());
+$('#gd-image-file').addEventListener('change', async () => {
+  const file = $('#gd-image-file').files?.[0];
+  if (!file) return;
+  try {
+    const r = await fetch(`/api/media/upload?name=${encodeURIComponent(file.name)}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file,
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+    gdMedia = null;
+    $('#gd-image-file').value = '';
+    gdInsertImage(file.name);
+    toast('Картинка добавлена 🖼');
+  } catch (err) { toast(err.message, true); }
+});
+
+// ---------- праздник: в превью и на живом виджете ----------
+$('#gd-cel-preview').addEventListener('click', () => {
+  const stage = $('#gd-stage');
+  if (!stage || !GR) return;
+  const k = gdK();
+  const ov = document.createElement('div');
+  ov.className = 'gw';
+  ov.style.cssText = `position:absolute;left:${GD_PAD * k}px;top:${GD_PAD * k}px;width:${gdEd.w * k}px;height:${gdEd.h * k}px;pointer-events:none;z-index:50`;
+  stage.appendChild(ov);
+  GR.goalCelebrate(ov, '🎉 Цель собрана!');
+  setTimeout(() => ov.remove(), 2800);
+});
+$('#gd-cel-live').addEventListener('click', async () => {
+  if (goalsSt?.enabled !== true) { toast('Сборы выключены — виджет /goal пустой, праздновать некому', true); return; }
+  if (!goalsSt?.defaultGoalId) { toast('Цель по умолчанию не выбрана — виджет /goal пустой', true); return; }
+  try {
+    await api('/api/actions/goal-test', { method: 'POST', body: '{}' });
+    toast('🎉 Празднование отправлено на виджет /goal (сохранённый дизайн)');
+  } catch (err) { toast(err.message, true); }
+});
+
+// ---------- когда грузить / перерисовывать ----------
+document.querySelector('[data-subtab="events-goals"]')?.addEventListener('click', () => {
+  requestAnimationFrame(() => { gdLayoutStage(); gdEngine.rerender(); });
+  loadGoals().catch((err) => toast(`Сборы: ${err.message}`, true));
+});
+document.querySelector('.tab[data-tab="events"]')?.addEventListener('click', () => {
+  if (goalsVisible()) requestAnimationFrame(() => { gdLayoutStage(); gdEngine.rerender(); });
+});
+window.addEventListener('resize', () => { if (goalsVisible()) { gdLayoutStage(); gdEngine.rerender(); } });
+// живые числа (донаты идут) — пока подвкладка на экране
+setInterval(() => {
+  if (goalsVisible() && document.visibilityState === 'visible') loadGoals().catch(() => {});
+}, 4000);
+loadGoals().then(() => { if (goalsVisible()) { gdLayoutStage(); gdEngine.rerender(); } }).catch(() => {});
 
 // ---------------- 🗣 TTS: озвучка чата через Silero (Настройки → 🗣 TTS) ----------------
 // Секреты Telegram панель не видит: /api/tts/status отдаёт только факты (установлено,

@@ -3998,8 +3998,8 @@ ok('obs: ошибка переключения подсказывает дост
     const domMap = ovSrc.match(/const OV_WIDGET_DOM = \{([\s\S]*?)\};/)?.[1] ?? '';
     const ids = [...domMap.matchAll(/'([a-z-]+)'/g)].map((m) => m[1]).filter((id) => id !== 'wod-widget');
     const hideLine = ovSrc.match(/hideCss\.textContent = '([^']+)'/)?.[1] ?? '';
-    ok('/wod: скрыты все 9 чужих контейнеров OV_WIDGET_DOM (с чатом и плеером), карточка слова дня и плашка связи — нет',
-      ids.length === 9 && ids.every((id) => hideLine.includes(`#${id}`))
+    ok('/wod: скрыты все 10 чужих контейнеров OV_WIDGET_DOM (с чатом, плеером и сбором), карточка слова дня и плашка связи — нет',
+      ids.length === 10 && ids.every((id) => hideLine.includes(`#${id}`))
       && !hideLine.includes('#wod-widget') && !hideLine.includes('#conn')
       && hideLine.includes('display: none !important'));
     ok('/wod: в разделе «📖 Слово дня» панели — ссылка встраивания (поле + Скопировать + Открыть) с origin панели',
@@ -4131,18 +4131,19 @@ ok('obs: ошибка переключения подсказывает дост
 
     // ---- дефолт-генератор: чистая функция из CSS-констант overlay.html ----
     const def = overlayLayoutDefaults(null);
-    ok('раскладка: дефолт — канва 1920×1080, ровно 10 объектов каноническим порядком (8 виджетов + чат + плеер)',
-      def.canvas.w === 1920 && def.canvas.h === 1080 && OVERLAY_LAYOUT_WIDGETS.length === 10
+    ok('раскладка: дефолт — канва 1920×1080, ровно 11 объектов каноническим порядком (8 виджетов + чат + плеер + сбор)',
+      def.canvas.w === 1920 && def.canvas.h === 1080 && OVERLAY_LAYOUT_WIDGETS.length === 11
       && JSON.stringify(def.objects.map((o) => o.id)) === JSON.stringify(OVERLAY_LAYOUT_WIDGETS));
     const ovById = (list, id) => list.find((o) => o.id === id);
     // дефолт собран хозяйкой в редакторе и прислан экспортом (overlay-layout.json)
     ok('раскладка: дефолт-позиции — раскладка хозяйки (алерты 417,251 507×400; шатаут 705,251 553×472; донаты 539,253 510×427; таймер 400,910; слово дня 880,910; лента 13,4; «сейчас играет» 1442,4)',
       JSON.stringify(['alerts', 'so', 'donateAlerts', 'donatimer', 'wod', 'eventFeed', 'nowPlaying'].map((id) => { const o = ovById(def.objects, id); return [o.x, o.y, o.w, o.h, o.z]; }))
         === JSON.stringify([[417, 251, 507, 400, 2], [705, 251, 553, 472, 1], [539, 253, 510, 427, 8], [400, 910, 480, 170, 6], [880, 910, 442, 167, 5], [13, 4, 420, 160, 4], [1442, 4, 464, 113, 3]]));
-    ok('раскладка: слои дефолта 1..10 без дыр; прежние 8 на оверлее, чат/плеер — нет (выключены из коробки); рулетка — 0,680 ⌀400, а при заданном wheel.overlay — от него (960,284,⌀400 → 760,84)',
-      JSON.stringify(def.objects.map((o) => o.z).sort((x, y) => x - y)) === JSON.stringify([1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
-      && def.objects.filter((o) => !['chat', 'music'].includes(o.id)).every((o) => o.hidden === false)
+    ok('раскладка: слои дефолта 1..11 без дыр; прежние 8 на оверлее, чат/плеер/сбор — нет (выключены из коробки); рулетка — 0,680 ⌀400, а при заданном wheel.overlay — от него (960,284,⌀400 → 760,84)',
+      JSON.stringify(def.objects.map((o) => o.z).sort((x, y) => x - y)) === JSON.stringify([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
+      && def.objects.filter((o) => !['chat', 'music', 'goal'].includes(o.id)).every((o) => o.hidden === false)
       && ovById(def.objects, 'chat').hidden === true && ovById(def.objects, 'music').hidden === true
+      && JSON.stringify(ovById(def.objects, 'goal')) === JSON.stringify({ id: 'goal', x: 660, y: 20, w: 600, h: 140, z: 11, hidden: true })
       && ovById(def.objects, 'wheel').x === 0 && ovById(def.objects, 'wheel').y === 680 && ovById(def.objects, 'wheel').w === 400
       && ovById(overlayLayoutDefaults({ x: 960, y: 284, size: 400 }).objects, 'wheel').x === 760
       && ovById(overlayLayoutDefaults({ x: 960, y: 284, size: 400 }).objects, 'wheel').y === 84);
@@ -4162,7 +4163,7 @@ ok('obs: ошибка переключения подсказывает дост
     const mgCanvas = {};
     mergeOverlayLayout(mgCanvas, { canvas: { w: 'мусор', h: 'мусор' } });
     ok('раскладка merge: мусорная канва → дефолт 1920×1080, объекты уже при первом патче есть (миграция дефолтами)',
-      mgCanvas.canvas.w === 1920 && mgCanvas.canvas.h === 1080 && mgCanvas.objects.length === 10);
+      mgCanvas.canvas.w === 1920 && mgCanvas.canvas.h === 1080 && mgCanvas.objects.length === 11);
     mergeOverlayLayout(mgCanvas, { canvas: { w: 100, h: 5000 } });
     mergeOverlayLayout(mgCanvas, { canvas: { w: 2560, h: 1440 } });
     ok('раскладка merge: анти-дурак клампит 100×5000 в 640×2160; легальные 2560×1440 проходят ровно, соседние объекты не тронуты',
@@ -4180,11 +4181,11 @@ ok('obs: ошибка переключения подсказывает дост
       thinKept
       && ovById(mgThin.objects, 'wheel').x === 760 && ovById(mgThin.objects, 'wheel').y === 84
       && ovById(mgThin.objects, 'nowPlaying').x === 1430 && ovById(mgThin.objects, 'wod').y === 870
-      && ovById(mgThin.objects, 'alerts').w === 507 && ovById(mgThin.objects, 'alerts').h === 400 && mgThin.objects.length === 10);
+      && ovById(mgThin.objects, 'alerts').w === 507 && ovById(mgThin.objects, 'alerts').h === 400 && mgThin.objects.length === 11);
     const mgFresh = {};
     mergeOverlayLayout(mgFresh, { canvas: { w: 1280, h: 720 } }, { wheel: { x: 960, y: 284, size: 400 } });
-    ok('раскладка merge: пустой секции патч канвы даёт 10 дефолт-объектов, рулетка — из живого ctx.wheel',
-      mgFresh.objects.length === 10 && ovById(mgFresh.objects, 'wheel').x === 760 && ovById(mgFresh.objects, 'wheel').y === 84);
+    ok('раскладка merge: пустой секции патч канвы даёт 11 дефолт-объектов, рулетка — из живого ctx.wheel',
+      mgFresh.objects.length === 11 && ovById(mgFresh.objects, 'wheel').x === 760 && ovById(mgFresh.objects, 'wheel').y === 84);
 
     // ---- merge: координатные клампы (канва ±150), фильтр чужих id, boolean-скрытие ----
     const mgJunk = { canvas: { w: 1920, h: 1080 }, objects: [{ id: 'nowPlaying', x: 100, y: 200, w: 300, h: 40, z: 3, hidden: false }] };
@@ -4195,7 +4196,7 @@ ok('obs: ошибка переключения подсказывает дост
     const npJ = ovById(mgJunk.objects, 'nowPlaying');
     ok('раскладка merge: координаты клампятся в канву ±150 (x→−150, y→1230), размер в [20..+300], z в 0..99, скрытие boolean',
       npJ.x === -150 && npJ.y === 1230 && npJ.w === 464 && npJ.h === 20 && npJ.z === 99 && npJ.hidden === true
-      && mgJunk.objects.length === 10 && !mgJunk.objects.some((o) => o.id === 'чужой-ключ'));
+      && mgJunk.objects.length === 11 && !mgJunk.objects.some((o) => o.id === 'чужой-ключ'));
 
     // ---- 🗂 несколько раскладок: settings.overlayLayoutPresets ----
     {
@@ -4212,9 +4213,9 @@ ok('obs: ошибка переключения подсказывает дост
       ]);
       const pr = st.overlayLayoutPresets;
       const game = pr.find((p) => p.name === 'игра');
-      ok('раскладки: список заменяется целиком, пустые/без раскладки выкинуты, имя обрезано, дубль имени — последний, каждая раскладка прошла mergeOverlayLayout (10 объектов, без чужих id и опасных ссылок)',
+      ok('раскладки: список заменяется целиком, пустые/без раскладки выкинуты, имя обрезано, дубль имени — последний, каждая раскладка прошла mergeOverlayLayout (11 объектов, без чужих id и опасных ссылок)',
         keptOld && pr.length === 2 && pr[0].name === 'общение' && pr[1].name === 'игра'
-        && game.layout.objects.length === 10 && game.layout.objects.find((o) => o.id === 'so').x === 7
+        && game.layout.objects.length === 11 && game.layout.objects.find((o) => o.id === 'so').x === 7
         && !JSON.stringify(pr).includes('чужой') && !JSON.stringify(pr).includes('javascript:'));
       const big = { };
       const wBig = mergeOverlayPresets(big, Array.from({ length: 25 }, (_, i) => ({ name: `р${i}`, layout: { objects: [] } })));
@@ -4232,8 +4233,8 @@ ok('obs: ошибка переключения подсказывает дост
     // ---- merge: полный PUT + рождение секции, переживает рестарт ----
     const mgFull = {};
     mergeOverlayLayout(mgFull, { canvas: { w: 1920, h: 1080 }, objects: OVERLAY_LAYOUT_WIDGETS.map((id, i) => ({ id, x: 10, y: 20, w: 30, h: 40, z: 7, hidden: i === 0 })) });
-    ok('раскладка merge: полный PUT — все 10 пишутся, ключи объекта ровно {id,x,y,w,h,z,hidden}, одна скрытая',
-      mgFull.objects.length === 10 && mgFull.objects.every((o) => o.x === 10 && o.y === 20 && o.w === 30 && o.h === 40 && o.z === 7)
+    ok('раскладка merge: полный PUT — все 11 пишутся, ключи объекта ровно {id,x,y,w,h,z,hidden}, одна скрытая',
+      mgFull.objects.length === 11 && mgFull.objects.every((o) => o.x === 10 && o.y === 20 && o.w === 30 && o.h === 40 && o.z === 7)
       && mgFull.objects.filter((o) => o.hidden).length === 1
       && mgFull.objects.every((o) => JSON.stringify(Object.keys(o)) === JSON.stringify(['id', 'x', 'y', 'w', 'h', 'z', 'hidden'])));
     ok('раскладка: loadSettings НЕ создаёт секцию сама (легаси у всех, сейвы чужих секций не активируют); после первого сейва переживает рестарт, чужие секции целы',
@@ -4242,7 +4243,7 @@ ok('obs: ошибка переключения подсказывает дост
         const ovWorld = loadSettings();
         mergeOverlayLayout(ovWorld.overlayLayout ??= {}, { canvas: { w: 1920, h: 1080 } }, { wheel: ovWorld.wheel?.overlay });
         saveJson(SETTINGS_FILE, ovWorld); // первый «💾 Сохранить раскладку»
-        return loadSettings().overlayLayout?.objects?.length === 10 && typeof loadSettings().so?.template === 'string';
+        return loadSettings().overlayLayout?.objects?.length === 11 && typeof loadSettings().so?.template === 'string';
       })());
 
     // ---- 🌐 внешние виджеты по ссылке + чат/плеер внутри оверлея ----
@@ -4304,9 +4305,11 @@ ok('obs: ошибка переключения подсказывает дост
         ok('чат/плеер: iframe рождается при показе, повтор с тем же адресом не перезагружает, скрытие убирает целиком (плеер не играет впустую); внешний — в песочнице',
           kept && gone && box.kids[0].attrs.sandbox === 'allow-scripts allow-same-origin' && box.kids[0].attrs.allow === 'autoplay');
       }
-      ok('чат/плеер: на странице коробки #ov-chat/#ov-music, адреса /chat и /music, без раскладки — выключены, внешние живут в канве',
-        ovSrcF.includes('<div id="ov-chat" class="ov-frame"></div>') && ovSrcF.includes("const OV_FRAME_SRC = { chat: '/chat', music: '/music' };")
+      ok('чат/плеер/сбор: на странице коробки #ov-chat/#ov-music/#ov-goal, адреса /chat, /music и /goal, без раскладки — выключены, внешние живут в канве',
+        ovSrcF.includes('<div id="ov-chat" class="ov-frame"></div>') && ovSrcF.includes('<div id="ov-goal" class="ov-frame"></div>')
+        && ovSrcF.includes("const OV_FRAME_SRC = { chat: '/chat', music: '/music', goal: '/goal' };")
         && ovSrcF.includes("ovFrameSync(document.getElementById('ov-music'), OV_FRAME_SRC.music, false);")
+        && ovSrcF.includes("ovFrameSync(document.getElementById('ov-goal'), OV_FRAME_SRC.goal, false);")
         && ovSrcF.includes('ovExternalSync(ovLayout.external, box);'));
     }
 
@@ -7266,6 +7269,303 @@ ${fence}`;
       && /id="agent-daily-cap"/.test(htmlSec) && /id="agent-request-budget"/.test(htmlSec) && /id="agent-user-cooldown"/.test(htmlSec)
       && /id="ag-st-tokens-today"/.test(htmlSec) && /dailyTokenCap: Math\.max/.test(appSec));
   }
+}
+
+// ---------------- 🎯 Сборы (цели донатов) ----------------
+{
+  const GR = await import('../src/public/goal-render.js');
+  const G = await import('../src/bot/goals.js');
+  const { DonaTimer, donationKey, toRub } = await import('../src/bot/donatimer.js');
+  const { mergeDonationGoals } = await import('../src/bot/settings-merge.js');
+  const { loadSettings } = await import('../src/bot/commands.js');
+  const NB = ' ';
+
+  // ---- чистая арифметика и тексты (общий модуль страницы /goal и панели) ----
+  ok('сборы: процент — целый вниз, перебор честно > 100, мусор/нулевая цель → 0; доля заливки зажата в 0..1',
+    GR.goalPercent(5000, 10000) === 50 && GR.goalPercent(9999, 10000) === 99 && GR.goalPercent(12000, 10000) === 120
+    && GR.goalPercent(1, 0) === 0 && GR.goalPercent('x', 100) === 0 && GR.goalPercent(-5, 100) === 0
+    && GR.goalFraction(12000, 10000) === 1 && GR.goalFraction(2500, 10000) === 0.25 && GR.goalFraction(5, -1) === 0);
+  ok('сборы: рубли — группы через неразрывный пробел, копейки только если есть',
+    GR.fmtRub(5000) === `5${NB}000` && GR.fmtRub(1234567.5) === `1${NB}234${NB}567,50` && GR.fmtRub(99) === '99'
+    && GR.fmtRub(0) === '0' && GR.fmtRub('мусор') === '0');
+  ok('сборы: 4 формата прогресса (5 000 / 10 000 ₽ · 50% · 5 000 ₽ (50%) · 5 000 / 10 000 ₽ (50%)), мусорный формат → полный',
+    GR.formatGoalProgress('amount', 5000, 10000) === `5${NB}000 / 10${NB}000${NB}₽`
+    && GR.formatGoalProgress('percent', 5000, 10000) === '50%'
+    && GR.formatGoalProgress('amountPercent', 5000, 10000) === `5${NB}000${NB}₽ (50%)`
+    && GR.formatGoalProgress('full', 5000, 10000) === `5${NB}000 / 10${NB}000${NB}₽ (50%)`
+    && GR.formatGoalProgress('???', 5000, 10000) === GR.formatGoalProgress('full', 5000, 10000));
+  ok('сборы: остаток времени — «осталось 2 д 3 ч / 3 ч 15 мин / 12 мин / < 1 мин», ноль — «время вышло»',
+    GR.formatTimeLeft(((2 * 24 + 3) * 60 + 10) * 60_000) === 'осталось 2 д 3 ч' && GR.formatTimeLeft(2 * 86_400_000) === 'осталось 2 д'
+    && GR.formatTimeLeft((3 * 60 + 15) * 60_000) === 'осталось 3 ч 15 мин' && GR.formatTimeLeft(3_600_000) === 'осталось 1 ч'
+    && GR.formatTimeLeft(12 * 60_000 + 5_000) === 'осталось 12 мин' && GR.formatTimeLeft(30_000) === 'осталось < 1 мин'
+    && GR.formatTimeLeft(0) === 'время вышло' && GR.formatTimeLeft(-5) === 'время вышло');
+  const nowT = 1_800_000_000_000;
+  ok('сборы: строка времени — без даты конца пусто (на стриме скрыта), завершённый сбор честно «сбор завершён», будущий старт — «старт через …»',
+    GR.goalTimeText({ active: true, endAt: null }, nowT) === '' && GR.goalTimeText(null) === ''
+    && GR.goalTimeText({ active: false, endedAt: nowT - 5 }, nowT) === 'сбор завершён'
+    && GR.goalTimeText({ active: true, startAt: nowT + 3_600_000 }, nowT) === 'старт через 1 ч'
+    && GR.goalTimeText({ active: true, endAt: nowT + 600_000 }, nowT) === 'осталось 10 мин');
+  ok('сборы: обрезка заливки — снизу вверх/сверху вниз/слева направо/справа налево clip-path, «по кругу» — маска conic-gradient; доля зажата, мусорное направление — снизу вверх',
+    GR.goalFillClip('up', 0.25).clipPath === 'inset(75% 0 0 0)' && GR.goalFillClip('down', 0.25).clipPath === 'inset(0 0 75% 0)'
+    && GR.goalFillClip('right', 0.25).clipPath === 'inset(0 75% 0 0)' && GR.goalFillClip('left', 0.25).clipPath === 'inset(0 0 0 75%)'
+    && GR.goalFillClip('right', 0.5, 18).clipPath === 'inset(0 50% 0 0 round 18px)'
+    && GR.goalFillClip('circle', 0.25).mask === 'conic-gradient(#000 90deg, transparent 90deg)' && GR.goalFillClip('circle', 0.25).clipPath === 'none'
+    && GR.goalFillClip('up', 7).clipPath === 'inset(0% 0 0 0)' && GR.goalFillClip('up', -1).clipPath === 'inset(100% 0 0 0)'
+    && GR.goalFillClip('мусор', 0.5).clipPath === 'inset(50% 0 0 0)' && GR.goalFillClip('up', 0.5).mask === 'none');
+
+  // ---- дизайн: сцена объектов (как у таймера донатона) ----
+  const dDef = GR.normalizeGoalDesign(undefined);
+  const byType = (d, t) => d.objects.find((o) => o.type === t);
+  ok('сборы: дизайн по умолчанию — зона 600×140, по одному индикатору/тексту каждого вида, полоса с прогрессом поверх; подложка и границы скрыты; празднование вкл',
+    dDef.v === 2 && dDef.w === 600 && dDef.h === 140
+    && GR.GOAL_SINGLE_TYPES.every((t) => dDef.objects.filter((o) => o.type === t).length === 1)
+    && byType(dDef, 'indicator').kind === 'bar' && byType(dDef, 'progress').z > byType(dDef, 'indicator').z
+    && byType(dDef, 'backdrop').visible === false && byType(dDef, 'bounds').visible === false
+    && dDef.celebrate === true && dDef.milestones.length === 0
+    && JSON.stringify(GR.normalizeGoalDesign(dDef)) === JSON.stringify(dDef));
+  const junk = GR.normalizeGoalDesign({ w: 99999, h: 'x', objects: [
+    { type: 'indicator', kind: 'мусор', fillColor: 'red', x: 1e9, radius: -5, imageFull: '../../etc/passwd.png' },
+    { type: 'indicator', kind: 'circle' },
+    { type: 'title', fontFamily: 'Arial"; background:url(x)', fontSize: 9999, fontWeight: 437, align: 'diag' },
+    { type: 'script', x: 1 },
+    { type: 'image', image: 'evil.exe' },
+  ], milestones: [{ amount: 500, label: 'a' }, { amount: 100, label: 'b' }, { amount: 500, label: 'dup' }, { amount: -1 }, { amount: 'x' }], celebrate: 'yes' });
+  const jInd = byType(junk, 'indicator');
+  const jTitle = byType(junk, 'title');
+  ok('сборы: дизайн-мусор → клампы и дефолты: дубль индикатора отброшен, чужой тип выкинут, цвет/вид/радиус/шрифт/картинки вычищены, недостающие тексты вернулись скрытыми, вехи отсортированы без дублей',
+    junk.w === 1920 && junk.h === 140 && junk.objects.filter((o) => o.type === 'indicator').length === 1
+    && jInd.kind === 'bar' && jInd.fillColor === '#8b5cf6' && jInd.x === 2500 && jInd.radius === 0 && jInd.imageFull === ''
+    && !/["<>;{}]/.test(jTitle.fontFamily) && jTitle.fontSize === 160 && jTitle.fontWeight === 400 && jTitle.align === 'center'
+    && !junk.objects.some((o) => o.type === 'script') && byType(junk, 'image').image === ''
+    && ['progress', 'time', 'bounds'].every((t) => byType(junk, t)?.visible === false)
+    && JSON.stringify(junk.milestones) === JSON.stringify([{ amount: 100, label: 'b' }, { amount: 500, label: 'a' }])
+    && junk.celebrate === false && GR.goalImageName('bottle.PNG') === 'bottle.PNG' && GR.goalImageName('a/b\\c.webp') === 'abc.webp');
+  const evilGoal = { title: '<img src=x onerror=alert(1)>', target: 1000, collected: 250, active: true };
+  const htmlG = GR.goalSceneHtml(dDef, evilGoal, { k: 1 });
+  ok('сборы: разметка виджета экранирует название, видимые объекты на местах, скрытые не рисуются, без undefined/NaN',
+    !htmlG.includes('<img src=x') && htmlG.includes('&lt;img src=x onerror=alert(1)&gt;')
+    && htmlG.includes('data-g="fill"') && htmlG.includes('data-g="progress"') && htmlG.includes('data-fmt="full"')
+    && !htmlG.includes('gw-o-backdrop') && !htmlG.includes('gw-o-bounds') && htmlG.includes('width:600px;height:140px')
+    && !/undefined|NaN/.test(htmlG) && GR.goalSceneHtml(dDef, null) === '');
+  ok('сборы: строка времени без даты конца на стриме не рисуется, в превью панели — честная пометка',
+    !htmlG.includes('data-g="time"')
+    && GR.goalObjInner(byType(dDef, 'time'), { goal: evilGoal, preview: true }).includes('на стриме скрыто'));
+  const imgInd = GR.normalizeGoalObject({ type: 'indicator', kind: 'image', imageFull: 'heart.png', imageDir: 'circle' });
+  const imgNoEmpty = GR.goalObjInner(imgInd, { goal: evilGoal });
+  const imgWithEmpty = GR.goalObjInner({ ...imgInd, imageEmpty: 'heart-empty.png' }, { goal: evilGoal });
+  ok('сборы: заливка картинкой — две картинки стопкой (пустая снизу, полная сверху под обрезкой); без «пустой» — та же полная, приглушённая фильтром; без «полной» на стриме пусто',
+    imgNoEmpty.includes('class="gw-img-empty"') && imgNoEmpty.includes('src="/media/heart.png" style="filter:grayscale(1)')
+    && imgNoEmpty.includes('data-g="fill" data-dir="circle"') && imgWithEmpty.includes('src="/media/heart-empty.png"')
+    && !imgWithEmpty.includes('grayscale') && GR.goalObjInner({ ...imgInd, imageFull: '' }, { goal: evilGoal }) === ''
+    && GR.goalObjInner({ ...imgInd, imageFull: '' }, { goal: evilGoal, preview: true }).includes('gw-img-missing'));
+  const barMs = GR.goalObjInner(byType(dDef, 'indicator'), { goal: { target: 1000 }, milestones: [{ amount: 250, label: 'четверть' }, { amount: 5000, label: 'за целью' }] });
+  ok('сборы: вехи — засечки на полосе в своей доле, веха за целью не рисуется; кольцо — svg-дуга',
+    barMs.includes('data-amt="250" style="top:0;bottom:0;left:25%') && barMs.includes('четверть') && !barMs.includes('за целью')
+    && GR.goalObjInner(GR.normalizeGoalObject({ type: 'indicator', kind: 'circle' }), { goal: { target: 1 } }).includes('data-g="arc"'));
+  const presetKinds = GR.GOAL_PRESETS.map((p) => byType(GR.normalizeGoalDesign(p), 'indicator').kind);
+  ok('сборы: 8 встроенных пресетов — валидные раскладки (есть полоса, вертикальная и круг), рисуются без undefined/NaN, id уникальны',
+    GR.GOAL_PRESETS.length >= 8 && ['bar', 'vbar', 'circle'].every((k) => presetKinds.includes(k))
+    && new Set(GR.GOAL_PRESETS.map((p) => p.id)).size === GR.GOAL_PRESETS.length
+    && GR.GOAL_PRESETS.every((p) => {
+      const h = GR.goalSceneHtml(p, { title: 'т', target: 100, collected: 40, active: true, endAt: nowT + 3_600_000 }, { k: 0.5, now: nowT });
+      return h.startsWith('<div class="gw"') && !/undefined|NaN/.test(h);
+    }));
+  const brightBlue = (hex) => { const n = parseInt(hex.slice(1), 16); return (n & 255) > 200 && (n >> 16) < 110 && ((n >> 8) & 255) < 170; };
+  const goalColors = [...GR.GOAL_PRESETS, dDef].flatMap((p) => GR.normalizeGoalDesign(p).objects.flatMap((o) => Object.values(o).filter((v) => typeof v === 'string' && /^#[0-9a-f]{6}$/.test(v))));
+  ok('сборы: в дефолте и пресетах нет ярко-синего (правило хозяйки)', goalColors.length > 50 && !goalColors.some(brightBlue) && brightBlue('#3b82f6'));
+  const mine = GR.normalizeGoalDesign({ milestones: [{ amount: 300, label: 'пицца' }], celebrate: false });
+  const ringP = GR.GOAL_PRESETS.find((p) => p.id === 'ring');
+  const ringD = GR.applyGoalPreset(mine, ringP);
+  ok('сборы: пресет заменяет зону и объекты, а вехи и празднование остаются свои; сам пресет не мутирует',
+    ringD.w === 260 && byType(ringD, 'indicator').kind === 'circle' && ringD.milestones[0].label === 'пицца' && ringD.celebrate === false
+    && ringP.objects.find((o) => o.type === 'indicator').kind === 'circle' && !('milestones' in ringP));
+
+  // ---- серверная логика: окно цели, донат, вехи, история ----
+  const ms = [{ amount: 1000, label: 'a' }, { amount: 5000, label: 'b' }, { amount: 10000, label: 'равна цели' }];
+  ok('сборы: пересечение вех — только перешагнутые ростом; веха = цели считается целью; падение/стояние — ничего; функция одна с виджетом',
+    JSON.stringify(G.milestonesCrossed(900, 5200, ms, 10000).map((c) => [c.kind, c.amount])) === JSON.stringify([['milestone', 1000], ['milestone', 5000]])
+    && JSON.stringify(G.milestonesCrossed(9000, 10000, ms, 10000).map((c) => c.kind)) === JSON.stringify(['goal'])
+    && G.milestonesCrossed(10000, 12000, ms, 10000).length === 0 && G.milestonesCrossed(5200, 900, ms, 10000).length === 0
+    && G.milestonesCrossed(1000, 1500, ms, 10000).length === 0 && G.milestonesCrossed === GR.goalMilestonesCrossed);
+  ok('сборы: окно цели — донат принимается, только если запущена и сейчас внутри startAt…endAt',
+    G.goalAcceptsAt({ active: true }, nowT) && !G.goalAcceptsAt({ active: false }, nowT) && !G.goalAcceptsAt(null, nowT)
+    && !G.goalAcceptsAt({ active: true, startAt: nowT + 1 }, nowT) && G.goalAcceptsAt({ active: true, startAt: nowT }, nowT)
+    && !G.goalAcceptsAt({ active: true, endAt: nowT }, nowT) && G.goalAcceptsAt({ active: true, endAt: nowT + 1 }, nowT));
+  const hg = { collected: 0, target: 100, active: true, history: [] };
+  for (let i = 0; i < 250; i++) G.applyDonationToGoal(hg, { amount: 1, user: `u${i}`, at: nowT + i });
+  ok('сборы: донат в цель — сумма растёт, история с источником и ником, потолок истории 200 (старые срезаются); ноль/минус/незапущенная — мимо',
+    hg.collected === 250 && hg.history.length === G.GOAL_HISTORY_MAX && G.GOAL_HISTORY_MAX === 200
+    && hg.history[0].user === 'u50' && hg.history.at(-1).source === 'donation'
+    && G.applyDonationToGoal(hg, { amount: 0 }) === null && G.applyDonationToGoal(hg, { amount: -5 }) === null
+    && G.applyDonationToGoal({ ...hg, active: false }, { amount: 5 }) === null);
+  const negG = { collected: 100, history: [] };
+  const rNeg = G.applyGoalDelta(negG, -500, { source: 'manual', at: 1 });
+  ok('сборы: ручное списание не уводит ниже нуля, в историю — реальная дельта',
+    negG.collected === 0 && rNeg.delta === -100 && negG.history[0].delta === -100 && negG.history[0].source === 'manual');
+  ok('сборы: поля цели — название обязательно, сумма > 0 и не выше потолка, конец позже начала',
+    Boolean(G.sanitizeGoalFields({ title: ' ', target: 5 }).error) && Boolean(G.sanitizeGoalFields({ title: 'x', target: 0 }).error)
+    && Boolean(G.sanitizeGoalFields({ title: 'x', target: 1e12 }).error)
+    && Boolean(G.sanitizeGoalFields({ title: 'x', target: 5, startAt: 10, endAt: 5 }).error)
+    && JSON.stringify(G.sanitizeGoalFields({ title: '  Новый   микрофон ', target: '1500.5', startAt: '', endAt: null }).fields)
+      === JSON.stringify({ title: 'Новый микрофон', target: 1500.5, startAt: null, endAt: null }));
+  ok('сборы: шаблон чата — {title}/{collected}/{target}, суммы обычными пробелами',
+    G.renderGoalChat('{title}: {collected}/{target}', { title: 'Стул', collected: 12000, target: 10000 }) === 'Стул: 12 000/10 000'
+    && G.renderGoalChat('', { title: 'x', collected: 1, target: 1 }).startsWith('🎯 Сбор «x» закрыт'));
+
+  // ---- менеджер целей: выключено = ноль эффекта, включено = в цель по умолчанию ----
+  const pushesG = [];
+  const saidG = [];
+  let savesG = 0;
+  let nowG = nowT;
+  const stG = { donationGoals: { enabled: false, chatOnReach: true, chatTemplate: '🎯 {title}: {collected}/{target}', design: { milestones: [{ amount: 500, label: 'полпути' }] } } };
+  const gm = new G.GoalsManager({ settings: stG, say: async (t) => { saidG.push(t); }, now: () => nowG, push: (p) => pushesG.push(p) });
+  gm.setStoreSave(() => { savesG++; });
+  const g1 = gm.create({ title: 'Микрофон', target: 1000 });
+  const g2 = gm.create({ title: 'Стул', target: 300 });
+  ok('сборы: первая цель сама становится целью по умолчанию, новые не запущены; изменение — сохранение + пуш kind goal (без истории)',
+    gm._state.defaultGoalId === g1.id && g1.active === false && g2.active === false && savesG === 2
+    && pushesG.at(-1).kind === 'goal' && pushesG.at(-1).goals.length === 2 && !('history' in pushesG.at(-1).goals[0])
+    && pushesG.at(-1).enabled === false && pushesG.at(-1).design.v === 2);
+  gm.start(g1.id);
+  const sv0 = savesG;
+  const pu0 = pushesG.length;
+  ok('сборы: выключены — донат не трогает цели: ни суммы, ни записи на диск, ни пуша (поведение как до фичи)',
+    g1.active === true && g1.startAt === nowT && gm.onDonation({ amount: 700, name: 'a' }) === null
+    && g1.collected === 0 && savesG === sv0 && pushesG.length === pu0);
+  stG.donationGoals.enabled = true;
+  const r1 = gm.onDonation({ amount: 600, name: 'Вася' });
+  ok('сборы: включены — донат идёт в цель по умолчанию (другие не трогает), веха «полпути» празднуется в пуше',
+    r1?.delta === 600 && g1.collected === 600 && g2.collected === 0 && g1.history.at(-1).user === 'Вася'
+    && pushesG.at(-1).celebrate?.[0]?.kind === 'milestone' && pushesG.at(-1).celebrate[0].label === 'полпути'
+    && pushesG.at(-1).goalId === g1.id && saidG.length === 0);
+  gm.onDonation({ amount: 500, name: 'Петя' });
+  await new Promise((r) => setImmediate(r));
+  ok('сборы: донат закрыл цель — праздник «goal» и строка в чат по шаблону',
+    g1.collected === 1100 && pushesG.at(-1).celebrate.some((c) => c.kind === 'goal') && saidG.length === 1 && saidG[0] === '🎯 Микрофон: 1 100/1 000');
+  stG.donationGoals.chatOnReach = false;
+  gm.adjust(g1.id, -1100);
+  stG.donationGoals.chatOnReach = true;
+  gm.adjust(g1.id, 1500);
+  await new Promise((r) => setImmediate(r));
+  ok('сборы: ручная правка празднует, но в чат не пишет; в истории — «вручную»',
+    g1.collected === 1500 && saidG.length === 1 && g1.history.at(-1).source === 'manual' && g1.history.at(-1).delta === 1500
+    && pushesG.at(-1).celebrate?.some((c) => c.kind === 'goal'));
+  gm.update(g1.id, { title: 'Микрофон', target: 1000, startAt: null, endAt: nowT + 60_000 });
+  nowG = nowT + 61_000;
+  ok('сборы: после даты конца донаты в цель не идут', gm.onDonation({ amount: 50 }) === null && g1.collected === 1500);
+  gm.stop(g1.id);
+  gm.setDefault(g2.id);
+  gm.start(g2.id);
+  gm.onDonation({ amount: 10, name: 'x' });
+  ok('сборы: ■ закончить — active выкл + отметка завершения; смена цели по умолчанию — донат идёт в новую',
+    g1.active === false && g1.endedAt === nowG && g2.collected === 10 && g1.collected === 1500);
+  gm.setCollected(g2.id, 250);
+  let errG = null;
+  try { gm.adjust('нет-такой', 5); } catch (e) { errG = e; }
+  ok('сборы: «выставить» ставит ровно сумму (разница — ручной записью); ошибки панели — status 400 с человеческим текстом',
+    g2.collected === 250 && g2.history.at(-1).delta === 240 && errG?.status === 400 && /Нет такой цели/.test(errG.message)
+    && (() => { try { gm.adjust(g2.id, 0); return false; } catch (e) { return e.status === 400; } })()
+    && (() => { try { gm.create({ title: '', target: 5 }); return false; } catch (e) { return e.status === 400 && /название/.test(e.message); } })());
+  gm.remove(g2.id);
+  ok('сборы: удалили цель по умолчанию — честно «не выбрана», донат никуда не идёт',
+    gm._state.defaultGoalId === null && gm.onDonation({ amount: 5 }) === null && gm.list().length === 1);
+  const storedG = JSON.parse(JSON.stringify(gm._store()));
+  const gm2 = new G.GoalsManager({ settings: stG, push: () => {} });
+  gm2._load(storedG);
+  const gmBad = new G.GoalsManager({ settings: stG, push: () => {} });
+  gmBad._load({ defaultGoalId: 'нет', goals: [null, { title: 'без id' }, storedG.goals[0]] });
+  ok('сборы: состояние переживает рестарт (data/goals.json): цели, история, сумма; битые записи и чужой defaultGoalId отброшены',
+    gm2.list().length === 1 && gm2.get(g1.id).collected === 1500 && gm2.get(g1.id).history.length === g1.history.length
+    && gmBad.list().length === 1 && gmBad._state.defaultGoalId === null);
+
+  // ---- донат через DonaTimer (как в index.js): дедуп и валюта — общие с таймером ----
+  const stI = { donaTimer: { enabled: false }, donations: {}, donationGoals: { enabled: true } };
+  const dtI = new DonaTimer({ settings: stI, logs: null });
+  const gmI = new G.GoalsManager({ settings: stI, push: () => {} });
+  const gI = gmI.create({ title: 'И', target: 10000 });
+  gmI.start(gI.id);
+  dtI.onDonation = (d) => { try { gmI.onDonation(d); } catch { /* как в index.js */ } };
+  const dupD = { id: donationKey('da', 777), amount: 1, currency: 'USD', name: 'x', source: 'da' };
+  dtI.addDonation(dupD);
+  dtI.addDonation(dupD);
+  dtI.handleWebhook({ source: 'da', rawBody: '{}', signature: 'bad' });
+  ok('сборы: донат через DonaTimer.addDonation — дубль не считается дважды, валюта приведена курсом таймера (toRub)',
+    gI.collected === toRub(1, 'USD') && gI.history.length === 1 && gI.history[0].source === 'donation');
+
+  // ---- настройки: merge-слой и дефолты ----
+  const curG = { enabled: false, chatTemplate: 'старый', design: {}, чужой: 42 };
+  mergeDonationGoals(curG, { chatOnReach: 1 });
+  const thinOk = curG.chatTemplate === 'старый' && curG.enabled === false && curG.чужой === 42 && curG.chatOnReach === true && JSON.stringify(curG.design) === '{}';
+  mergeDonationGoals(curG, { design: { w: 800 } });
+  mergeDonationGoals(curG, { design: { milestones: [{ amount: 10 }] }, chatTemplate: `а\nб${'я'.repeat(300)}` });
+  ok('сборы: merge — тонкий патч не трогает соседей и незнакомые ключи; design мержится по полям (w пережил патч вех) и проходит нормализацию; шаблон в одну строку ≤200',
+    thinOk && curG.design.w === 800 && curG.design.h === 140 && curG.design.milestones.length === 1 && curG.design.objects.length === 6
+    && curG.чужой === 42 && curG.chatTemplate.startsWith('а б') && curG.chatTemplate.length === 200);
+  const freshG = loadSettings().donationGoals;
+  ok('сборы: из коробки выключены (enabled:false), строка в чат выключена, дизайн пустой = стартовая раскладка',
+    freshG.enabled === false && freshG.chatOnReach === false && typeof freshG.chatTemplate === 'string' && JSON.stringify(freshG.design) === '{}');
+
+  // ---- проводка: index.js / server.js / страница /goal / overlay / панель ----
+  const idxG = fs.readFileSync(new URL('../src/index.js', import.meta.url), 'utf8');
+  ok('сборы: проводка index.js — тот же хвост onDonation, что у алертов (после дедупа), прогресс в data/goals.json, PUT donationGoals через merge-слой с пушем, экшены goal-*',
+    idxG.includes('try { goals.onDonation(d); }') && idxG.includes('goals.setStoreSave(() => saveJson(GOALS_FILE, goals._store()));')
+    && idxG.includes('mergeDonationGoals(settings.donationGoals ??= { enabled: false }, patch.donationGoals);')
+    && ['goal-save', 'goal-delete', 'goal-start', 'goal-stop', 'goal-default', 'goal-adjust', 'goal-set', 'goal-test'].every((a) => idxG.includes(`case '${a}':`)));
+  const { createHttpServer } = await import('../src/server.js');
+  const httpG = (await import('node:http')).default;
+  const srvG = createHttpServer({ app: { port: 0, goals: gm2 } });
+  await step('сборы: http listen', new Promise((r) => srvG.listen(0, '127.0.0.1', r)));
+  const portG = srvG.address().port;
+  const getG = (p) => new Promise((resolve, reject) => {
+    httpG.get({ host: '127.0.0.1', port: portG, path: p }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => resolve({ status: res.statusCode, type: String(res.headers['content-type'] ?? ''), body: Buffer.concat(chunks).toString('utf8') }));
+    }).on('error', reject);
+  });
+  const pGoal = await step('сборы: GET /goal', getG('/goal'));
+  const pRender = await step('сборы: GET /goal-render.js', getG('/goal-render.js'));
+  const pWidget = await step('сборы: GET /api/goal/widget', getG('/api/goal/widget'));
+  const pPanel = await step('сборы: GET /api/goals', getG('/api/goals'));
+  srvG.close();
+  const wJ = JSON.parse(pWidget.body);
+  const pJ = JSON.parse(pPanel.body);
+  ok('сборы: /goal — своя страница (goal.html), /goal-render.js — JS-модуль; /api/goal/widget без истории, /api/goals — с историей и настройками чата',
+    pGoal.status === 200 && pGoal.type.startsWith('text/html') && pGoal.body.includes("from '/goal-render.js'")
+    && pRender.status === 200 && pRender.type.startsWith('text/javascript') && pRender.body.includes('export function goalSceneHtml')
+    && wJ.goals.length === 1 && !('history' in wJ.goals[0]) && wJ.design.v === 2
+    && pJ.goals[0].history.length > 0 && typeof pJ.chatTemplate === 'string');
+  const goalHtml = pGoal.body;
+  ok('сборы: страница /goal — живёт SSE kind goal с реконнектом (новый EventSource на попытку), сверяется с /api/goal/widget, ?id= и ?demo=1, выключено/нет цели — пусто',
+    goalHtml.includes("if (ev.kind === 'goal') apply(ev, ev);") && goalHtml.includes("es = new EventSource('/overlay/feed');")
+    && goalHtml.includes("fetch('/api/goal/widget')") && goalHtml.includes("params.get('id')") && goalHtml.includes("params.get('demo') === '1'")
+    && goalHtml.includes("if (!st || st.enabled !== true) return null;") && goalHtml.includes('goalCelebrate('));
+  const ovG = fs.readFileSync(new URL('../src/public/overlay.html', import.meta.url), 'utf8');
+  ok('сборы: общий оверлей — рамка #ov-goal с /goal как у чата/плеера; /wod прячет её вместе с остальными',
+    ovG.includes("goal: 'ov-goal',") && ovG.includes("goal: '/goal' };") && ovG.includes('#ov-music, #ov-goal { display: none !important; }'));
+  const htmlP = fs.readFileSync(new URL('../src/public/index.html', import.meta.url), 'utf8');
+  const appP = fs.readFileSync(new URL('../src/public/app.js', import.meta.url), 'utf8');
+  ok('сборы: панель — подвкладка «🎯 Сборы» рядом с «💰 Донаты», ссылка /goal с копированием, редактор дизайна на EditorEngine, запросы через api() (CSRF-гард), галка «🎯 сбор» в виджетах оверлея',
+    htmlP.includes('<button class="subtab" data-subtab="events-donate">💰 Донаты</button>\n        <button class="subtab" data-subtab="events-goals">🎯 Сборы</button>')
+    && htmlP.includes('id="sub-events-goals"') && htmlP.includes('id="goal-embed-copy"') && htmlP.includes('id="gd-stage"')
+    && appP.includes("const gdEngine = EditorEngine.create({\n  stage: $('#gd-stage'),")
+    && appP.includes("await api(`/api/actions/${name}`, { method: 'POST', body: JSON.stringify(body) });")
+    && appP.includes("await putSettings({ donationGoals: { design: gdDraft() } });")
+    && !/fetch\([`'"]\/api\/(actions|goals)/.test(appP)
+    && appP.includes("{ id: 'goal', emoji: '🎯', label: 'сбор (цель донатов)' },"));
+  const reSt = /function goalStatusOf\(g, now\) \{[\s\S]*?\n\}/;
+  const reLine = /function goalStatusLine\(st, now\) \{[\s\S]*?\n\}/;
+  const goalStatusOf = reSt.test(appP) ? new Function(`return (${appP.match(reSt)[0]})`)() : null;
+  const goalStatusLine = goalStatusOf && reLine.test(appP) ? new Function('goalStatusOf', `return (${appP.match(reLine)[0]})`)(goalStatusOf) : null;
+  ok('сборы: панель честно говорит, куда идут донаты: выключено / цель не выбрана / цель не принимает (не запущена, запланирована, время вышло) / идут',
+    goalStatusLine !== null
+    && goalStatusLine({ enabled: false, goals: [] }, nowT).startsWith('⏸ Сборы выключены')
+    && goalStatusLine({ enabled: true, goals: [], defaultGoalId: null }, nowT).includes('не выбрана')
+    && goalStatusLine({ enabled: true, defaultGoalId: 'a', goals: [{ id: 'a', title: 'М', active: false }] }, nowT).includes('не запущена')
+    && goalStatusLine({ enabled: true, defaultGoalId: 'a', goals: [{ id: 'a', title: 'М', active: true, startAt: nowT + 5 }] }, nowT).includes('запланирована')
+    && goalStatusLine({ enabled: true, defaultGoalId: 'a', goals: [{ id: 'a', title: 'М', active: true, endAt: nowT }] }, nowT).includes('время вышло')
+    && goalStatusLine({ enabled: true, defaultGoalId: 'a', goals: [{ id: 'a', title: 'М', active: true }] }, nowT) === '✅ Донаты идут в «М».'
+    && goalStatusOf({ active: false, endedAt: 1 }, nowT) === '■ завершена');
 }
 
 // ---- selfcheck watchdog-а (№8): лёгкий — читаем свой исходник, 20 минут не ждём ----

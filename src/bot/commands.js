@@ -10,6 +10,7 @@ import { channelRewards, formatRewardsList, redeemBotPoints } from './botredeem.
 import { AGENT_DEFAULTS } from './agent.js';
 import { MODULE_WRITER_DEFAULTS } from './module-writer.js';
 import { ttsSileroDefaults } from './tts-silero.js';
+import { GOAL_CHAT_TEMPLATE_DEFAULT } from './goals.js';
 import {
   DEFAULT_CMD_PREFIX, CMD_PREFIX_MAX, prefixError, defaultCmdPrefix, cmdPrefixOf, cmdTriggerOf,
   triggerConflicts, stripCmdPrefix, normalizeTriggerText, collapseMessage, matchTrigger, triggerHead, splitNameArg,
@@ -1598,6 +1599,16 @@ export function loadSettings() {
       alerts: [],  // [{ id, name, enabled, match, layout, durationSec, fadeSec, chatEnabled, chatTemplate }]
       presets: [], // [{ id, name, layout }] — заготовки раскладок
       ...(stored.donateAlerts ?? {}),
+    },
+    // 🎯 сборы (События → подвкладка «🎯 Сборы»): из коробки выключены — донаты в цели
+    // не идут. Здесь только настройки и дизайн виджета /goal; сами цели и прогресс —
+    // в data/goals.json (GoalsManager). design {} = стартовая раскладка (normalizeGoalDesign)
+    donationGoals: {
+      enabled: false,
+      chatOnReach: false, // строка в чат, когда донат закрыл цель
+      chatTemplate: GOAL_CHAT_TEMPLATE_DEFAULT,
+      design: {},
+      ...(stored.donationGoals ?? {}),
     },
     // 💬 чат-виджет: сообщения чата поверх стрима (страница /chat; редактор: Оверлеи → Чат-виджет)
     chatWidget: {

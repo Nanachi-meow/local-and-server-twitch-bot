@@ -21,7 +21,9 @@ const STATIC = {
   '/dtimer': { file: 'overlay.html', type: 'text/html; charset=utf-8' }, // отдельная страница «только таймер донатона»
   '/wod': { file: 'overlay.html', type: 'text/html; charset=utf-8' }, // отдельная страница «только слово дня»
   '/chat': { file: 'chat.html', type: 'text/html; charset=utf-8' }, // отдельная страница «чат-виджет» (сообщения поверх стрима)
-  '/tts': { file: 'tts.html', type: 'text/html; charset=utf-8' }, // 🗣 отдельная страница «озвучка чата Silero» (только звук, своя аудиодорожка в OBS)
+  '/tts': { file: 'tts.html', type: 'text/html; charset=utf-8' },
+  '/goal': { file: 'goal.html', type: 'text/html; charset=utf-8' }, // 🎯 отдельная страница «сбор» (виджет цели донатов; она же рамка общего оверлея)
+  '/goal-render.js': { file: 'goal-render.js', type: 'text/javascript; charset=utf-8' }, // 🎯 общий рендер виджета цели (страница /goal + редактор панели) // 🗣 отдельная страница «озвучка чата Silero» (только звук, своя аудиодорожка в OBS)
   '/sr-player.js': { file: 'sr-player.js', type: 'text/javascript; charset=utf-8' }, // надпись «сейчас играет» в оверлее
   '/editor-engine.js': { file: 'editor-engine.js', type: 'text/javascript; charset=utf-8' }, // движок редакторов раскладки (как у плеера музыки)
 };
@@ -608,6 +610,16 @@ export function createHttpServer({ app }) {
         events: app.logs.events.since(eventsAfter).slice(-100),
         system: app.logs.system.since(systemAfter).slice(-100),
       });
+      return;
+    }
+
+    // ---------- 🎯 сборы: состояние для панели (с историей) и для виджета /goal (без) ----------
+    if (route === '/api/goals' && req.method === 'GET') {
+      sendJson(res, 200, app.goals.panelState());
+      return;
+    }
+    if (route === '/api/goal/widget' && req.method === 'GET') {
+      sendJson(res, 200, app.goals.widgetState());
       return;
     }
 

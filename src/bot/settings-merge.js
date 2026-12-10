@@ -23,6 +23,7 @@ import { sanitizeChannel, sanitizePrivacy, sanitizeIntervalHours, sanitizeDailyH
 import { normalizeTheme } from './chatwidget.js';
 import { normalizeVoiceList, normalizeVoiceName, normalizeTextList, normalizeTargetBot } from './tts-silero.js';
 import { prefixError, triggerConflicts, defaultCmdPrefix } from './cmd-prefix.js';
+import { normalizeGoalDesign } from '../public/goal-render.js';
 
 const num = (v, min, max, dflt) => {
   const n = Number(v);
@@ -131,7 +132,7 @@ export function mergeSongs(cur, a, ctx = {}, warnings = []) {
  * Канва: клампы 640×360…3840×2160. Координаты объектов — в px канвы, разумные
  * границы канвы +150 (чуть за краем — можно, чтобы виджет выглядывал).
  */
-export const OVERLAY_LAYOUT_WIDGETS = ['alerts', 'eventFeed', 'wheel', 'wod', 'donatimer', 'so', 'donateAlerts', 'nowPlaying', 'chat', 'music'];
+export const OVERLAY_LAYOUT_WIDGETS = ['alerts', 'eventFeed', 'wheel', 'wod', 'donatimer', 'so', 'donateAlerts', 'nowPlaying', 'chat', 'music', 'goal'];
 /** Внешние виджеты по ссылке (settings.overlayLayout.external): потолок штук и длины. */
 export const OVERLAY_EXTERNAL_MAX = 12;
 
@@ -182,6 +183,8 @@ export function overlayLayoutDefaults(wheelOverlay) {
       // по умолчанию НЕ на оверлее (галка в карточке); стартовый размер — свой, с отступом
       { id: 'chat', x: 1480, y: 260, w: 400, h: 600, z: 9, hidden: true },
       { id: 'music', x: 40, y: 640, w: 640, h: 360, z: 10, hidden: true },
+      // 🎯 сбор (страница /goal внутри оверлея) — как чат/плеер: по умолчанию НЕ на оверлее
+      { id: 'goal', x: 660, y: 20, w: 600, h: 140, z: 11, hidden: true },
     ],
   };
 }
@@ -416,6 +419,27 @@ export function mergeDonateAlerts(cur, a) {
   if (a.enabled !== undefined) cur.enabled = Boolean(a.enabled);
   if (Array.isArray(a.alerts)) cur.alerts = sanitizeAlertsList(a.alerts);
   if (Array.isArray(a.presets)) cur.presets = sanitizePresetsList(a.presets);
+}
+
+/**
+ * 🎯 сборы: тумблер, строка в чат на закрытие цели и дизайн виджета /goal.
+ * Дизайн — сцена объектов: патч design заменяет переданные поля (objects — целиком,
+ * редактор шлёт всю сцену), остальное (w/h/вехи/празднование) остаётся; итог проходит
+ * normalizeGoalDesign (клампы, один индикатор/текст каждого вида, мусор — в дефолты).
+ * Незнакомые ключи секции не трогаются. Сами цели/прогресс — в data/goals.json.
+ */
+export function mergeDonationGoals(cur, a) {
+  if (a.enabled !== undefined) cur.enabled = Boolean(a.enabled);
+  if (a.chatOnReach !== undefined) cur.chatOnReach = Boolean(a.chatOnReach);
+  if (a.chatTemplate !== undefined) cur.chatTemplate = String(a.chatTemplate ?? '').replace(/[\r\n]+/g, ' ').slice(0, 200);
+  if (a.design !== undefined && a.design !== null && typeof a.design === 'object') {
+    const prev = normalizeGoalDesign(cur.design);
+    const next = { ...prev };
+    for (const key of ['w', 'h', 'objects', 'milestones', 'celebrate']) {
+      if (a.design[key] !== undefined) next[key] = a.design[key];
+    }
+    cur.design = normalizeGoalDesign(next);
+  }
 }
 
 /** 📖 «Слово дня»: тумблер/угол/раскладка + игнор-листы. Была жива инлайном в
