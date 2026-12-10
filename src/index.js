@@ -218,6 +218,7 @@ const ttsSilero = new TtsSilero({
   },
 });
 ttsSilero.apply();
+overlay.listeners.add((ev) => { try { ttsSilero.speakAlert(ev); } catch {} }); // 🔊 «озвучивать алерты» — голосом Silero
 donateAlerts.tts = ttsSilero; // 💰 озвучка сообщения доната голосом Silero (опция алерта)
 
 // 🔌 локальные ядра прокси (sing-box / Xray): поднимаются по настройкам, трафик — только бота

@@ -3,8 +3,12 @@
 /** Шина алертов для оверлея (/overlay): SSE-подписчики получают всё через push(). */
 export const overlay = {
   clients: new Set(),
+  listeners: new Set(), // серверные подписчики (озвучка алертов Silero); ошибка слушателя не роняет шину
 
   push(payload) {
+    for (const fn of overlay.listeners) {
+      try { fn(payload); } catch { /* подписчик не мешает оверлею */ }
+    }
     if (!overlay.clients.size) return;
     const data = JSON.stringify({ id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, ts: Date.now(), ...payload });
     for (const res of overlay.clients) {

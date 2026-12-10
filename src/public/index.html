@@ -1026,29 +1026,9 @@
       </details>
       <div class="card">
         <h2>🔔 Всплывающие уведомления</h2>
-        <p class="hint">Настройка каждого алерта — в карточке события на вкладке «События» (текст плашки, медиа, звук, громкость, длительность, тест). Здесь — только глобальное: адрес оверлея, общий выключатель и озвучка.</p>
+        <p class="hint">Настройка каждого алерта — в карточке события на вкладке «События» (текст плашки, медиа, звук, громкость, длительность, тест). Здесь — только глобальное: адрес оверлея и общий выключатель. Озвучка алертов — голосом Silero, в Настройки → 🗣 TTS.</p>
       </div>
-      <div class="card">
-        <h2>🔊 Озвучка алертов (голос браузера)</h2>
-        <p class="hint">Оверлей произносит текст каждого показанного алерта (фоллоу/саб/…/мем/колесо) встроенным голосом браузера — Web Speech API, ничего не скачивается. Список голосов берётся из браузера, где открыта эта панель; в оверлее голос подбирается по имени, а если его там нет — первый русский. Несколько алертов озвучиваются по очереди, не перебивая друг друга. Выключить озвучку на конкретной странице: добавь к адресу оверлея <code>?tts=0</code>.</p>
-        <div class="evcard">
-          <label><input type="checkbox" id="tts-enabled" /> озвучивать алерты</label>
-          <div class="row">
-            <span class="hint">скорость (0.5–2)</span>
-            <input id="tts-rate" type="number" min="0.5" max="2" step="0.1" value="1" style="width:90px" />
-            <span class="hint">громкость (0–1)</span>
-            <input id="tts-volume" type="number" min="0" max="1" step="0.1" value="1" style="width:90px" />
-          </div>
-          <label>голос</label>
-          <select id="tts-voice"></select>
-          <div class="row">
-            <button class="act" id="tts-save">Сохранить</button>
-            <button class="act ghost" id="tts-test">Проверить голос</button>
-            <span class="hint" id="tts-hint"></span>
-          </div>
-        </div>
-      </div>
-      <p class="hint">🗣 Озвучка чата голосами Silero — <a href="#" class="goto-tab" data-tab="settings" data-subtab="settings-tts">настройки</a></p>
+      <p class="hint">🗣 Озвучка чата и алертов голосами Silero — <a href="#" class="goto-tab" data-tab="settings" data-subtab="settings-tts">настройки</a></p>
     </section>
 
     <!-- ============ МОДУЛИ ============ -->
@@ -1569,6 +1549,7 @@
               <label>источник <select id="tts-source" style="width:260px"><option value="chat">сообщения чата</option><option value="reward">только награду за баллы канала</option><option value="both">и чат, и награду</option></select></label>
               <label id="tts-reward-row">название награды <input id="tts-reward-name" maxlength="45" placeholder="Озвучить сообщение" style="width:220px" /> <span class="hint">— создай её в Twitch с полем «Требуется ввод текста»; не вышло озвучить — баллы вернутся</span></label>
               <label>команда для озвучки <input id="tts-trigger" maxlength="32" placeholder="например !tts" style="width:150px" /> <span class="hint">— пусто: читается весь чат; задана: только «!tts текст»</span></label>
+              <label><input type="checkbox" id="tts-read-alerts" /> озвучивать алерты <span class="hint">— фоллоу, сабы, рейды, мемы, колесо, награды: тот же текст, что на плашке, голосом по умолчанию</span></label>
               <label><input type="checkbox" id="tts-read-en" /> читать английский текст <span class="hint">— выключено: латиница вырезается из сообщения</span></label>
               <label><input type="checkbox" id="tts-ignore-cmd" /> не озвучивать команды (начинаются с <code>!</code> или <code>/</code>)</label>
             </details>
@@ -1599,10 +1580,9 @@
 
             <details class="tts-group">
               <summary class="tts-group-title">⚙️ Синтезатор</summary>
-              <label>кто озвучивает <select id="tts-engine">
-                <option value="silero">🗣 Silero (бот в Telegram)</option>
-                <option value="vtspog">🐸 VTS P.O.G. (программа на этом ПК)</option>
-                <option value="silero_pog">🗣→🐸 голос Silero, играет VTS P.O.G.</option>
+              <label>где играет голос <select id="tts-engine">
+                <option value="silero">🗣 страница /tts (OBS)</option>
+                <option value="silero_pog">🐸 VTS P.O.G. (рот модели)</option>
               </select></label>
               <div id="tts-silero-opts">
                 <label>бот-синтезатор в Telegram <input id="tts-target" maxlength="33" placeholder="silero_voice_bot" /></label>
@@ -1610,18 +1590,8 @@
                 <label>громкость на /tts, % <input type="number" id="tss-volume" min="0" max="100" style="width:80px" /></label>
               </div>
               <div id="tts-pog-opts" class="hidden">
-                <p class="hint" id="tts-pog-hint-text">Бот отбирает сообщения по настройкам выше и отдаёт текст в VTS P.O.G. — озвучивает он (своим движком, с движением рта модели). Telegram и GramJS не нужны; голоса Silero и <code>!voice</code> в этом режиме не работают. В P.O.G. должен быть включён TTS.</p>
-                <p class="hint hidden" id="tts-pog-hint-audio">Озвучивает Silero (голоса и <code>!voice</code> работают), а готовое аудио бот отдаёт в VTS P.O.G. — он играет его с движением рта модели. Перед первой озвучкой бот сам пишет Silero <code>/mp3</code> (P.O.G. не принимает ogg). Нужны и Telegram (шаги выше), и запущенный P.O.G.</p>
+                <p class="hint" id="tts-pog-hint-audio">Озвучивает Silero (голоса и <code>!voice</code> работают), а готовое аудио бот отдаёт в VTS P.O.G. — он играет его с движением рта модели. Перед первой озвучкой бот сам пишет Silero <code>/mp3</code> (P.O.G. не принимает ogg). Нужны и Telegram (шаги выше), и запущенный P.O.G.</p>
                 <label>адрес VTS P.O.G. <input id="tts-pog-url" maxlength="60" placeholder="http://127.0.0.1:3800" /></label>
-                <div id="tts-pog-voice-opts">
-                <label>движок <select id="tts-pog-tts">
-                  <option value="">как выбрано в P.O.G.</option>
-                  <option value="amazon">amazon</option><option value="tiktok">tiktok</option><option value="elevenlabs">elevenlabs</option>
-                  <option value="windows">windows</option><option value="monster">monster</option><option value="SE">SE</option>
-                  <option value="animalese">animalese</option><option value="SAM">SAM</option><option value="random">random</option>
-                </select></label>
-                <label>голос <span class="hint">— название из списка голосов движка в P.O.G.; пусто — по умолчанию</span> <input id="tts-pog-voice" maxlength="80" /></label>
-                </div>
               </div>
             </details>
 
