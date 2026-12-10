@@ -283,11 +283,30 @@
       <div id="sub-events-donate" class="hidden">
         <div class="card da-card">
           <h2>💰 Донаты: перехват и алерты</h2>
-          <p class="hint">Донат прилетает из любого источника (webhook, опрос 15 сек, вручную) → бот выбирает алерт по сумме и показывает его на оверлее, алерты играют по очереди. Правила сумм: <b>ровно</b> и <b>от–до</b> — точные, бьют приоритетом над <b>от</b>/<b>до</b>/<b>любая</b>; среди равноприоритетных подходящих — <b>случайный</b> выбор (рандомные алерты). Нет подходящего включённого алерта — тихо, таймер донатона работает как раньше. Дублирование в чат — галкой в редакторе алерта (сообщение бота на основном канале).</p>
+          <p class="hint">Донат прилетает из любого источника (webhook, опрос 15 сек, вручную) → бот выбирает алерт по сумме и показывает его на оверлее, алерты играют по очереди. Правила сумм: <b>ровно</b> и <b>от–до</b> — точные, бьют приоритетом над <b>от</b>/<b>до</b>/<b>любая</b>; среди равноприоритетных подходящих — <b>случайный</b> выбор по весу (<b>редко</b>/<b>средне</b>/<b>часто</b>, по умолчанию у всех «средне» — шансы равные). Вариант с условием <b>«случайно»</b> подходит под любую сумму и соревнуется с подошедшими по сумме своей частотой. Нет подходящего включённого алерта — тихо, таймер донатона работает как раньше. Дублирование в чат — галкой в редакторе алерта (вкладка «Дополнительно»).</p>
           <div class="addrow">
             <button class="act" id="da-new">＋ Новый алерт</button>
             <label class="hint" title="глобальный тумблер донат-алертов (галка в карточке «Виджеты на оверлее» — другое: только убирает виджет с общего оверлея); выкл — донаты проходят тихо, чат-дубли и таймер донатона живут"><input type="checkbox" id="da-enabled" /> показывать алерты на оверлее</label>
-            <label class="hint">сумма теста по умолчанию, ₽ <input type="number" id="da-test-amount" value="100" min="1" style="width:84px" /></label>
+            <label class="hint" title="тот же вариант не выпадет два доната подряд, если под сумму подходит ещё хоть один"><input type="checkbox" id="da-norepeat" /> не повторять подряд</label>
+          </div>
+          <div class="evcard">
+            <div class="addrow da-test-row">
+              <b class="hint">🧪 Тест:</b>
+              <label class="hint">ник <input type="text" id="da-test-name" maxlength="40" placeholder="ТестовыйЗритель" style="width:150px" /></label>
+              <label class="hint">сумма, ₽ <input type="number" id="da-test-amount" value="100" min="1" style="width:84px" /></label>
+              <label class="hint">сообщение <input type="text" id="da-test-msg" maxlength="300" placeholder="тестовый донат — проверка алерта" style="width:240px" /></label>
+              <button class="act ghost" id="da-test-random" title="выбор как у живого доната: сумма, веса, случайные варианты, «не повторять подряд»">🎲 Случайный как на стриме</button>
+            </div>
+            <p class="hint" id="da-prob-global"></p>
+          </div>
+          <div class="evcard">
+            <div class="addrow da-q-row">
+              <b class="hint">📼 Очередь на оверлее:</b>
+              <button class="act ghost" id="da-q-pause" title="текущий алерт доиграет, новые ждут (до 30), пока не нажмёшь «продолжить»">⏸ Пауза</button>
+              <button class="act ghost" id="da-q-skip" title="снять алерт, который играет сейчас">⏭ Пропустить текущий</button>
+              <button class="act ghost" id="da-q-replay" title="показать последний алерт ещё раз (без дубля в чат)">🔁 Повторить последний</button>
+              <span class="hint" id="da-q-status"></span>
+            </div>
           </div>
           <div id="da-list" class="da-list"></div>
           <h3>🗂 Заготовки</h3>
@@ -297,32 +316,100 @@
 
         <div class="card da-card hidden" id="da-editor-card">
           <h2 id="da-editor-title">✏️ Редактор алерта доната</h2>
-          <p class="hint">Сцена 1920×1080 как в оверлее. Тяни объекты, уголки — размеры, рамка и shift+клик — выделение, магниты подскажут. <b>ctrl+z/y</b> отмена/возврат, <b>ctrl+c/x/v</b> буфер, вставка картинки из системного буфера — просто ctrl+v. Аргументы текста: <code>{user}</code> — ник, <code>{amount}</code> — сумма ₽, <code>{message}</code> — сообщение доната.</p>
-          <div class="evcard">
+          <p class="hint">Вкладки ниже правят этот же алерт; сцена 1920×1080 под ними — свободная раскладка как в оверлее. Тяни объекты, уголки — размеры, рамка и shift+клик — выделение, магниты подскажут. <b>ctrl+z/y</b> отмена/возврат, <b>ctrl+c/x/v</b> буфер, вставка картинки из системного буфера — просто ctrl+v. Аргументы текста: <code>{username}</code> (он же <code>{user}</code>) — ник, <code>{amount}</code> — сумма ₽, <code>{message}</code> — сообщение доната.</p>
+          <div class="da-tabs" role="tablist">
+            <button class="da-tab active" data-datab="main">Основные</button>
+            <button class="da-tab" data-datab="view">Вид</button>
+            <button class="da-tab" data-datab="image">Изображение</button>
+            <button class="da-tab" data-datab="sound">Звук</button>
+            <button class="da-tab" data-datab="text">Текст</button>
+            <button class="da-tab" data-datab="anim">Анимация</button>
+            <button class="da-tab" data-datab="tts">Озвучка</button>
+            <button class="da-tab" data-datab="extra">Дополнительно</button>
+          </div>
+          <div class="evcard da-tabpane" data-datab="main">
             <div class="addrow">
               <label>имя <input type="text" id="da-name" maxlength="60" placeholder="например: крупный донат" style="width:180px" /></label>
-              <label>правило суммы
+              <label title="только для порядка в списке: алерты одной группы идут под общим заголовком">группа <input type="text" id="da-group" maxlength="40" list="da-group-list" placeholder="без группы" style="width:150px" /></label>
+              <datalist id="da-group-list"></datalist>
+              <label title="выключенный вариант не выпадает на донатах (тест «этого варианта» работает)"><input type="checkbox" id="da-on" /> включён</label>
+            </div>
+            <div class="addrow">
+              <label>условие
                 <select id="da-op">
                   <option value="any">любая сумма</option>
                   <option value="from">от N ₽ (сумма ≥ N)</option>
                   <option value="to">до N ₽ (сумма ≤ N)</option>
                   <option value="range">от и до (диапазон)</option>
                   <option value="eq">ровно N ₽ (равно)</option>
+                  <option value="random">случайно (с частотой)</option>
                 </select>
               </label>
               <span id="da-field-from" class="hidden hint"><label>от, ₽ <input type="number" id="da-from" min="0" step="0.01" style="width:90px" /></label></span>
               <span id="da-field-to" class="hidden hint"><label>до, ₽ <input type="number" id="da-to" min="0" step="0.01" style="width:90px" /></label></span>
               <span id="da-field-eq" class="hidden hint"><label>ровно, ₽ <input type="number" id="da-eq" min="0" step="0.01" style="width:90px" /></label></span>
+              <label class="hint" title="если под сумму подходят несколько вариантов одной точности — шанс пропорционален весу; у «случайного» — его частота"><span id="da-weight-label">вес среди совпавших</span>
+                <select id="da-weight">
+                  <option value="rare">редко (1)</option>
+                  <option value="mid">средне (3)</option>
+                  <option value="often">часто (6)</option>
+                  <option value="custom">число…</option>
+                </select>
+              </label>
+              <input type="number" id="da-weight-num" class="hidden" min="0.1" max="100" step="0.1" style="width:70px" title="вес 0.1–100" />
             </div>
             <div class="addrow">
-              <label class="hint">висит, сек <input type="number" id="da-duration" min="3" max="30" step="1" style="width:64px" /></label>
-              <label class="hint">появление/уход (fade), сек <input type="number" id="da-fade" min="0.1" max="5" step="0.1" style="width:64px" /></label>
+              <label class="hint">шансы при сумме, ₽ <input type="number" id="da-prob-amount" min="0" step="0.01" style="width:90px" /></label>
+              <span class="hint" id="da-prob"></span>
+            </div>
+            <div class="da-sliders">
+              <label class="hint">длительность алерта, сек <span class="da-slide"><input type="range" id="da-duration-r" min="3" max="30" step="1" /><input type="number" id="da-duration" min="3" max="30" step="1" style="width:64px" /></span></label>
+              <label class="hint">появление/уход (fade), сек <span class="da-slide"><input type="range" id="da-fade-r" min="0.1" max="5" step="0.1" /><input type="number" id="da-fade" min="0.1" max="5" step="0.1" style="width:64px" /></span></label>
+              <label class="hint" title="тексты (заголовок/сообщение) появляются через столько секунд после старта; картинка/видео — сразу">задержка текста, сек <span class="da-slide"><input type="range" id="da-tdelay-r" min="0" max="30" step="0.1" /><input type="number" id="da-tdelay" min="0" max="30" step="0.1" style="width:64px" /></span></label>
+              <label class="hint" title="сколько секунд тексты висят после появления; 0 — до конца алерта. Картинка/видео — всю длительность алерта">длительность текста, сек (0 — до конца) <span class="da-slide"><input type="range" id="da-tdur-r" min="0" max="30" step="0.1" /><input type="number" id="da-tdur" min="0" max="30" step="0.1" style="width:64px" /></span></label>
             </div>
           </div>
-          <div class="evcard">
-            <label><input type="checkbox" id="da-chat-on" /> дублировать в чат (сообщение бота на основном канале)</label>
-            <label>шаблон чата <input type="text" id="da-chat-template" class="wide" maxlength="200" placeholder="💸 {user} — {amount}₽" /></label>
-            <p class="hint">переменные шаблона: <code>{user}</code>, <code>{amount}</code>, <code>{message}</code>; пусто/выключено — в чат ничего не уходит</p>
+          <div class="evcard da-tabpane hidden" data-datab="view">
+            <p class="hint">Композиция раскладывает картинку/видео, заголовок, сообщение и подложку в рамке алерта (рамка — подложка, если она есть, иначе текущий контур объектов). Нет заголовка или сообщения — создадутся. Остальные объекты (звук, вторые картинки) не трогаются. Если двигаются уже расставленные объекты — спрошу; откатить — <b>ctrl+z</b>.</p>
+            <div class="da-layouts" id="da-layouts">
+              <button class="da-layout-card" data-kind="top" title="картинка сверху, текст снизу"><span class="da-lc da-lc-top"><i></i><b></b><s></s></span>картинка сверху,<br>текст снизу</button>
+              <button class="da-layout-card" data-kind="bottom" title="картинка снизу, текст сверху"><span class="da-lc da-lc-bottom"><i></i><b></b><s></s></span>картинка снизу,<br>текст сверху</button>
+              <button class="da-layout-card" data-kind="left" title="картинка слева, текст справа"><span class="da-lc da-lc-left"><i></i><b></b><s></s></span>картинка слева,<br>текст справа</button>
+              <button class="da-layout-card" data-kind="right" title="картинка справа, текст слева"><span class="da-lc da-lc-right"><i></i><b></b><s></s></span>картинка справа,<br>текст слева</button>
+              <button class="da-layout-card" data-kind="back" title="картинка фоном, текст поверх"><span class="da-lc da-lc-back"><i></i><b></b><s></s></span>картинка фоном,<br>текст поверх</button>
+            </div>
+          </div>
+          <div class="evcard da-tabpane hidden" data-datab="image" id="da-tab-image"></div>
+          <div class="evcard da-tabpane hidden" data-datab="sound" id="da-tab-sound"></div>
+          <div class="evcard da-tabpane hidden" data-datab="text" id="da-tab-text"></div>
+          <div class="evcard da-tabpane hidden" data-datab="anim" id="da-tab-anim"></div>
+          <div class="evcard da-tabpane hidden" data-datab="tts">
+            <label><input type="checkbox" id="da-tts-on" /> озвучить сообщение доната (после звука алерта; пока говорит — алерт держится, не дольше +60 сек)</label>
+            <div class="addrow">
+              <label>движок
+                <select id="da-tts-engine">
+                  <option value="browser">голос браузера (speechSynthesis в оверлее)</option>
+                  <option value="silero">Silero (через Telegram)</option>
+                </select>
+              </label>
+              <span class="hint" id="da-tts-status"></span>
+            </div>
+            <label>текст <input type="text" id="da-tts-tpl" class="wide" maxlength="200" placeholder="{username} пишет: {message}" /></label>
+            <p class="hint">Токены: <code>{username}</code>, <code>{amount}</code>, <code>{message}</code>. Шаблон с <code>{message}</code> при донате без сообщения — молчит.</p>
+            <div class="addrow">
+              <label>голос <select id="da-tts-voice" style="max-width:280px"></select></label>
+              <label class="hint" id="da-tts-rate-wrap">скорость <span class="da-slide"><input type="range" id="da-tts-rate-r" min="0.5" max="2" step="0.1" /><input type="number" id="da-tts-rate" min="0.5" max="2" step="0.1" style="width:60px" /></span></label>
+              <label class="hint">громкость, % <span class="da-slide"><input type="range" id="da-tts-vol-r" min="0" max="100" step="1" /><input type="number" id="da-tts-vol" min="0" max="100" step="1" style="width:60px" /></span></label>
+            </div>
+            <p class="hint" id="da-tts-hint"></p>
+          </div>
+          <div class="evcard da-tabpane hidden" data-datab="extra">
+            <div id="da-tab-extra"></div>
+            <div class="evcard">
+              <label><input type="checkbox" id="da-chat-on" /> дублировать в чат (сообщение бота на основном канале)</label>
+              <label>шаблон чата <input type="text" id="da-chat-template" class="wide" maxlength="200" placeholder="💸 {user} — {amount}₽" /></label>
+              <p class="hint">переменные шаблона: <code>{username}</code>/<code>{user}</code>, <code>{amount}</code>, <code>{message}</code>; пусто/выключено — в чат ничего не уходит</p>
+            </div>
           </div>
           <div class="rp-row da-toolbar">
             <button class="act ghost" id="da-add-text" title="текстовая плашка с токенами">📝 + текст</button>
@@ -332,7 +419,7 @@
             <button class="act ghost" id="da-add-sound" title="звук (mp3/ogg/wav)">🔊 + звук</button>
             <select id="da-import-elements" title="добавить все элементы другого алерта или заготовки в эту сцену"></select>
             <button class="act ghost" id="da-import-elements-btn" title="импортировать элементы выбранного алерта/заготовки">⇥ из…</button>
-            <button class="act ghost" id="da-test" title="показать алерт на оверлее с суммой из поля наверху">🧪 Тест</button>
+            <button class="act ghost" id="da-test" title="показать на оверлее именно этот вариант (ник/сумма/сообщение — из полей теста наверху); сначала сохрани">🧪 Тест этого варианта</button>
             <button class="act" id="da-save">💾 Сохранить</button>
             <button class="act ghost" id="da-close">✕ Закрыть</button>
           </div>
@@ -341,6 +428,7 @@
             <div class="chips" id="da-objects"></div>
             <div id="da-props"></div>
           </div>
+          <div id="da-styler" class="da-styler hidden"></div>
         </div>
 
         <div class="card da-card">

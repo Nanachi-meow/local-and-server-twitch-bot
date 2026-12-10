@@ -937,11 +937,14 @@ export class TtsSilero {
     this.enqueue(buildSileroRequest(voice, prepared));
   }
 
-  /** В очередь; переполнение — новое сообщение отбрасывается (старые уже ждут дольше). */
-  enqueue(request, { test = false } = {}) {
+  /** В очередь; переполнение — новое сообщение отбрасывается (старые уже ждут дольше).
+   *  onAudio({ id, url, volume }) — аудио отдаётся заказчику (озвучка доната играет
+   *  в своём алерте на /overlay), а НЕ событием kind:'tts' на /tts; onFail(текст) —
+   *  синтез не удался. Без хуков — прежний путь (страница /tts). */
+  enqueue(request, { test = false, onAudio = null, onFail = null } = {}) {
     if (!this.connected) return { ok: false, error: 'Telegram не подключён' };
     if (this.queue.length >= TTS_QUEUE_MAX) return { ok: false, error: 'Очередь озвучки переполнена' };
-    this.queue.push({ request, test });
+    this.queue.push({ request, test, onAudio, onFail });
     this._pump();
     return { ok: true, position: this.queue.length };
   }
@@ -968,6 +971,9 @@ export class TtsSilero {
             await this._synthesize(item);
           } catch (e) {
             this._result(false, humanizeTgError(e), item.test);
+          }
+          if (!item.delivered && typeof item.onFail === 'function') {
+            try { item.onFail(this.lastResult?.text || 'не озвучено'); } catch { /* хук заказчика не роняет очередь */ }
           }
         }
       } finally {
@@ -1016,7 +1022,8 @@ export class TtsSilero {
     }
   }
 
-  async _synthesize({ request, test }) {
+  async _synthesize(item) {
+    const { request, test } = item;
     if (!this.botId) await this._resolveBot();
     if (!this.botId) { this._result(false, this.lastError || 'Бот-синтезатор не найден', test); return; }
     const timeoutMs = Math.max(10, Math.min(180, Number(this.cfg.responseTimeoutSec) || 45)) * 1000;
@@ -1042,6 +1049,13 @@ export class TtsSilero {
     if (!ext) { this._result(false, 'ответ бота — не похожий на аудио файл', test); return; }
     const id = this.saveAudio(buf, ext);
     const volume = Math.max(0, Math.min(100, Number(this.cfg.volume ?? 70))) / 100;
+    if (typeof item.onAudio === 'function') {
+      item.delivered = true;
+      try { item.onAudio({ id, url: `/tts/audio/${id}`, volume }); } catch { /* хук заказчика не роняет очередь */ }
+      this._result(true, 'озвучено (донат)', test);
+      return;
+    }
+    item.delivered = true;
     this.overlay?.push?.({ kind: 'tts', url: `/tts/audio/${id}`, volume, test: test === true });
     this._result(true, test ? 'тест: аудио получено и отправлено на /tts' : 'озвучено', test);
   }

@@ -412,11 +412,13 @@ export function stripDaTokensForPanel(settings) {
   return { ...settings, donations: { ...settings.donations, da: safe } };
 }
 
-/** 💰 алерты донатов: тумблер виджета на /overlay + списки алертов и заготовок (частичный патч: без поля — не трогаем). */
+/** 💰 алерты донатов: тумблер виджета на /overlay + «не повторять подряд» + списки алертов
+ *  и заготовок (частичный патч: без поля — не трогаем). */
 export function mergeDonateAlerts(cur, a) {
   cur.alerts ??= [];
   cur.presets ??= [];
   if (a.enabled !== undefined) cur.enabled = Boolean(a.enabled);
+  if (a.noRepeat !== undefined) cur.noRepeat = a.noRepeat === true;
   if (Array.isArray(a.alerts)) cur.alerts = sanitizeAlertsList(a.alerts);
   if (Array.isArray(a.presets)) cur.presets = sanitizePresetsList(a.presets);
 }

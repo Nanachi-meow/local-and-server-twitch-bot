@@ -26,6 +26,7 @@ const STATIC = {
   '/goal-render.js': { file: 'goal-render.js', type: 'text/javascript; charset=utf-8' }, // 🎯 общий рендер виджета цели (страница /goal + редактор панели) // 🗣 отдельная страница «озвучка чата Silero» (только звук, своя аудиодорожка в OBS)
   '/sr-player.js': { file: 'sr-player.js', type: 'text/javascript; charset=utf-8' }, // надпись «сейчас играет» в оверлее
   '/editor-engine.js': { file: 'editor-engine.js', type: 'text/javascript; charset=utf-8' }, // движок редакторов раскладки (как у плеера музыки)
+  '/da-render.js': { file: 'da-render.js', type: 'text/javascript; charset=utf-8' }, // 💰 общая логика алертов донатов (оверлей + панель + сервер)
 };
 
 /** Папка кастомизируемого плеера музыки (страница /music) — см. player/README.md. */
@@ -864,6 +865,13 @@ export function createHttpServer({ app }) {
       } catch (e) {
         sendJson(res, 400, { error: app.humanizeError(e) });
       }
+      return;
+    }
+
+    // 💰 состояние очереди алертов донатов (пауза, есть ли что повторить): панель и
+    // оверлей (после переподключения узнаёт, стоит ли пауза). Только чтение
+    if (route === '/api/donatealerts/state' && req.method === 'GET') {
+      sendJson(res, 200, app.donateAlerts?.state?.() ?? { paused: false, hasLast: false });
       return;
     }
 
