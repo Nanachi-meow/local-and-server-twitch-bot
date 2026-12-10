@@ -155,6 +155,14 @@ export class EventProcessor {
         displayName: m?.chatter_user_name,
         text: m?.message?.text ?? '',
         badges: m?.badges ?? [],
+        messageId: m?.message_id ?? null, // для ответа реплаем (опция команды «↩ ответом на сообщение»)
+        // команда, отправленная ответом на чужое сообщение: автор того сообщения = цель
+        replyTo: m?.reply?.parent_user_login ? {
+          login: m.reply.parent_user_login,
+          name: m.reply.parent_user_name,
+          userId: m.reply.parent_user_id,
+          messageId: m.reply.parent_message_id,
+        } : null,
       });
     } catch (e) {
       this.logs.system.push({ level: 'error', message: `Ошибка обработки сообщения: ${e.message}` });

@@ -168,7 +168,7 @@ export class Helix {
   // ---------- chat ----------
 
   /** Отправка сообщения от имени бота. pin=true — закрепить на 20 минут (официальное поведение эндпоинта). */
-  sendMessage({ broadcasterId, senderId, text, pin = false }) {
+  sendMessage({ broadcasterId, senderId, text, pin = false, replyParentMessageId = null }) {
     return this._enqueue(async () => {
       const json = await this.call('POST', '/chat/messages', {
         body: {
@@ -176,6 +176,8 @@ export class Helix {
           sender_id: senderId,
           message: String(text).slice(0, 500),
           ...(pin ? { pin: true } : {}),
+          // ответ реплаем на сообщение (Helix Send Chat Message: reply_parent_message_id)
+          ...(replyParentMessageId ? { reply_parent_message_id: String(replyParentMessageId) } : {}),
         },
       });
       const row = json?.data?.[0];

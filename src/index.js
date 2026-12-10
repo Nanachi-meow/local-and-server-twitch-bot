@@ -4,7 +4,7 @@ import { AuthManager, SCOPES } from './twitch/auth.js';
 import { BroadcasterAuth, BROADCASTER_SCOPES } from './twitch/broadcaster-auth.js';
 import { Helix, HelixError, sanitizeChatColor } from './twitch/helix.js';
 import { EventSocket } from './twitch/eventsub.js';
-import { CommandEngine, LEVELS, loadSettings, mergeTts, mergeEventList } from './bot/commands.js';
+import { CommandEngine, isAccessRole, loadSettings, mergeTts, mergeEventList } from './bot/commands.js';
 import { EventProcessor } from './bot/events.js';
 import { TimerRunner } from './bot/timers.js';
 import { ModuleManager } from './bot/modules.js';
@@ -803,13 +803,13 @@ const app = {
           if (!known.has(key) || !cfg || typeof cfg !== 'object') continue;
           const next = { ...(settings.builtins.access[key] ?? {}) };
           if (cfg.level !== undefined) {
-            if (LEVELS[cfg.level] !== undefined) next.level = cfg.level;
+            if (isAccessRole(cfg.level)) next.level = cfg.level; // уровни + «фоловеры»
             else if (cfg.level === null || cfg.level === '') delete next.level;
           }
           if (Array.isArray(cfg.allow)) {
             next.allow = [...new Set(cfg.allow
               .map((r) => String(r).toLowerCase())
-              .filter((r) => LEVELS[r] !== undefined && r !== 'broadcaster'))]; // стример может всегда — в список не пишем
+              .filter((r) => isAccessRole(r) && r !== 'broadcaster'))]; // стример может всегда — в список не пишем
           }
           settings.builtins.access[key] = next;
         }

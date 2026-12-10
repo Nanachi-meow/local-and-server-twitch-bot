@@ -662,6 +662,7 @@ button.chip { font-family: inherit; cursor: pointer; }
 .ce-pv-title { color: var(--muted); font-size: 13px; }
 .ce-pv { word-break: break-word; }
 .ce-pv.bot b { color: var(--accent); }
+.ce-pv-re { color: var(--muted); font-size: 12px; border: 1px solid var(--line); border-radius: 999px; padding: 0 8px; }
 .ce-reroll { cursor: pointer; padding: 0 8px; }
 .ce-msgs:empty { display: none; }
 .ce-msgs { display: flex; flex-direction: column; gap: 4px; }

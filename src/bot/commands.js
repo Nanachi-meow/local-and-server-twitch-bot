@@ -12,12 +12,12 @@ import { MODULE_WRITER_DEFAULTS } from './module-writer.js';
 import { ttsSileroDefaults } from './tts-silero.js';
 import {
   DEFAULT_CMD_PREFIX, CMD_PREFIX_MAX, prefixError, defaultCmdPrefix, cmdPrefixOf, cmdTriggerOf,
-  triggerConflicts, stripCmdPrefix,
+  triggerConflicts, stripCmdPrefix, normalizeTriggerText, collapseMessage, matchTrigger, triggerHead, splitNameArg,
 } from './cmd-prefix.js';
 
 export {
   DEFAULT_CMD_PREFIX, CMD_PREFIX_MAX, prefixError, defaultCmdPrefix, cmdPrefixOf, cmdTriggerOf,
-  triggerConflicts, stripCmdPrefix,
+  triggerConflicts, stripCmdPrefix, normalizeTriggerText, collapseMessage, matchTrigger, triggerHead, splitNameArg,
 };
 
 export const LEVELS = { everyone: 0, sub: 1, vip: 2, mod: 3, broadcaster: 4 };
@@ -41,6 +41,52 @@ export const HIDDEN_BUILTINS = new Set(['ботбаллы']);
 export function botPointsOwner(login) {
   return String(login ?? '').trim().replace(/^@/, '').toLowerCase() === BOT_POINTS_OWNER;
 }
+
+/** Роль доступа «фоловеры»: по бейджам не видна — проверяется запросом к Twitch (см. isFollower). */
+export const FOLLOWER = 'follower';
+
+/** Допустимое значение уровня/роли доступа (уровни иерархии + «фоловеры»). */
+export function isAccessRole(r) {
+  return LEVELS[r] !== undefined || r === FOLLOWER;
+}
+
+/** Встроенные, у которых первый аргумент — ник: при ответе на сообщение без аргумента цель = автор. */
+export const TARGET_BUILTINS = new Set(['so', 'followage']);
+
+/** Данные ответа из EventSub (message.reply) → { login, name, userId, messageId } | null. */
+export function normalizeReplyTo(r) {
+  if (!r || typeof r !== 'object') return null;
+  const login = String(r.login ?? r.parent_user_login ?? '').trim().replace(/^@/, '').toLowerCase();
+  if (!login) return null;
+  return {
+    login,
+    name: String(r.name ?? r.parent_user_name ?? login).trim() || login,
+    userId: String(r.userId ?? r.parent_user_id ?? ''),
+    messageId: String(r.messageId ?? r.parent_message_id ?? ''),
+  };
+}
+
+/** Срезать «@автор » в начале ответа (Twitch добавляет его к тексту reply); регистр/логин/ник не важны. */
+export function stripReplyMention(collapsed, reply) {
+  const msg = String(collapsed ?? '');
+  if (!reply || !msg.startsWith('@')) return msg;
+  const sp = msg.indexOf(' ');
+  const first = (sp < 0 ? msg : msg.slice(0, sp)).slice(1).toLowerCase();
+  if (first !== reply.login && first !== String(reply.name).toLowerCase()) return msg;
+  return sp < 0 ? '' : msg.slice(sp + 1);
+}
+
+/** Цель команды: явный «@ник» > автор сообщения, на которое ответили > первый аргумент (старое поведение). */
+export function targetFromArgs(args = [], reply = null) {
+  const a0 = String(args[0] ?? '');
+  if (a0.startsWith('@') && a0.length > 1) return a0.slice(1);
+  if (reply?.login) return reply.name || reply.login;
+  return a0.replace(/^@/, '');
+}
+
+const FOLLOW_TTL_OK = 10 * 60_000; // фоловер — кешируем 10 минут
+const FOLLOW_TTL_NO = 60_000; // не фоловер / ошибка API — 60 секунд
+const FOLLOW_WARN_EVERY = 3_600_000; // предупреждение про сбой проверки — не чаще раза в час
 
 export function levelValue(level) {
   return LEVELS[level] ?? 0;
@@ -87,7 +133,9 @@ export class CommandEngine {
     this._dirty = false;
     this._moderatorsCache = new Map(); // broadcasterId → { at, list }: моды меняются редко, кеш 60с
     this._trigVer = 0; // версия списка кастомных (upsert/remove) — для кеша триггеров
-    this._trigIndex = null; // { px, ver, map: триггер → команда }
+    this._trigIndex = null; // { px, ver, len, heads: первое слово триггера → [команды, длинные первыми] }
+    this._followCache = new Map(); // `${broadcasterId}:${userId}` → { ok, until }
+    this._followWarnAt = 0;
   }
 
   // ---------------- префиксы и триггеры ----------------
@@ -112,28 +160,45 @@ export class CommandEngine {
     return cmdTriggerOf(cmd, this.px);
   }
 
-  /** Быстрый поиск ВКЛЮЧЁННОЙ кастомной команды по первому слову сообщения. Кеш: версия списка + общий префикс. */
-  findCustomByTrigger(token) {
+  /**
+   * Кастомная команда по началу (схлопнутого) сообщения: триггер может быть из нескольких слов
+   * («бот обнять», «!б у кто»). Индекс — по первому слову триггера, кандидаты от длинного к короткому:
+   * из подходящих побеждает самый длинный. Кеш: версия списка + общий префикс.
+   * {@return { cmd, rest } | null} rest — текст после триггера (аргументы).
+   */
+  matchCustom(collapsed, { includeDisabled = false } = {}) {
     const px = this.px;
     let idx = this._trigIndex;
     if (!idx || idx.px !== px || idx.ver !== this._trigVer || idx.len !== this.custom.length) {
-      const map = new Map();
+      const heads = new Map();
       for (const c of this.custom) {
+        if (!c.name) continue;
         const t = cmdTriggerOf(c, px);
-        if (c.name && !map.has(t)) map.set(t, c); // при дубле (старые данные) побеждает первая — как раньше find()
+        const h = triggerHead(t);
+        if (!heads.has(h)) heads.set(h, []);
+        heads.get(h).push({ t, c });
       }
-      idx = this._trigIndex = { px, ver: this._trigVer, len: this.custom.length, map };
+      // длинные первыми; при равной длине — порядок списка (как раньше find())
+      for (const list of heads.values()) list.sort((a, b) => b.t.length - a.t.length);
+      idx = this._trigIndex = { px, ver: this._trigVer, len: this.custom.length, heads };
     }
-    const c = idx.map.get(String(token ?? '').toLowerCase());
-    return c && c.enabled !== false ? c : null;
+    const msg = String(collapsed ?? '');
+    const sp = msg.indexOf(' ');
+    const head = (sp < 0 ? msg : msg.slice(0, sp)).toLowerCase();
+    for (const { t, c } of idx.heads.get(head) ?? []) {
+      if (!includeDisabled && c.enabled === false) continue;
+      const rest = matchTrigger(msg, t);
+      if (rest !== null) return { cmd: c, rest };
+    }
+    return null;
   }
 
   /** Кастомная команда по тому, как её назвали в чате: триггер, «!имя», «<префикс>имя» или просто имя. */
   resolveCustom(token) {
-    const t = String(token ?? '').trim().toLowerCase();
+    const t = collapseMessage(token).toLowerCase();
     if (!t) return null;
-    const byTrigger = this.custom.find((c) => cmdTriggerOf(c, this.px) === t);
-    if (byTrigger) return byTrigger;
+    const byTrigger = this.matchCustom(t, { includeDisabled: true });
+    if (byTrigger && byTrigger.rest === '') return byTrigger.cmd;
     const name = stripCmdPrefix(t, this.px);
     return this.custom.find((c) => c.name === name) ?? null;
   }
@@ -190,7 +255,7 @@ export class CommandEngine {
       mode,
       allow: [...new Set((Array.isArray(cmd?.allow) ? cmd.allow : [])
         .map((r) => String(r).toLowerCase())
-        .filter((r) => LEVELS[r] !== undefined && r !== 'broadcaster'))], // строгий набор ролей; пустой = старое правило «уровень и выше»
+        .filter((r) => isAccessRole(r) && r !== 'broadcaster'))], // строгий набор ролей; пустой = старое правило «уровень и выше»
       // ответ-одиночка (и заглушка для рандом-числа); старое РП-«действие» переезжает сюда
       response: String(cmd?.response || cmd?.action || '').trim().slice(0, 480),
       variants: (Array.isArray(cmd?.variants) ? cmd.variants : [])
@@ -209,12 +274,14 @@ export class CommandEngine {
         .slice(0, 20),
       chance,
       needsTarget: Boolean(cmd?.needsTarget),
-      level: LEVELS[cmd?.level] ? cmd.level : 'everyone',
+      level: (LEVELS[cmd?.level] || cmd?.level === FOLLOWER) ? cmd.level : 'everyone',
       cooldown: Math.max(0, Math.min(3600, Number(cmd?.cooldown) || 0)),
       enabled: cmd?.enabled !== false,
       count: Number(cmd?.count) || 0,
       // свой префикс: только если задан и годный; нет поля = общий префикс (старые команды не меняются)
       ...(typeof cmd?.prefix === 'string' && !prefixError(cmd.prefix) ? { prefix: cmd.prefix } : {}),
+      // ответ реплаем на сообщение зрителя: только если включён (нет поля = выкл, старые команды как были)
+      ...(cmd?.reply === true ? { reply: true } : {}),
     };
   }
 
@@ -259,12 +326,15 @@ export class CommandEngine {
       next = { ...this.custom[existing], ...value };
     } else next = { ...value };
     if (resetPrefix) delete next.prefix;
+    // reply: явное false/null в запросе выключает; поля нет — остаётся прежнее
+    if (Object.prototype.hasOwnProperty.call(cmd ?? {}, 'reply') && cmd.reply !== true) delete next.reply;
     // уникальность триггера: две кастомные не могут вызываться одним и тем же словом
     const px = this.px;
     const trigger = cmdTriggerOf(next, px);
     const clash = this.custom.find((c) => c.name !== next.name && cmdTriggerOf(c, px) === trigger);
     if (clash) throw new Error(`Триггер «${trigger}» уже занят командой «${clash.name}»`);
-    if (trigger.startsWith(px) && RESERVED.has(trigger.slice(px.length))) {
+    const pxN = normalizeTriggerText(px);
+    if (trigger.startsWith(pxN) && RESERVED.has(trigger.slice(pxN.length))) {
       throw new Error(`Триггер «${trigger}» занят встроенной командой`);
     }
     if (existing >= 0) this.custom[existing] = next;
@@ -296,11 +366,17 @@ export class CommandEngine {
     // критик: кулдаун-карта растёт вечно — подметаем протухшие (макс. кулдаун 3600с)
     const cut = Date.now() - 3_600_000;
     for (const [k, ts] of this._cool) if (ts < cut) this._cool.delete(k);
+    const now = Date.now();
+    for (const [k, v] of this._followCache) if (v.until < now) this._followCache.delete(k);
   }
 
-  /** Эффективный доступ команды: allow (набор ролей) сильнее level (иерархия).
-   *  Владелец канала может всё. Пустой allow = действует level. */
-  canUse(cmd, userRole, { builtinName = null } = {}) {
+  /**
+   * Решение по доступу без сети: true / false / 'follow' (нужна проверка фоллоу через Twitch).
+   * allow (набор ролей) сильнее level (иерархия). Владелец канала может всё. Пустой allow = действует level.
+   * «фоловеры» как уровень: между «все» и «сабы» — саб/вип/мод/стример проходят без проверки.
+   * «фоловеры» в наборе ролей: пускает любого, кто фолловит (в т.ч. с бейджами).
+   */
+  accessDecision(cmd, userRole, { builtinName = null } = {}) {
     if (userRole === 'broadcaster') return true;
     // скрытые: единственная проверка — гейт по нику, уже пройден в handleChatMessage
     if (builtinName && HIDDEN_BUILTINS.has(builtinName)) return true;
@@ -309,35 +385,93 @@ export class CommandEngine {
     if (builtinName) {
       const b = this.builtins[builtinName] ?? {};
       const ov = this.settings?.builtins?.access?.[builtinName] ?? {};
-      level = (LEVELS[ov.level] !== undefined && ov.level) ? ov.level : (b.level ?? 'everyone');
+      level = (isAccessRole(ov.level) && ov.level) ? ov.level : (b.level ?? 'everyone');
       allow = Array.isArray(ov.allow) ? ov.allow : null;
     } else {
       level = cmd?.level ?? 'everyone';
       allow = Array.isArray(cmd?.allow) ? cmd.allow : null;
     }
-    if (allow?.length) return allow.map(String).includes(userRole);
+    if (allow?.length) {
+      const set = allow.map(String);
+      if (set.includes(userRole)) return true;
+      return set.includes(FOLLOWER) ? 'follow' : false;
+    }
+    if (level === FOLLOWER) return userRole === 'everyone' ? 'follow' : true;
     return levelValue(userRole) >= levelValue(level);
+  }
+
+  /** Можно ли (boolean или Promise<boolean> — только когда нужна проверка фоллоу). */
+  canUse(cmd, userRole, opts = {}, session = null) {
+    const d = this.accessDecision(cmd, userRole, opts);
+    if (d !== 'follow') return d;
+    return this.isFollower(session?.broadcasterId ?? this.ctx.broadcasterId, session?.userId, session?.login);
+  }
+
+  /**
+   * Фолловит ли зритель канал: Helix GET /channels/followers (токен бота, скоуп moderator:read:followers;
+   * Twitch отдаёт это только модератору канала). Кеш: да — 10 мин, нет/ошибка — 60 с.
+   * Ошибка API → не пускаем + одно предупреждение в лог раз в час. Тест из панели (__panel__) в API не ходит.
+   */
+  async isFollower(broadcasterId, userId, login = '') {
+    if (login === '__panel__' || String(userId ?? '') === '0') return true;
+    if (!broadcasterId || !userId) return false;
+    if (String(broadcasterId) === String(userId)) return true;
+    const key = `${broadcasterId}:${userId}`;
+    const hit = this._followCache.get(key);
+    const now = Date.now();
+    if (hit && hit.until > now) return hit.ok;
+    let ok = false;
+    try {
+      ok = Boolean(await this.helix.getFollower({ broadcasterId, userId }));
+    } catch (e) {
+      ok = false;
+      if (now - this._followWarnAt > FOLLOW_WARN_EVERY) {
+        this._followWarnAt = now;
+        const hint = (e?.status === 401 || e?.status === 403)
+          ? 'бот должен быть модератором канала (/mod имя_бота), а вход бота — со скоупом moderator:read:followers (перезайди, если вход старый)'
+          : 'Twitch временно не ответил';
+        this.logs?.system?.push?.({
+          level: 'warn',
+          message: `Доступ «фоловеры»: не удалось проверить фоллоу — команда не пускает зрителя. ${hint} (${e?.message ?? 'ошибка'})`,
+        });
+      }
+    }
+    this._followCache.set(key, { ok, until: now + (ok ? FOLLOW_TTL_OK : FOLLOW_TTL_NO) });
+    return ok;
   }
 
   // ---------------- обработка сообщений чата ----------------
 
   /** Обработка сообщения чата. */
-  async handleChatMessage({ broadcasterId, userId, login, displayName, text, badges } = {}) {
+  async handleChatMessage({ broadcasterId, userId, login, displayName, text, badges, messageId = null, replyTo = null } = {}) {
     this.state.counters.messagesSeen = (this.state.counters.messagesSeen || 0) + 1;
-    const trimmed = String(text || '').trim();
+    // сообщение нормализуется: края обрезаны, серии пробелов → один пробел (регистр — у аргументов).
+    // Ответ (reply) на чужое сообщение: Twitch приклеивает в начало «@автор » — срезаем, иначе
+    // «!обнять», отправленное ответом, не совпало бы с триггером
+    const reply = normalizeReplyTo(replyTo);
+    const msg = stripReplyMention(collapseMessage(text), reply);
     const px = this.px;
-    // первое слово сообщения — триггер. Кастомные проверяются первыми (у каждой свой префикс),
+    const pxN = normalizeTriggerText(px);
+    // кастомные проверяются первыми (у каждой свой префикс, триггер может быть из нескольких слов),
     // встроенные и модульные — по общему префиксу. Быстрый выход для обычных сообщений:
-    // слово не триггер кастомной и не начинается с общего префикса → не команда
-    const parts = trimmed.split(/\s+/);
-    const token = (parts[0] || '').toLowerCase();
-    const custom = this.findCustomByTrigger(token);
-    if (!custom && !token.startsWith(px)) return false;
+    // первое слово не начало триггера кастомной и сообщение не начинается с общего префикса → не команда
+    const hit = this.matchCustom(msg);
+    const custom = hit?.cmd ?? null;
+    const startsPx = !custom && (pxN === '' || msg.slice(0, pxN.length).toLowerCase() === pxN);
+    if (!custom && !startsPx) return false;
     if (login === this.auth.tokens?.login) return false; // свои сообщения не обрабатываем
     const bId = broadcasterId ?? this.ctx.broadcasterId;
     const channelLogin = this.channels?.loginOf(bId) ?? this.ctx.channel;
-    const name = custom ? custom.name : token.slice(px.length);
-    const args = parts.slice(1);
+    let name;
+    let args;
+    if (custom) {
+      name = custom.name;
+      args = hit.rest ? hit.rest.split(' ') : [];
+    } else {
+      const parts = msg.slice(pxN.length).split(' ');
+      name = (parts[0] || '').toLowerCase();
+      args = parts.slice(1);
+    }
     if (!name) return false;
 
     // скрытая !ботбаллы: для всех, кроме хозяйки, команды не существует —
@@ -364,10 +498,13 @@ export class CommandEngine {
       login,
       displayName: displayName || login,
       level: userLevelName, // уровень вызвавшего — для субкоманд со своей проверкой прав (!цитата добавить, !ставка открыть)
+      messageId: messageId ? String(messageId) : null, // id сообщения зрителя — для ответа реплаем
+      replyTo: reply, // команда отправлена ответом на сообщение: { login, name, userId, messageId } | null
     };
-    if (!this.canUse(cmd, userLevelName, { builtinName: builtin ? lookup : null })) {
-      return false; // молча игнорируем тех, кому нельзя
-    }
+    // доступ: без сети в обычном случае; запрос к Twitch — только когда нужна проверка «фоловеры»
+    const access = this.accessDecision(cmd, userLevelName, { builtinName: builtin ? lookup : null });
+    if (access === false) return false; // молча игнорируем тех, кому нельзя
+    if (access === 'follow' && !(await this.isFollower(bId, userId, login))) return false;
 
     // кулдаун (кастомные и модульные команды)
     if ((custom || modCmd) && (cmd.cooldown ?? 0) > 0) {
@@ -409,10 +546,12 @@ export class CommandEngine {
 
       // условие активации: команда про второго пользователя — без @ник только подсказка
       const selfName = session.displayName || session.login;
-      const rawTarget = args[0] ? args[0].replace(/^@/, '') : '';
+      const sayOpts = custom?.reply ? { reply: true } : {}; // ↩ ответ реплаем на сообщение зрителя
+      // цель: явный @ник сильнее; иначе автор сообщения, на которое ответили; иначе первый аргумент (как раньше)
+      const rawTarget = targetFromArgs(args, reply);
       if (cmd.needsTarget && !rawTarget) {
         const how = custom ? this.triggerOf(custom) : `${px}${name}`;
-        await this.say(session, `укажи ник: ${how} @ник`);
+        await this.say(session, `укажи ник: ${how} @ник`, sayOpts);
         return true;
       }
 
@@ -439,10 +578,12 @@ export class CommandEngine {
       } else {
         text = cmd.response || '';
       }
-      await this.say(session, renderTemplate(text, vars));
+      await this.say(session, renderTemplate(text, vars), sayOpts);
     } else {
       try {
-        await builtin.run(session, args);
+        // встроенные с ником-целью (!so, !followage): ответ на сообщение без аргумента = цель — его автор
+        const runArgs = (reply && !args.length && TARGET_BUILTINS.has(lookup)) ? [`@${reply.login}`] : args;
+        await builtin.run(session, runArgs);
       } catch (e) {
         // упавшая встроенная команда раньше уходила молча в humanizeError — теперь ещё и в лог со стеком
         const argsLine = String(args.join(' ')).trim().slice(0, 80);
@@ -485,13 +626,15 @@ export class CommandEngine {
 
   // ---------------- отправка ----------------
 
-  async say(session, text, { pin = false } = {}) {
+  async say(session, text, { pin = false, reply = false } = {}) {
     if (!text || !session?.broadcasterId) return;
     await this.helix.sendMessage({
       broadcasterId: session.broadcasterId,
       senderId: this.auth.tokens?.userId,
       text,
       pin,
+      // реплай — только если есть id исходного сообщения (тест из панели шлёт обычным сообщением)
+      ...(reply && session.messageId ? { replyParentMessageId: session.messageId } : {}),
     });
   }
 
@@ -1066,9 +1209,10 @@ export class CommandEngine {
       addcmd: {
         level: 'mod', label: 'добавить: !addcmd !имя <ответ> (мод+)', desc: 'создать команду',
         async run(session, args) {
-          // имя: «!имя», «<общий префикс>имя» или просто «имя»; новая команда — с общим префиксом
-          const name = stripCmdPrefix(args[0] || '', engine.px);
-          const response = args.slice(1).join(' ').trim();
+          // имя: «!имя», «<общий префикс>имя» (префикс может быть с пробелами) или просто «имя»;
+          // новая команда — с общим префиксом
+          const { name, rest } = splitNameArg(args.join(' '), engine.px);
+          const response = rest.trim();
           if (!name || !response) { await engine.say(session, `Использование: ${engine.px}addcmd ${engine.px}имя <текст ответа>. Пример: ${engine.px}addcmd ${engine.px}соцсети Все ссылки в шапке!`); return; }
           try {
             const saved = engine.upsert({ name, response, level: 'everyone', cooldown: 5 });
@@ -1081,10 +1225,14 @@ export class CommandEngine {
       editcmd: {
         level: 'mod', label: 'изменить: !editcmd !имя <новый ответ> (мод+)', desc: 'изменить команду',
         async run(session, args) {
-          const name = (args[0] || '').toLowerCase();
-          const response = args.slice(1).join(' ').trim();
+          // команда — по её триггеру (может быть из нескольких слов) или по имени
+          const argText = args.join(' ');
+          const byTrig = engine.matchCustom(argText, { includeDisabled: true });
+          const split = splitNameArg(argText, engine.px);
+          const name = byTrig ? engine.triggerOf(byTrig.cmd) : split.name;
+          const response = (byTrig ? byTrig.rest : split.rest).trim();
           if (!name || !response) { await engine.say(session, `Использование: ${engine.px}editcmd ${engine.px}имя <новый текст ответа>`); return; }
-          const existing = engine.resolveCustom(name);
+          const existing = byTrig?.cmd ?? engine.resolveCustom(split.name);
           if (!existing) { await engine.say(session, `Команды ${name} нет — добавь сначала через ${engine.px}addcmd`); return; }
           try {
             const saved = engine.upsert({ ...existing, response });
@@ -1097,11 +1245,13 @@ export class CommandEngine {
       delcmd: {
         level: 'mod', label: 'удалить: !delcmd !имя (мод+)', desc: 'удалить команду',
         async run(session, args) {
-          const name = (args[0] || '').toLowerCase();
+          const argText = args.join(' ');
+          const name = argText.trim().toLowerCase();
           if (!name) { await engine.say(session, `Использование: ${engine.px}delcmd ${engine.px}имя`); return; }
           try {
-            const found = engine.resolveCustom(name);
-            engine.remove(found ? found.name : stripCmdPrefix(name, engine.px));
+            const byTrig = engine.matchCustom(argText, { includeDisabled: true });
+            const found = byTrig?.cmd ?? engine.resolveCustom(name) ?? engine.resolveCustom(splitNameArg(argText, engine.px).name);
+            engine.remove(found ? found.name : splitNameArg(argText, engine.px).name);
             await engine.say(session, `Команда ${name} удалена 🗑`);
           } catch (e) {
             await engine.say(session, e.message);
@@ -1190,7 +1340,7 @@ export class CommandEngine {
       return {
         name: `!${name}`,
         trigger: `${px}${name}`,
-        level: (LEVELS[ov.level] !== undefined && ov.level) ? ov.level : b.level,
+        level: (isAccessRole(ov.level) && ov.level) ? ov.level : b.level,
         allow: Array.isArray(ov.allow) ? ov.allow : [],
         label: withPx(b.label),
         desc: withPx(b.desc || b.label),

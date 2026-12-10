@@ -364,17 +364,21 @@ ok('легаси random: стал variants', hornyCmd.mode === 'variants' && hor
     engine.handleChatMessage({ ...who, text });
   const modWho = { userId: '72', login: 'pxmod', displayName: 'PxMod', badges: [{ set_id: 'moderator' }] };
 
-  ok('префикс: валидация — 0–5 символов без пробелов, \'\' = без префикса, не-строка — ошибка',
-    prefixError('!') === null && prefixError('') === null && prefixError('!!!!!') === null && prefixError('?') === null
-    && prefixError('!!!!!!') !== null && prefixError('? ') !== null && prefixError('a\tb') !== null && prefixError(5) !== null && prefixError(null) !== null);
+  ok('префикс: валидация — 0–20 символов, пробел внутри/в конце можно, в начале/табы/переводы строк/только пробелы — нет',
+    prefixError('!') === null && prefixError('') === null && prefixError('!'.repeat(20)) === null && prefixError('?') === null
+    && prefixError('!б у') === null && prefixError('бот ') === null && prefixError('? ') === null
+    && prefixError('!'.repeat(21)) !== null && prefixError(' !') !== null && prefixError(' ') !== null && prefixError('   ') !== null
+    && prefixError('a\tb') !== null && prefixError('бот\n') !== null && prefixError(5) !== null && prefixError(null) !== null);
   ok('префикс: общий из настроек — нет секции/мусор → «!», \'\' и «?» принимаются',
     DEFAULT_CMD_PREFIX === '!' && defaultCmdPrefix({}) === '!' && defaultCmdPrefix(null) === '!'
     && defaultCmdPrefix({ commands: { defaultPrefix: '?' } }) === '?' && defaultCmdPrefix({ commands: { defaultPrefix: '' } }) === ''
-    && defaultCmdPrefix({ commands: { defaultPrefix: 'a b' } }) === '!' && defaultCmdPrefix({ commands: { defaultPrefix: 'слишком' } }) === '!');
+    && defaultCmdPrefix({ commands: { defaultPrefix: 'бот ' } }) === 'бот ' && defaultCmdPrefix({ commands: { defaultPrefix: ' a' } }) === '!'
+    && defaultCmdPrefix({ commands: { defaultPrefix: 'x'.repeat(21) } }) === '!');
   ok('префикс: триггер = свой префикс или общий + имя, в нижнем регистре',
     cmdTriggerOf({ name: 'кто' }, '!') === '!кто' && cmdTriggerOf({ name: 'кто', prefix: '?' }, '!') === '?кто'
     && cmdTriggerOf({ name: 'Кто', prefix: '' }, '!') === 'кто' && cmdTriggerOf({ name: 'кто', prefix: null }, '$') === '$кто'
-    && cmdTriggerOf({ name: 'кто', prefix: 'с пробелом' }, '!') === '!кто');
+    && cmdTriggerOf({ name: 'кто', prefix: ' мусор' }, '!') === '!кто'
+    && cmdTriggerOf({ name: 'Обнять', prefix: 'Бот  ' }, '!') === 'бот обнять' && cmdTriggerOf({ name: 'кто' }, '!б у') === '!б укто');
   ok('префикс: stripCmdPrefix для !addcmd — общий префикс, старый «!» и голое имя',
     stripCmdPrefix('?кто', '?') === 'кто' && stripCmdPrefix('!кто', '?') === 'кто' && stripCmdPrefix('кто', '?') === 'кто'
     && stripCmdPrefix('!кто', '!') === 'кто' && stripCmdPrefix('КТО', '') === 'кто');
@@ -389,7 +393,8 @@ ok('легаси random: стал variants', hornyCmd.mode === 'variants' && hor
   ok('префикс: normalizeCommand держит годный свой префикс и выкидывает мусорный',
     engine.normalizeCommand({ name: 'x', response: 'y', prefix: '?' }).prefix === '?'
     && engine.normalizeCommand({ name: 'x', response: 'y', prefix: '' }).prefix === ''
-    && !Object.hasOwn(engine.normalizeCommand({ name: 'x', response: 'y', prefix: 'a b' }), 'prefix'));
+    && engine.normalizeCommand({ name: 'x', response: 'y', prefix: 'бот ' }).prefix === 'бот '
+    && !Object.hasOwn(engine.normalizeCommand({ name: 'x', response: 'y', prefix: ' a' }), 'prefix'));
 
   engine.upsert({ name: 'кто', prefix: '?', response: '{user} спрашивает', cooldown: 0, level: 'everyone' });
   let n0 = sent.length;
@@ -423,8 +428,10 @@ ok('легаси random: стал variants', hornyCmd.mode === 'variants' && hor
   try { engine.upsert({ name: 'o', prefix: '!s', response: 'шатаут-подделка', level: 'everyone' }); } catch (e) { resErr = e.message; }
   ok('уникальность: триггер, совпавший со встроенной (!so), отклоняется', /встроенной/.test(resErr));
   let pxErr = '';
-  try { engine.upsert({ name: 'длинно', prefix: '!!!!!!', response: 'x', level: 'everyone' }); } catch (e) { pxErr = e.message; }
-  ok('невалидный префикс при сохранении — ошибка', /не длиннее 5/.test(pxErr));
+  try { engine.upsert({ name: 'длинно', prefix: '!'.repeat(21), response: 'x', level: 'everyone' }); } catch (e) { pxErr = e.message; }
+  let pxErr2 = '';
+  try { engine.upsert({ name: 'длинно', prefix: ' бот', response: 'x', level: 'everyone' }); } catch (e) { pxErr2 = e.message; }
+  ok('невалидный префикс при сохранении — ошибка (длина, пробел в начале)', /не длиннее 20/.test(pxErr) && /начинаться с пробела/.test(pxErr2));
 
   // правка без поля prefix (чат !editcmd, старые клиенты) — свой префикс остаётся; null — сброс на общий
   engine.upsert({ name: 'кто', response: '{user} снова спрашивает', cooldown: 0, level: 'everyone' });
@@ -489,8 +496,8 @@ ok('легаси random: стал variants', hornyCmd.mode === 'variants' && hor
   const wPx = [];
   mergeCommandsSettings(cmdCur, { defaultPrefix: '?' }, { custom: [] }, wPx);
   ok('settings.commands: годный префикс применяется', cmdCur.defaultPrefix === '?' && wPx.length === 0);
-  mergeCommandsSettings(cmdCur, { defaultPrefix: 'a b' }, { custom: [] }, wPx);
-  mergeCommandsSettings(cmdCur, { defaultPrefix: '123456' }, { custom: [] }, wPx);
+  mergeCommandsSettings(cmdCur, { defaultPrefix: ' a' }, { custom: [] }, wPx);
+  mergeCommandsSettings(cmdCur, { defaultPrefix: 'x'.repeat(21) }, { custom: [] }, wPx);
   ok('settings.commands: мусор не применяется, прежний остаётся, причина в warnings', cmdCur.defaultPrefix === '?' && wPx.length === 2);
   mergeCommandsSettings(cmdCur, { defaultPrefix: 'a' }, { custom: [{ name: 'b' }, { name: 'ab', prefix: '' }] }, wPx);
   ok('settings.commands: смена, при которой совпадут триггеры кастомных, отклоняется', cmdCur.defaultPrefix === '?' && /совпадут триггеры/.test(wPx.at(-1)));
@@ -506,6 +513,152 @@ ok('легаси random: стал variants', hornyCmd.mode === 'variants' && hor
     /text: cmdObj \? commands\.triggerOf\(cmdObj\)/.test(idxPx) && /mergeCommandsSettings\(settings\.commands/.test(idxPx));
   ok('проводка: GET /api/commands отдаёт defaultPrefix и reserved для живой проверки в панели',
     /defaultPrefix: app\.commands\.px/.test(srvPx) && /reserved: app\.commands\.reservedNames/.test(srvPx));
+
+  // ---- префиксы с пробелами: «бот обнять», «!б у»; самый длинный триггер побеждает ----
+  {
+    const { collapseMessage, matchTrigger, splitNameArg } = await import('../src/bot/commands.js');
+    ok('пробелы: collapseMessage/matchTrigger — схлопывание, регистр, граница слова',
+      collapseMessage('  бот   Обнять \t @маша ') === 'бот Обнять @маша'
+      && matchTrigger('Бот Обнять @маша', 'бот обнять') === '@маша' && matchTrigger('бот обнять', 'бот обнять') === ''
+      && matchTrigger('бот обнятьь', 'бот обнять') === null && matchTrigger('бо', 'бот обнять') === null);
+    ok('пробелы: splitNameArg понимает общий префикс со пробелом и старый «!»',
+      JSON.stringify(splitNameArg('бот новая текст ответа', 'бот ')) === JSON.stringify({ name: 'новая', rest: 'текст ответа' })
+      && splitNameArg('!новая т', 'бот ').name === 'новая' && splitNameArg('новая', 'бот ').rest === '');
+  }
+  engine.upsert({ name: 'тискать', prefix: 'бот ', response: '{user} тискает {target}', cooldown: 0, level: 'everyone' });
+  engine.upsert({ name: 'бот', prefix: '', response: 'я бот, {user}', cooldown: 0, level: 'everyone' });
+  engine.upsert({ name: 'кот', prefix: '!б у', response: 'мяу', cooldown: 0, level: 'everyone' });
+  ok('пробелы: триггер «бот тискать» (префикс «бот »)', engine.triggerOf(engine.custom.find((c) => c.name === 'тискать')) === 'бот тискать');
+  await say('  Бот    ТИСКАТЬ   @маша ');
+  ok('пробелы: «бот тискать @маша» срабатывает при лишних пробелах и регистре, аргументы — после триггера', sent.at(-1) === 'PxGuy тискает маша');
+  await say('бот привет');
+  ok('пробелы: короткий триггер «бот» ловит остальное', sent.at(-1) === 'я бот, PxGuy');
+  await say('бот тискать');
+  ok('пробелы: из подходящих («бот» и «бот тискать») побеждает самый длинный', sent.at(-1) === 'PxGuy тискает PxGuy');
+  n0 = sent.length;
+  ok('пробелы: «бот тискатьь» — не «бот тискать» (нужна граница слова), а «бот» с аргументом',
+    (await say('бот тискатьь')) === true && sent.at(-1) === 'я бот, PxGuy');
+  await say('!б укот');
+  ok('пробелы: префикс «!б у» — «!б укот» срабатывает', sent.at(-1) === 'мяу');
+  await say('!editcmd бот тискать {user} нежно тискает {target}', modWho);
+  ok('пробелы: !editcmd находит команду по триггеру из двух слов',
+    engine.custom.find((c) => c.name === 'тискать').response === '{user} нежно тискает {target}' && sent.at(-1) === 'Команда бот тискать обновлена ✅');
+  let dupSp = '';
+  try { engine.upsert({ name: 'тискать2', prefix: 'бот  ', response: 'x', level: 'everyone' }); engine.upsert({ name: 'тискать', prefix: 'Бот   ', response: 'y', level: 'everyone' }); } catch (e) { dupSp = e.message; }
+  ok('пробелы: уникальность — по нормализованному триггеру (лишние пробелы/регистр не обманут)',
+    engine.triggerOf(engine.custom.find((c) => c.name === 'тискать')) === 'бот тискать' && dupSp === '');
+  let dupSp2 = '';
+  try { engine.upsert({ name: 'ть', prefix: 'бот  тиска', response: 'x', level: 'everyone' }); } catch (e) { dupSp2 = e.message; }
+  ok('пробелы: «бот  тиска»+«ть» = «бот тискать» — занято', /уже занят командой «тискать»/.test(dupSp2));
+  engine.remove('тискать2');
+  engine.remove('бот');
+  settings.commands = { defaultPrefix: 'бот ' };
+  ok('общий «бот »: встроенная «бот uptime», а «!uptime» и «ботuptime» — нет',
+    (await say('бот uptime')) === true && (await say('!uptime')) === false && (await say('ботuptime')) === false);
+  await say('бот addcmd бот новая2 Привет от бота', modWho);
+  ok('общий «бот »: «бот addcmd бот новая2 …» создаёт команду с общим префиксом',
+    engine.custom.find((c) => c.name === 'новая2')?.response === 'Привет от бота' && sent.at(-1) === 'Команда бот новая2 добавлена ✅');
+  await say('бот delcmd бот новая2', modWho);
+  ok('общий «бот »: «бот delcmd бот новая2» удаляет по триггеру', !engine.custom.some((c) => c.name === 'новая2'));
+  delete settings.commands;
+  engine.remove('тискать');
+  engine.remove('кот');
+
+  // ---- доступ «фоловеры» ----
+  const realHelix = engine.helix;
+  let followCalls = 0;
+  let followMode = 'ok';
+  const sendCalls = [];
+  engine.helix = {
+    ...realHelix,
+    sendMessage: async (o) => { sendCalls.push(o); return realHelix.sendMessage(o); },
+    getFollower: async ({ userId }) => {
+      followCalls += 1;
+      if (followMode === 'fail') { const e = new Error('нет прав'); e.status = 403; throw e; }
+      return userId === '81' || userId === '87' ? { followed_at: '2024-01-01T00:00:00Z' } : null;
+    },
+  };
+  const viewer = (id, badges = []) => ({ userId: id, login: `v${id}`, displayName: `V${id}`, badges });
+  ok('фоловеры: уровень и роль сохраняются (normalizeCommand)',
+    engine.normalizeCommand({ name: 'x', response: 'y', level: 'follower', allow: ['follower', 'sub', 'мусор'] }).level === 'follower'
+    && JSON.stringify(engine.normalizeCommand({ name: 'x', response: 'y', allow: ['follower', 'sub', 'мусор'] }).allow) === '["follower","sub"]');
+  engine.upsert({ name: 'фолл', level: 'follower', response: 'для фоловеров', cooldown: 0 });
+  engine.upsert({ name: 'фолл2', allow: ['follower'], response: 'только фоловеры', cooldown: 0 });
+  engine.upsert({ name: 'фолл3', allow: ['sub', 'follower'], response: 'сабы или фоловеры', cooldown: 0 });
+  ok('фоловеры (уровень): зритель-фоловер проходит (1 запрос к Twitch)', (await say('!фолл', viewer('81'))) === true && followCalls === 1);
+  ok('фоловеры (уровень): повтор — из кеша, без запроса', (await say('!фолл', viewer('81'))) === true && followCalls === 1);
+  ok('фоловеры (уровень): не фоловер — молчание', (await say('!фолл', viewer('82'))) === false && followCalls === 2);
+  ok('фоловеры (уровень): саб проходит без проверки', (await say('!фолл', viewer('83', [{ set_id: 'subscriber' }]))) === true && followCalls === 2);
+  ok('фоловеры (набор ролей): саб-не-фоловер не проходит, фоловер с бейджем — проходит',
+    (await say('!фолл2', viewer('84', [{ set_id: 'subscriber' }]))) === false
+    && (await say('!фолл2', viewer('87', [{ set_id: 'vip' }]))) === true);
+  const callsBefore = followCalls;
+  ok('фоловеры (набор ролей): саб в «сабы + фоловеры» — без запроса', (await say('!фолл3', viewer('84', [{ set_id: 'subscriber' }]))) === true && followCalls === callsBefore);
+  ok('фоловеры: тест из панели (__panel__, id 0) в API не ходит',
+    (await engine.handleChatMessage({ userId: '0', login: '__panel__', displayName: 'Панель', text: '!фолл2', badges: [{ set_id: 'moderator' }] })) === true
+    && followCalls === callsBefore);
+  followMode = 'fail';
+  const warnsBefore = logs.system.items.filter((l) => /Доступ «фоловеры»/.test(String(l?.message))).length;
+  const f1 = await say('!фолл', viewer('85'));
+  const f2 = await say('!фолл', viewer('86'));
+  const warnsAfter = logs.system.items.filter((l) => /Доступ «фоловеры»/.test(String(l?.message)));
+  ok('фоловеры: ошибка API — не пускаем, одно предупреждение (раз в час) с подсказкой про модератора',
+    f1 === false && f2 === false && warnsAfter.length === warnsBefore + 1 && /модератором канала/.test(warnsAfter.at(-1).message));
+  followMode = 'ok';
+  const accBefore = settings.builtins.access;
+  settings.builtins.access = { uptime: { level: 'follower' } };
+  ok('фоловеры: встроенная с доступом «фоловеры» — нужен фоллоу',
+    engine.accessDecision(null, 'everyone', { builtinName: 'uptime' }) === 'follow' && engine.accessDecision(null, 'vip', { builtinName: 'uptime' }) === true
+    && (await say('!uptime', viewer('81'))) === true && (await say('!uptime', viewer('88'))) === false);
+  settings.builtins.access = accBefore;
+  for (const n of ['фолл', 'фолл2', 'фолл3']) engine.remove(n);
+
+  // ---- ↩ ответ реплаем на сообщение зрителя ----
+  ok('реплай: без поля reply — ключа нет (старые команды как были)', !Object.hasOwn(engine.normalizeCommand({ name: 'x', response: 'y' }), 'reply')
+    && engine.normalizeCommand({ name: 'x', response: 'y', reply: true }).reply === true);
+  engine.upsert({ name: 'реплай', reply: true, response: 'отвечаю', cooldown: 0 });
+  engine.upsert({ name: 'реплай2', reply: true, needsTarget: true, response: '{user} → {target}', cooldown: 0 });
+  await engine.handleChatMessage({ ...viewer('90'), text: '!реплай', messageId: 'msg-1' });
+  ok('реплай: ответ уходит с reply_parent_message_id = id сообщения зрителя', sendCalls.at(-1)?.replyParentMessageId === 'msg-1' && sendCalls.at(-1)?.text === 'отвечаю');
+  await engine.handleChatMessage({ ...viewer('90'), text: '!реплай2', messageId: 'msg-2' });
+  ok('реплай: подсказка «укажи ник» — тоже реплаем', sendCalls.at(-1)?.replyParentMessageId === 'msg-2' && /укажи ник/.test(sendCalls.at(-1)?.text));
+  await engine.handleChatMessage({ userId: '0', login: '__panel__', displayName: 'Панель', text: '!реплай', badges: [{ set_id: 'moderator' }] });
+  ok('реплай: тест из панели (нет id сообщения) — обычным сообщением', !sendCalls.at(-1)?.replyParentMessageId);
+  await engine.handleChatMessage({ ...viewer('91'), text: '!секрет', messageId: 'msg-4', badges: [{ set_id: 'moderator' }] });
+  ok('реплай: команда без опции отвечает обычным сообщением', sendCalls.at(-1)?.text === 'только для модов' && !sendCalls.at(-1)?.replyParentMessageId);
+  engine.upsert({ name: 'реплай', response: 'отвечаю' });
+  const keepReply = engine.custom.find((c) => c.name === 'реплай').reply === true;
+  engine.upsert({ name: 'реплай', response: 'отвечаю', reply: false });
+  ok('реплай: правка без поля — опция остаётся; reply:false — выключает (ключ убран)', keepReply && !Object.hasOwn(engine.custom.find((c) => c.name === 'реплай'), 'reply'));
+
+  // ---- команда, отправленная ОТВЕТОМ на чужое сообщение: цель = автор сообщения ----
+  {
+    const { stripReplyMention, targetFromArgs, normalizeReplyTo } = await import('../src/bot/commands.js');
+    const rp = normalizeReplyTo({ parent_user_login: 'Masha', parent_user_name: 'Маша', parent_user_id: '500', parent_message_id: 'p1' });
+    ok('ответ-цель: normalizeReplyTo из полей EventSub, мусор → null',
+      rp.login === 'masha' && rp.name === 'Маша' && rp.userId === '500' && rp.messageId === 'p1' && normalizeReplyTo(null) === null && normalizeReplyTo({}) === null);
+    ok('ответ-цель: stripReplyMention срезает «@автор » (логин или ник), чужое упоминание не трогает',
+      stripReplyMention('@masha !тык', rp) === '!тык' && stripReplyMention('@Маша !тык', rp) === '!тык'
+      && stripReplyMention('@petya !тык', rp) === '@petya !тык' && stripReplyMention('@masha !тык', null) === '@masha !тык');
+    ok('ответ-цель: явный @ник сильнее автора; без аргумента — автор; без ответа — как раньше',
+      targetFromArgs(['@petya'], rp) === 'petya' && targetFromArgs([], rp) === 'Маша' && targetFromArgs(['вася'], null) === 'вася' && targetFromArgs([], null) === '');
+  }
+  const replyEv = { parent_user_login: 'masha', parent_user_name: 'Masha', parent_user_id: '500', parent_message_id: 'p1' };
+  await engine.handleChatMessage({ ...viewer('92'), text: '@masha ?тык', replyTo: { login: replyEv.parent_user_login, name: replyEv.parent_user_name, userId: replyEv.parent_user_id, messageId: replyEv.parent_message_id } });
+  ok('ответ-цель: «@masha ?тык» ответом — триггер найден, цель = автор (нужен @ник выполнен)', sendCalls.at(-1)?.text === 'V92 тыкает Masha');
+  await engine.handleChatMessage({ ...viewer('92'), text: '@masha ?тык @petya', replyTo: replyEv });
+  ok('ответ-цель: явный @ник в ответе сильнее автора', sendCalls.at(-1)?.text === 'V92 тыкает petya');
+  await engine.handleChatMessage({ ...viewer('93', [{ set_id: 'moderator' }]), text: '@masha !so', replyTo: replyEv });
+  ok('ответ-цель: встроенная !so ответом без ника — шатаут автору', sent.at(-1) === 'GO masha');
+  await engine.handleChatMessage({ ...viewer('94'), text: '@masha !followage', replyTo: replyEv });
+  ok('ответ-цель: встроенная !followage ответом — про автора сообщения', /^masha /.test(sent.at(-1)));
+  const evSrc = fs.readFileSync(new URL('../src/bot/events.js', import.meta.url), 'utf8');
+  const hxSrc = fs.readFileSync(new URL('../src/twitch/helix.js', import.meta.url), 'utf8');
+  ok('проводка: events.js передаёт message_id и reply.parent_user_* в движок; helix шлёт reply_parent_message_id',
+    /messageId: m\?\.message_id/.test(evSrc) && /login: m\.reply\.parent_user_login/.test(evSrc) && /messageId: m\.reply\.parent_message_id/.test(evSrc)
+    && /reply_parent_message_id: String\(replyParentMessageId\)/.test(hxSrc));
+  engine.helix = realHelix;
+  for (const n of ['реплай', 'реплай2']) engine.remove(n);
 
   for (const n of ['кто', 'бум', 'привки', 'тык']) engine.remove(n);
 }
@@ -6533,12 +6686,12 @@ ${fence}`;
   ok('CMDLIB: блок чистых помощников редактора извлекается из app.js', Boolean(libSrc));
   const L = new Function(`${libSrc}; return { cmdPrefixError, cmdPrefixOf, cmdTriggerOf, cmdTriggerConflicts, cmdPrefixWarnings, cmdSampleVars, cmdPreviewText, cmdRollText, cmdReplyTexts, cmdValidate, CMD_TEXT_MAX, CMD_TWITCH_MAX };`)();
   const B = await import('../src/bot/cmd-prefix.js');
-  const pxSamples = ['!', '', '?', '!!', '.', '>', '$', '!!!!!', '!!!!!!', ' ', '? ', 'a\tb', null, undefined, 5, 'ЁЁ'];
+  const pxSamples = ['!', '', '?', '!!', '.', '>', '$', '!!!!!', '!'.repeat(20), '!'.repeat(21), ' ', '  ', ' !', '? ', 'бот ', '!б у', 'a\tb', 'x\ny', 'a\u00a0b', null, undefined, 5, 'ЁЁ'];
   ok('CMDLIB: проверка префикса в панели = серверной (одни и те же годные/негодные)',
     pxSamples.every((p) => (L.cmdPrefixError(p) === null) === (B.prefixError(p) === null)));
-  const trigSamples = [{ name: 'Кто' }, { name: 'кто', prefix: '?' }, { name: 'кто', prefix: '' }, { name: 'кто', prefix: null }, { name: 'кто', prefix: 'a b' }];
+  const trigSamples = [{ name: 'Кто' }, { name: 'кто', prefix: '?' }, { name: 'кто', prefix: '' }, { name: 'кто', prefix: null }, { name: 'кто', prefix: 'a b' }, { name: 'Обнять', prefix: 'Бот  ' }, { name: 'кто', prefix: ' x' }];
   ok('CMDLIB: триггер в панели = серверному при разных общих префиксах',
-    ['!', '?', '', '!!'].every((px) => trigSamples.every((c) => L.cmdTriggerOf(c, px) === B.cmdTriggerOf(c, px))));
+    ['!', '?', '', '!!', 'бот ', '!б у'].every((px) => trigSamples.every((c) => L.cmdTriggerOf(c, px) === B.cmdTriggerOf(c, px))));
   ok('CMDLIB: конфликты триггеров — как на сервере',
     JSON.stringify(L.cmdTriggerConflicts([{ name: 'b' }, { name: 'ab', prefix: '' }], 'a')) === JSON.stringify(B.triggerConflicts([{ name: 'b' }, { name: 'ab', prefix: '' }], 'a')));
 
@@ -6566,7 +6719,8 @@ ${fence}`;
   ok('проверка: при общем «?» встроенная — ?плеер; своя «!плеер» уже не конфликтует',
     V({ name: 'плеер' }, { ...ctx, defaultPrefix: '?' }).warnings.some((w) => /«\?плеер»/.test(w))
     && !V({ name: 'плеер', prefix: '!' }, { ...ctx, defaultPrefix: '?' }).warnings.some((w) => /встроенной/.test(w)));
-  ok('проверка: невалидный префикс — ошибка', V({ name: 'а', prefix: '!!!!!!' }).errors.some((e) => /не длиннее/.test(e)) && V({ name: 'а', prefix: '? ' }).errors.length > 0);
+  ok('проверка: невалидный префикс — ошибка', V({ name: 'а', prefix: '!'.repeat(21) }).errors.some((e) => /не длиннее/.test(e)) && V({ name: 'а', prefix: ' ?' }).errors.length > 0
+    && V({ name: 'а', prefix: 'бот ' }).errors.length === 0 && V({ name: 'а', prefix: 'бот ' }).trigger === 'бот а');
   ok('проверка: без префикса — предупреждение «на любое сообщение»', V({ name: 'хай', prefix: '' }).warnings.some((w) => /ЛЮБОЕ сообщение.*«хай»/.test(w)));
   ok('проверка: префикс «/» — предупреждение про служебные команды Twitch', V({ name: 'хай', prefix: '/' }).warnings.some((w) => /служебную/.test(w)));
   ok('проверка: {target} без «нужен @ник» — предупреждение; с галкой — тихо',
@@ -6581,6 +6735,20 @@ ${fence}`;
     && V({ name: 'а', mode: 'roll', response: '' }).errors.some((e) => /вне диапазонов/.test(e)));
   ok('проверка: шанс 0% — предупреждение', V({ name: 'а', chance: 0 }).warnings.some((w) => /никогда/.test(w)));
   ok('проверка: годная команда — без ошибок, триггер с префиксом', V({ name: 'Новая', prefix: '$' }).errors.length === 0 && V({ name: 'Новая', prefix: '$' }).trigger === '$новая');
+
+  ok('проверка: префикс, кончающийся буквой («бот») — предупреждение про слипшийся триггер',
+    V({ name: 'обнять', prefix: 'бот' }).warnings.some((w) => /слипнется: «ботобнять».*«бот обнять»/.test(w))
+    && !V({ name: 'обнять', prefix: 'бот ' }).warnings.some((w) => /слипнется/.test(w)));
+  ok('проверка: триггер «бот» при общем «бот » — предупреждение «перехватит все встроенные»',
+    V({ name: 'бот', prefix: '' }, { ...ctx, defaultPrefix: 'бот ' }).warnings.some((w) => /перехватит все встроенные/.test(w)));
+  ok('проверка: при общем «бот » встроенная — «бот плеер»', V({ name: 'плеер' }, { ...ctx, defaultPrefix: 'бот ' }).warnings.some((w) => /«бот плеер»/.test(w)));
+  ok('панель: доступ «👣 фоловеры» в меню ролей (кастомные и встроенные — одно меню), порядок между «все» и «сабы»',
+    /\['follower', '👣 фоловеры'\]/.test(appCe) && /follower: 0\.5/.test(appCe) && /follower: 'фоловеры'/.test(appCe));
+  ok('панель: «↩ ответом на сообщение» — галка в редакторе, явное false при сохранении, превью «↩ в ответ на …»',
+    /class="ce-asreply"/.test(appCe) && /reply: Boolean\(d\.reply\)/.test(appCe) && /↩ в ответ на/.test(appCe));
+  ok('панель: подсказка про ответ (reply) на чужое сообщение как цель {target} — в превью и в шапке',
+    /ответом \(reply\) на чужое сообщение/.test(appCe) && /ответом \(reply\) на чужое сообщение/.test(htmlCe));
+  ok('панель: поле общего префикса — до 20 символов', /id="cmd-default-prefix" maxlength="20"/.test(htmlCe));
 
   // разметка: старые 4 карточки заменены одним списком и одним редактором
   ok('панель: старые карточки (таблица, «Создать фан-команду», «Фан-команды», «Готовые шаблоны») убраны',

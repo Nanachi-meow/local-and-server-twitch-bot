@@ -168,12 +168,12 @@
           <h2>🧩 Кастомные команды</h2>
           <div class="ce-prefixbar">
             <label class="hint">⌨ общий префикс команд
-              <input id="cmd-default-prefix" maxlength="5" placeholder="пусто = без префикса" autocomplete="off" spellcheck="false" />
+              <input id="cmd-default-prefix" maxlength="20" placeholder="пусто = без префикса" autocomplete="off" spellcheck="false" />
             </label>
             <button class="act ghost" id="cmd-default-prefix-save">💾 Сохранить префикс</button>
             <span class="hint" id="cmd-default-prefix-msg"></span>
           </div>
-          <p class="hint">Общий префикс работает для встроенных (<code><span class="cmd-px">!</span>so</code>, <code><span class="cmd-px">!</span>ср</code>…), команд модулей и кастомных без своего префикса. До 5 символов без пробелов. В чате (мод+): <code><span class="cmd-px">!</span>addcmd <span class="cmd-px">!</span>имя ответ</code>, <code><span class="cmd-px">!</span>editcmd</code>, <code><span class="cmd-px">!</span>delcmd</code> — такие команды создаются с общим префиксом.</p>
+          <p class="hint">Общий префикс работает для встроенных (<code><span class="cmd-px">!</span>so</code>, <code><span class="cmd-px">!</span>ср</code>…), команд модулей и кастомных без своего префикса. До 20 символов; пробел можно внутри и в конце (<code>бот </code> → <code>бот обнять</code>), но не в начале. В чате (мод+): <code><span class="cmd-px">!</span>addcmd <span class="cmd-px">!</span>имя ответ</code>, <code><span class="cmd-px">!</span>editcmd</code>, <code><span class="cmd-px">!</span>delcmd</code> — такие команды создаются с общим префиксом. Команду можно отправить ответом (reply) на чужое сообщение — его автор станет целью <code>{target}</code>.</p>
           <div class="ce-layout">
             <div class="ce-listcol">
               <div class="ce-listbar">

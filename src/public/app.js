@@ -433,17 +433,18 @@ async function poll() {
 
 // ---------------- команды ----------------
 
-const LEVEL_RU = { everyone: 'все', sub: 'сабы', vip: 'vip', mod: 'моды', broadcaster: 'стример' };
+const LEVEL_RU = { everyone: 'все', follower: 'фоловеры', sub: 'сабы', vip: 'vip', mod: 'моды', broadcaster: 'стример' };
 
 // ---------------- доступ: набор ролей (контекстное меню) ----------------
 
 const ACCESS_ROLES = [
   ['everyone', '🎭 все'],
+  ['follower', '👣 фоловеры'],
   ['sub', '💜 сабы'],
   ['vip', '💎 випы'],
   ['mod', '🛡 моды'],
 ];
-const ACCESS_ORDER = { everyone: 0, sub: 1, vip: 2, mod: 3, broadcaster: 4 };
+const ACCESS_ORDER = { everyone: 0, follower: 0.5, sub: 1, vip: 2, mod: 3, broadcaster: 4 };
 
 function accessSummary(allow, level) {
   const a = (Array.isArray(allow) ? allow : []).filter(Boolean);
@@ -535,7 +536,7 @@ apickerMenu.addEventListener('change', async (e) => {
 // ---------------- кастомные команды: один список + один редактор ----------------
 
 // ===== CMDLIB:BEGIN — чистые помощники редактора команд (без DOM; самотест вырезает блок и гоняет) =====
-const CMD_PREFIX_MAX = 5;
+const CMD_PREFIX_MAX = 20;
 const CMD_TEXT_MAX = 480; // столько бот хранит в одном ответе (normalizeCommand)
 const CMD_TWITCH_MAX = 500; // лимит одного сообщения Twitch
 const CMD_NAME_RE = /^[A-Za-zА-Яа-яЁё0-9_\-]{1,32}$/;
@@ -544,8 +545,14 @@ const CMD_NAME_RE = /^[A-Za-zА-Яа-яЁё0-9_\-]{1,32}$/;
 function cmdPrefixError(p) {
   if (typeof p !== 'string') return 'Префикс должен быть строкой';
   if (p.length > CMD_PREFIX_MAX) return `Префикс — не длиннее ${CMD_PREFIX_MAX} символов`;
-  if (/\s/.test(p)) return 'В префиксе не может быть пробелов';
+  if (/[^\S ]/.test(p)) return 'В префиксе нельзя табы и переводы строк — только обычные пробелы';
+  if (p.startsWith(' ')) return 'Префикс не может начинаться с пробела';
   return null;
+}
+
+/** Нормализация триггера, как у бота: серии пробелов → один, нижний регистр. */
+function cmdNormTrigger(s) {
+  return String(s ?? '').replace(/\s+/g, ' ').toLowerCase();
 }
 
 /** Префикс команды: свой (если годный) или общий. */
@@ -557,7 +564,7 @@ function cmdPrefixOf(cmd, defPrefix) {
 
 /** Триггер: первое слово сообщения, которое вызывает команду (нижний регистр). */
 function cmdTriggerOf(cmd, defPrefix) {
-  return `${cmdPrefixOf(cmd, defPrefix)}${String(cmd?.name ?? '')}`.toLowerCase();
+  return cmdNormTrigger(`${cmdPrefixOf(cmd, defPrefix)}${String(cmd?.name ?? '')}`);
 }
 
 /** Конфликты триггеров списка при данном общем префиксе: [{ trigger, names }]. */
@@ -577,6 +584,7 @@ function cmdPrefixWarnings(p, word) {
   const out = [];
   if (p === '') out.push(`Без префикса: команда сработает на ЛЮБОЕ сообщение, которое начинается со слова «${word}»`);
   else if (/^[/.]/.test(p)) out.push('Префикс на «/» или «.» Twitch может принять за свою служебную команду — тогда сообщение до бота не дойдёт');
+  if (/[A-Za-zА-Яа-яЁё0-9]$/.test(p)) out.push(`Префикс кончается буквой/цифрой — триггер слипнется: «${cmdNormTrigger(p + word)}». Нужен «${cmdNormTrigger(`${p} ${word}`)}» — поставь пробел в конце префикса`);
   return out;
 }
 
@@ -638,10 +646,15 @@ function cmdValidate(cmd, ctx = {}) {
   if (name && !pErr) {
     const clash = others.find((c) => cmdTriggerOf(c, px) === trigger);
     if (clash) errors.push(`Триггер «${trigger}» уже занят командой «${clash.name}»`);
-    const rest = trigger.startsWith(px) ? trigger.slice(px.length) : null;
+    const pxN = cmdNormTrigger(px);
+    const rest = trigger.startsWith(pxN) ? trigger.slice(pxN.length) : null;
     if (rest !== null && rest !== name && reserved.includes(rest)) errors.push(`Триггер «${trigger}» занят встроенной командой`);
     else if (rest !== null && !reserved.includes(rest) && (ctx.builtins || []).map((b) => String(b).toLowerCase()).includes(rest)) {
       warnings.push(`Триггер «${trigger}» совпадает со встроенной командой — сработает твоя, встроенная замолчит`);
+    }
+    // кастомный триггер — начало общего префикса: перехватит ВСЕ встроенные («бот» при общем «бот »)
+    if (pxN && (pxN.trimEnd() === trigger || pxN.startsWith(`${trigger} `))) {
+      warnings.push(`Триггер «${trigger}» — начало общего префикса «${pxN}»: команда перехватит все встроенные`);
     }
     warnings.push(...cmdPrefixWarnings(effPx, name));
   }
@@ -1054,7 +1067,7 @@ function ceRender() {
         </select>
       </label>
       <label class="hint ce-pxown-wrap${pxMode === 'own' ? '' : ' hidden'}">свой префикс
-        <input class="ce-pxown" value="${esc(pxMode === 'own' ? d.prefix : '')}" placeholder="? $ !! . >" autocomplete="off" spellcheck="false" />
+        <input class="ce-pxown" value="${esc(pxMode === 'own' ? d.prefix : '')}" placeholder="? $ !! или «бот »" maxlength="20" autocomplete="off" spellcheck="false" title="до 20 символов; пробел в конце — триггер из двух слов (бот обнять)" />
       </label>
       <label class="hint">имя команды
         <input class="ce-name" value="${esc(d.name || '')}" maxlength="40" placeholder="например: обнять" autocomplete="off" spellcheck="false" />
@@ -1068,6 +1081,7 @@ function ceRender() {
       <label class="hint">шанс, % <input class="ce-chance" type="number" min="0" max="100" value="${esc(d.chance ?? 100)}" title="0 — молчит всегда, 100 — отвечает всегда" /></label>
       <label class="hint">кулдаун, сек <input class="ce-cooldown" type="number" min="0" max="3600" value="${esc(d.cooldown ?? 0)}" /></label>
       <label class="hint">доступ ${accessBtnHTML('custom', d.name, d.level, d.allow)}</label>
+      <label class="hint"><span><input class="ce-asreply" type="checkbox" ${d.reply ? 'checked' : ''} /> ↩ ответом на сообщение</span></label>
       <label class="hint"><span><input class="ce-enabled" type="checkbox" ${d.enabled !== false ? 'checked' : ''} /> включена</span></label>
     </div>
     <div class="ce-preview"></div>
@@ -1096,6 +1110,7 @@ function ceCollect() {
   d.chance = q('.ce-chance')?.value === '' ? 100 : Number(q('.ce-chance')?.value ?? 100);
   d.cooldown = Number(q('.ce-cooldown')?.value || 0);
   d.enabled = Boolean(q('.ce-enabled')?.checked);
+  d.reply = Boolean(q('.ce-asreply')?.checked);
   const acc = q('.apicker-btn');
   if (acc) {
     d.level = acc.dataset.level || d.level || 'everyone';
@@ -1132,7 +1147,8 @@ function ceRefreshChecks() {
   const say = (t) => {
     const s = String(t ?? '').trim();
     const shown = s.length > CMD_TWITCH_MAX ? `${s.slice(0, CMD_TWITCH_MAX)}…` : s;
-    lines.push(`<div class="ce-pv bot"><b>бот:</b> ${shown ? esc(shown) : '<i>— пусто, бот промолчит —</i>'} <span class="hint">(${s.length})</span></div>`);
+    const re = d.reply ? `<span class="ce-pv-re">↩ в ответ на ${esc(vars.user)}</span> ` : '';
+    lines.push(`<div class="ce-pv bot"><b>бот:</b> ${re}${shown ? esc(shown) : '<i>— пусто, бот промолчит —</i>'} <span class="hint">(${s.length})</span></div>`);
   };
   if (d.mode === 'variants') {
     const list = (d.variants || []).filter((x) => String(x).trim());
@@ -1155,6 +1171,7 @@ function ceRefreshChecks() {
     <div class="ce-pv"><b>${esc(vars.user)}:</b> ${esc(shownTrigger)} @кто-то</div>
     ${lines.join('')}
     ${d.needsTarget ? `<div class="hint">без @ника бот ответит: «укажи ник: ${esc(shownTrigger)} @ник»</div>` : ''}
+    <div class="hint">💬 можно и ответом (reply) на чужое сообщение: <code>${esc(shownTrigger)}</code> без @ника — цель {target} = автор того сообщения</div>
     ${chance < 100 ? `<div class="hint">отвечает с шансом ${esc(chance)}%</div>` : ''}
     <div class="hint">образцы: {uptime}, {game}, {random} и т.п. — примерные значения</div>`;
   box.querySelector('.ce-msgs').innerHTML = [
@@ -1299,6 +1316,8 @@ async function ceSave() {
     name: d.name,
     // нет своего префикса → null: сервер сбросит его на общий
     prefix: d.prefix === undefined ? null : d.prefix,
+    reply: Boolean(d.reply), // явное false — выключить
+
     variants: (d.variants || []).map((x) => String(x).trim()).filter(Boolean),
     ranges: (d.ranges || []).map((r) => ({ ...r, text: String(r.text || '').trim() })).filter((r) => r.text),
   };
@@ -1335,6 +1354,7 @@ function cePrefixCheck() {
   else if (clash.length) html = `<span class="ce-msg err">⛔ совпадут триггеры: ${esc(clash.map((c) => `${c.trigger} (${c.names.join(', ')})`).join('; '))}</span>`;
   else if (p === '') html = '<span class="ce-msg warn">⚠ Без префикса встроенные и команды без своего префикса срабатывают на первое слово ЛЮБОГО сообщения («help», «game», «bot»…)</span>';
   else if (/^[/.]/.test(p)) html = '<span class="ce-msg warn">⚠ «/» и «.» Twitch может принять за свою служебную команду — сообщение не дойдёт до бота</span>';
+  else if (/[A-Za-zА-Яа-яЁё0-9]$/.test(p)) html = `<span class="ce-msg warn">⚠ Префикс кончается буквой — триггеры слипнутся: <code>${esc(p)}so</code>. Для «${esc(p)} so» поставь пробел в конце</span>`;
   else if (p !== __cmdMeta.defaultPrefix) html = `<span class="hint">после сохранения: <code>${esc(p)}so</code>, <code>${esc(p)}addcmd</code>…</span>`;
   msg.innerHTML = html;
   $('#cmd-default-prefix-save').disabled = Boolean(err || clash.length) || p === __cmdMeta.defaultPrefix;
