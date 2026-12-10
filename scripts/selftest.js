@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 const { renderTemplate, plural, fmtDuration, humanizeSince } = await import('../src/bot/render.js');
-const { CommandEngine, userLevel, RESERVED, botPointsOwner, parseVoteArgs, POLL_LIMITS, PREDICTION_LIMITS, fmtVoteTime } = await import('../src/bot/commands.js');
+const { CommandEngine, userLevel, RESERVED, botPointsOwner, parseVoteArgs, POLL_LIMITS, PREDICTION_LIMITS, fmtVoteTime, TARGET_BUILTINS: TARGET_BUILTINS_T } = await import('../src/bot/commands.js');
 const { EventProcessor } = await import('../src/bot/events.js');
 const { logs } = await import('../src/logs.js');
 
@@ -112,6 +112,13 @@ ok('plural 2 дня', plural(2, ['день', 'дня', 'дней']) === 'дня'
 ok('plural 5 дней', plural(5, ['день', 'дня', 'дней']) === 'дней');
 ok('fmtDuration', fmtDuration(65 * 60_000) === '1 час 5 минут');
 ok('humanizeSince (1 день назад)', /1 день/.test(humanizeSince(new Date(Date.now() - 86_400_000).toISOString())));
+{
+  const nowH = Date.UTC(2026, 11, 10, 10, 0);
+  ok('humanizeSince: точно по календарю, до часов', humanizeSince(new Date(Date.UTC(2025, 3, 3, 15, 0)).toISOString(), nowH) === '1 год 8 месяцев 6 дней 19 часов');
+  ok('humanizeSince: конец месяца (31 янв → 28 фев)', humanizeSince(new Date(Date.UTC(2026, 0, 31, 10, 0)).toISOString(), Date.UTC(2026, 1, 28, 12, 0)) === '1 месяц 2 часа');
+  ok('humanizeSince: ровные годы и «меньше часа»', humanizeSince(new Date(Date.UTC(2024, 11, 10, 10, 0)).toISOString(), nowH) === '2 года'
+    && humanizeSince(new Date(nowH - 30 * 60_000).toISOString(), nowH) === 'меньше часа');
+}
 
 // ---------- уровни доступа ----------
 ok('уровень: модератор', userLevel([{ set_id: 'moderator' }], '5', '100') === 'mod');
@@ -889,6 +896,8 @@ ok('легаси random: стал variants', hornyCmd.mode === 'variants' && hor
   ok('ответ-цель: встроенная !so ответом без ника — шатаут автору', sent.at(-1) === 'GO masha');
   await engine.handleChatMessage({ ...viewer('94'), text: '@masha !followage', replyTo: replyEv });
   ok('ответ-цель: встроенная !followage ответом — про автора сообщения', /^masha /.test(sent.at(-1)));
+await engine.handleChatMessage({ ...viewer('95'), text: '!фоллоу masha' });
+ok('!фоллоу — синоним !followage (тот же ответ, ник-цель)', /^masha /.test(sent.at(-1)) && TARGET_BUILTINS_T.has('фоллоу'));
   const evSrc = fs.readFileSync(new URL('../src/bot/events.js', import.meta.url), 'utf8');
   const hxSrc = fs.readFileSync(new URL('../src/twitch/helix.js', import.meta.url), 'utf8');
   ok('проводка: events.js передаёт message_id и reply.parent_user_* в движок; helix шлёт reply_parent_message_id',

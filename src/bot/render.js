@@ -35,20 +35,38 @@ export function fmtDuration(ms) {
 }
 
 /** Возраст фоллоу в человекочитаемом виде. */
-export function humanizeSince(isoString) {
+/** Сложить к UTC-дате месяцы, не перескакивая конец месяца (31 янв + 1 мес = 28/29 фев). */
+function addMonthsUtc(ts, n) {
+  const d = new Date(ts);
+  const day = d.getUTCDate();
+  d.setUTCDate(1);
+  d.setUTCMonth(d.getUTCMonth() + n);
+  const last = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate();
+  d.setUTCDate(Math.min(day, last));
+  return d.getTime();
+}
+
+/**
+ * Сколько прошло с даты — точно по календарю: «1 год 8 месяцев 6 дней 18 часов».
+ * Нулевые единицы пропускаются; меньше часа — «меньше часа».
+ */
+export function humanizeSince(isoString, now = Date.now()) {
   const then = Date.parse(isoString);
   if (Number.isNaN(then)) return 'неизвестно';
-  const days = Math.floor((Date.now() - then) / 86_400_000);
-  if (days < 1) return 'меньше дня';
-  const months = Math.floor(days / 30);
-  const years = Math.floor(days / 365);
-  if (years >= 1) {
-    const rest = months % 12;
-    return rest ? `${years} ${plural(years, ['год', 'года', 'лет'])} ${rest} ${plural(rest, ['месяц', 'месяца', 'месяцев'])}` : `${years} ${plural(years, ['год', 'года', 'лет'])}`;
-  }
-  if (months >= 1) {
-    const rest = days % 30;
-    return rest ? `${months} ${plural(months, ['месяц', 'месяца', 'месяцев'])} ${rest} ${plural(rest, ['день', 'дня', 'дней'])}` : `${months} ${plural(months, ['месяц', 'месяца', 'месяцев'])}`;
-  }
-  return `${days} ${plural(days, ['день', 'дня', 'дней'])}`;
+  if (now - then < 3_600_000) return 'меньше часа';
+  let months = Math.max(0, (new Date(now).getUTCFullYear() - new Date(then).getUTCFullYear()) * 12
+    + new Date(now).getUTCMonth() - new Date(then).getUTCMonth());
+  while (months > 0 && addMonthsUtc(then, months) > now) months -= 1;
+  let rest = now - addMonthsUtc(then, months);
+  const days = Math.floor(rest / 86_400_000);
+  rest -= days * 86_400_000;
+  const hours = Math.floor(rest / 3_600_000);
+  const years = Math.floor(months / 12);
+  const mon = months % 12;
+  const parts = [];
+  if (years) parts.push(`${years} ${plural(years, ['год', 'года', 'лет'])}`);
+  if (mon) parts.push(`${mon} ${plural(mon, ['месяц', 'месяца', 'месяцев'])}`);
+  if (days) parts.push(`${days} ${plural(days, ['день', 'дня', 'дней'])}`);
+  if (hours) parts.push(`${hours} ${plural(hours, ['час', 'часа', 'часов'])}`);
+  return parts.join(' ') || 'меньше часа';
 }

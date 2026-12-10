@@ -27,7 +27,7 @@ export const RESERVED = new Set([
   'commands', 'help', 'so', 'pin', 'unpin', 'announce', 'uptime', 'game', 'title',
   'followage', 'addcmd', 'editcmd', 'delcmd', 'bot',
   'колесо', 'мем', 'цитата', 'сказать', 'сцена', 'сцены',
-  'ср', 'песня', 'очередь', 'скип', 'музыка', 'модеры', 'ботбаллы', 'опрос', 'ставка',
+  'ср', 'песня', 'очередь', 'скип', 'музыка', 'модеры', 'ботбаллы', 'опрос', 'ставка', 'фоллоу',
 ]);
 
 const NAME_RE = /^!?[A-Za-zА-Яа-яЁё0-9_\-]{1,32}$/;
@@ -123,7 +123,7 @@ export function isAccessRole(r) {
 }
 
 /** Встроенные, у которых первый аргумент — ник: при ответе на сообщение без аргумента цель = автор. */
-export const TARGET_BUILTINS = new Set(['so', 'followage']);
+export const TARGET_BUILTINS = new Set(['so', 'followage', 'фоллоу']);
 
 /** Данные ответа из EventSub (message.reply) → { login, name, userId, messageId } | null. */
 export function normalizeReplyTo(r) {
@@ -1013,7 +1013,7 @@ export class CommandEngine {
         },
       },
       followage: {
-        level: 'everyone', label: 'сколько ты с нами: !followage [ник]', desc: 'сколько ты с нами',
+        level: 'everyone', label: 'сколько ты с нами: !followage [ник]', desc: 'сколько ты с нами (точно, до часов)',
         async run(session, args) {
           const targetLogin = (args[0] || session.login).replace(/^@/, '');
           const user = await engine.helix.getUserByLogin(targetLogin);
@@ -1028,6 +1028,11 @@ export class CommandEngine {
           }
           await engine.say(session, `${user.display_name} с нами уже ${humanizeSince(follower.followed_at)}! 💜`);
         },
+      },
+      // русский синоним !followage — отдельная строка в панели (можно выключить/дать доступ отдельно)
+      фоллоу: {
+        level: 'everyone', label: 'сколько ты с нами: !фоллоу [ник]', desc: 'то же, что !followage',
+        run(session, args) { return engine.builtins.followage.run(session, args); },
       },
 
       // ---------- баллы канала removed: награды Twitch не позволяют перекидывать очки программно ----------
