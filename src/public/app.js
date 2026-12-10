@@ -143,6 +143,8 @@ document.addEventListener('click', (e) => {
   e.preventDefault();
   const btn = $(`.tab[data-tab="${link.dataset.tab}"]`);
   if (btn) btn.click();
+  // data-subtab — сразу нужная подвкладка (например, Настройки → 🗣 TTS)
+  if (link.dataset.subtab) $(`#tab-${link.dataset.tab} .subtab[data-subtab="${link.dataset.subtab}"]`)?.click();
 });
 
 // ---------------- hash-баннеры ----------------
@@ -9685,7 +9687,7 @@ setInterval(() => {
 }, 4000);
 loadGoals().then(() => { if (goalsVisible()) { gdLayoutStage(); gdEngine.rerender(); } }).catch(() => {});
 
-// ---------------- 🗣 TTS: озвучка чата через Silero (Оверлей → 🗣 Озвучка чата) ----------------
+// ---------------- 🗣 TTS: озвучка чата через Silero (Настройки → 🗣 TTS) ----------------
 // Секреты Telegram панель не видит: /api/tts/status отдаёт только факты (установлено,
 // подключено как @ник, шаг входа). Поля api_hash/кода/пароля после отправки чистятся.
 
@@ -9780,13 +9782,12 @@ async function refreshTtsStatus() {
   try { renderTtsStatus(await api('/api/tts/status')); } catch {}
 }
 
-// статус обновляем, только пока блок раскрыт на экране (не грузим опрос панели зря)
+// статус обновляем, только пока подвкладка на экране (не грузим опрос панели зря)
 setInterval(() => {
-  const box = $('#tts-silero-box');
-  if (box?.open && $('#tab-overlay')?.classList.contains('active')) refreshTtsStatus();
+  const pane = $('#sub-settings-tts');
+  if (pane && !pane.classList.contains('hidden') && $('#tab-settings')?.classList.contains('active')) refreshTtsStatus();
 }, 2000);
-$('#tts-silero-box')?.addEventListener('toggle', (e) => {
-  if (!e.currentTarget.open) return;
+document.querySelector('[data-subtab="settings-tts"]')?.addEventListener('click', () => {
   loadTtsSettings().catch(() => {});
   refreshTtsStatus();
 });

@@ -7493,9 +7493,14 @@ ${fence}`;
     srvT.includes("'/tts': { file: 'tts.html'")
     && ['/api/tts/status', '/api/tts/install', '/api/tts/login/start', '/api/tts/login/code', '/api/tts/login/password', '/api/tts/logout', '/api/tts/test'].every((r) => srvT.includes(`'${r}'`)));
   const htmlT = fs.readFileSync(new URL('../src/public/index.html', import.meta.url), 'utf8');
-  ok('TTS панель: блок «🗣 Озвучка чата» на вкладке «Оверлей», подвкладки в настройках больше нет',
-    htmlT.includes('id="tts-silero-box"') && !htmlT.includes('data-subtab="settings-tts"') && !htmlT.includes('id="sub-settings-tts"')
-    && htmlT.indexOf('id="tts-silero-box"') > htmlT.indexOf('id="tab-overlay"') && htmlT.indexOf('id="tts-silero-box"') < htmlT.indexOf('id="tab-modules"'));
+  ok('TTS панель: подвкладка «🗣 TTS» в Настройках и её блок',
+    htmlT.includes('data-subtab="settings-tts">🗣 TTS</button>') && htmlT.includes('id="sub-settings-tts" class="hidden"'));
+  {
+    const ov = htmlT.slice(htmlT.indexOf('id="tab-overlay"'), htmlT.indexOf('id="tab-modules"'));
+    const appGo = fs.readFileSync(new URL('../src/public/app.js', import.meta.url), 'utf8');
+    ok('TTS панель: на Оверлее ссылка «настройки» сразу на Настройки → 🗣 TTS',
+      ov.includes('class="goto-tab" data-tab="settings" data-subtab="settings-tts"') && appGo.includes('if (link.dataset.subtab)'));
+  }
   {
     const ids = [...htmlT.matchAll(/id="([^"$]+)"/g)].map((m) => m[1]);
     const dups = [...new Set(ids.filter((x, i) => ids.indexOf(x) !== i))];

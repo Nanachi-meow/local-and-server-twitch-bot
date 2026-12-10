@@ -1052,103 +1052,7 @@
           </div>
         </div>
       </div>
-      <details class="guide-box" id="tts-silero-box">
-        <summary><b>🗣 Озвучка чата голосами Silero (через Telegram)</b></summary>
-        <div class="guide-body">
-          <div class="tts-risk">
-            <b>⚠️ Прочитай перед включением.</b>
-            <ul>
-              <li>Фича работает через <b>автоматизацию пользовательского аккаунта Telegram</b> (юзербот): бот от имени аккаунта пишет <code>@silero_voice_bot</code> и забирает его голосовые ответы. Это не официальный API для ботов.</li>
-              <li><b>Лучше НЕ использовать свой основной аккаунт Telegram</b> — заведи отдельный (на отдельный номер).</li>
-              <li>Нужна <b>активная подписка</b> у <code>@silero_voice_bot</code> — без неё бот отвечает текстом, а не голосом.</li>
-              <li><b>Все риски — на тебе</b>: лимиты и блокировки аккаунта со стороны Telegram, условия использования <code>@silero_voice_bot</code>. Бот-панель за них не отвечает.</li>
-            </ul>
-          </div>
-          <p class="hint">Как это работает: сообщение чата Twitch → фильтры ниже → аккаунт Telegram шлёт <code>@silero_voice_bot</code> «<code>голос текст</code>» → ответное аудио сохраняется в <code>data/tts-cache</code> и играется на странице <code>/tts</code>. Запросы идут строго по одному. Зрители выбирают себе голос командой <code>!voice set &lt;голос&gt;</code> (или <code>!голос</code>, команды меняются ниже), список — <code>!voice list</code>, сброс — <code>!voice reset</code>. Основано на проекте TTV-Chat-2-Silero-Telegram-Bot (MIT).</p>
-
-          <h3>1. Библиотека GramJS</h3>
-          <p class="hint">Для Telegram нужна библиотека GramJS (npm-пакет <code>telegram</code>). Бот без неё работает как обычно — ставится только по кнопке, в папку <code>node_modules</code> бота (обновления её не трогают). Нужен интернет; установка — до 5 минут.</p>
-          <div class="row">
-            <button class="act" id="tts-install">📦 Установить GramJS</button>
-            <span class="hint" id="tts-install-status">…</span>
-          </div>
-
-          <h3>2. Вход в Telegram</h3>
-          <p class="hint" id="tts-account">…</p>
-          <details class="guide-box">
-            <summary><b>📖 Где взять api_id и api_hash? (нажми — покажу гайд)</b></summary>
-            <div class="guide-body">
-              <ol>
-                <li>Открой <a href="https://my.telegram.org/apps" target="_blank" rel="noreferrer" style="text-decoration:underline"><b>my.telegram.org → API development tools</b></a> и войди <u>тем аккаунтом, который будет озвучивать</u> (отдельным, не основным).</li>
-                <li>Создай приложение (название любое) → скопируй <b>App api_id</b> (число) и <b>App api_hash</b> (32 символа).</li>
-                <li>Впиши их ниже вместе с номером телефона этого аккаунта → «Отправить код». Код придёт в Telegram (или SMS).</li>
-                <li>Если на аккаунте включён облачный пароль (2FA) — панель попросит и его.</li>
-              </ol>
-              <p class="hint">api_id, api_hash и сессия хранятся только на твоём ПК — в <code>data/tts-silero.json</code> (не в settings.json, в git не попадают, панель их обратно не показывает). Код и пароль нигде не сохраняются.</p>
-            </div>
-          </details>
-          <div class="evcard" id="tts-login-form">
-            <label>api_id <input id="tts-api-id" inputmode="numeric" maxlength="12" autocomplete="off" placeholder="например: 1234567" /></label>
-            <label>api_hash <input type="password" id="tts-api-hash" class="wide" maxlength="32" autocomplete="off" placeholder="32 символа" /></label>
-            <label>телефон <input id="tts-phone" maxlength="20" autocomplete="off" placeholder="+79991234567" /></label>
-            <div class="row">
-              <button class="act" id="tts-login-start">📨 Отправить код</button>
-            </div>
-            <div class="row hidden" id="tts-code-row">
-              <label>код из Telegram <input id="tts-code" inputmode="numeric" maxlength="8" autocomplete="one-time-code" style="width:110px" /></label>
-              <button class="act" id="tts-code-send">Войти</button>
-            </div>
-            <div class="row hidden" id="tts-password-row">
-              <label>облачный пароль (2FA) <input type="password" id="tts-password" maxlength="256" autocomplete="off" /></label>
-              <button class="act" id="tts-password-send">Подтвердить</button>
-            </div>
-            <p class="hint" id="tts-login-status"></p>
-          </div>
-          <div class="row hidden" id="tts-logout-row" style="margin-top:12px">
-            <button class="act ghost" id="tts-logout">🚪 Выйти из Telegram (стереть сессию)</button>
-          </div>
-
-          <h3>3. Настройки озвучки</h3>
-          <div class="form">
-            <label><input type="checkbox" id="tss-enabled" /> озвучка включена <span class="hint">— выключено: к Telegram не подключаемся, чат не озвучивается</span></label>
-            <label>бот-синтезатор в Telegram <input id="tts-target" maxlength="33" placeholder="silero_voice_bot" /></label>
-            <label>голоса <span class="hint">— через запятую, как их понимает бот-синтезатор</span></label>
-            <input id="tts-voices" class="wide" maxlength="1000" />
-            <label>голос по умолчанию <input id="tts-default-voice" maxlength="32" /></label>
-            <label>максимум символов в сообщении <input type="number" id="tts-maxlen" min="10" max="1000" style="width:90px" /></label>
-            <label><input type="checkbox" id="tts-ignore-en" /> вырезать английские слова (латиницу)</label>
-            <label>что озвучивать <select id="tts-source" style="width:260px"><option value="chat">сообщения чата</option><option value="reward">только награду за баллы канала</option><option value="both">и чат, и награду</option></select></label>
-            <label id="tts-reward-row">название награды <input id="tts-reward-name" maxlength="45" placeholder="Озвучить сообщение" style="width:220px" /> <span class="hint">— создай её в Twitch с полем «Требуется ввод текста»; не вышло озвучить — баллы вернутся</span></label>
-            <label>команда для озвучки <input id="tts-trigger" maxlength="32" placeholder="например !tts" style="width:150px" /> <span class="hint">— пусто: озвучиваются все сообщения; задана: только «!tts текст» (сама команда не читается)</span></label>
-            <label>кого озвучивать <select id="tts-access" style="width:170px"><option value="everyone">все</option><option value="sub">сабы и выше</option><option value="vip">випы и выше</option><option value="mod">модеры и выше</option></select> <span class="hint">— стримера всегда</span></label>
-            <label>пауза для одного зрителя, сек <input type="number" id="tts-cooldown" min="0" max="3600" style="width:90px" /> <span class="hint">— 0: без паузы</span></label>
-            <label>команды выбора голоса <input id="tts-voice-cmds" maxlength="200" placeholder="!voice, !голос" style="width:220px" /> <span class="hint">— через запятую; первая показывается в подсказках</span></label>
-            <label>кто может выбирать голос <select id="tts-voice-access" style="width:170px"><option value="everyone">все</option><option value="sub">сабы и выше</option><option value="vip">випы и выше</option><option value="mod">модеры и выше</option></select></label>
-            <label><input type="checkbox" id="tts-ignore-cmd" /> не озвучивать команды (начинаются с <code>!</code> или <code>/</code>)</label>
-            <label>не озвучивать ники <span class="hint">— через запятую</span></label>
-            <input id="tts-bl-users" class="wide" maxlength="2000" />
-            <label>не озвучивать сообщения с фразами <span class="hint">— через запятую</span></label>
-            <input id="tts-bl-phrases" class="wide" maxlength="2000" />
-            <label>ждать ответ бота, сек <input type="number" id="tts-timeout" min="10" max="180" style="width:80px" /></label>
-            <label>громкость на /tts, % <input type="number" id="tss-volume" min="0" max="100" style="width:80px" /></label>
-            <div class="row">
-              <button class="act" id="tss-save">💾 Сохранить</button>
-              <button class="act ghost" id="tss-test" title="фраза по всему пути: Telegram → Silero → страница /tts">▶ Тест</button>
-            </div>
-            <p class="hint" id="tts-result"></p>
-          </div>
-
-          <h3>4. Страница для OBS</h3>
-          <div class="addrow">
-            <input id="tts-embed-url" class="wide" readonly />
-            <button class="act" id="tts-embed-copy">Скопировать</button>
-            <a class="act ghost" id="tts-embed-open" target="_blank">Открыть</a>
-          </div>
-          <p class="hint">Добавь эту ссылку в OBS <b>отдельным Браузер-источником</b> (размер любой, он невидимый) — у него будет своя аудиодорожка в микшере; включи у источника «Управлять аудио через OBS», если хочешь регулировать громкость там. Звуки играют строго по одному. Если страница не открыта нигде — озвучка уходит в никуда. Проверить в браузере: открой ссылку, кликни по странице (браузер не играет звук без клика) и жми «▶ Тест».</p>
-          <p class="hint">Честно: живой вход в Telegram и ответы <code>@silero_voice_bot</code> при разработке проверены не были (нужен реальный аккаунт с подпиской) — если что-то не так, смотри «Системные» логи и файл <code>data/diag.log</code>.</p>
-          <p class="hint">💜 Логика озвучки основана на коде <b>Алексы</b> — проекте <a href="https://github.com/alexxa69420/TTV-Chat-2-Silero-Telegram-Bot" target="_blank" rel="noopener noreferrer">TTV-Chat-2-Silero-Telegram-Bot</a> (лицензия MIT), перенесённом на JavaScript.</p>
-        </div>
-      </details>
+      <p class="hint">🗣 Озвучка чата голосами Silero — <a href="#" class="goto-tab" data-tab="settings" data-subtab="settings-tts">настройки</a></p>
     </section>
 
     <!-- ============ МОДУЛИ ============ -->
@@ -1352,6 +1256,7 @@
         <button class="subtab" data-subtab="settings-proxy">🌐 Прокси</button>
         <button class="subtab" data-subtab="settings-vod">💾 Сохранение VOD</button>
         <button class="subtab" data-subtab="settings-donations">💰 Донаты</button>
+        <button class="subtab" data-subtab="settings-tts">🗣 TTS</button>
         <button class="subtab" data-subtab="settings-credits">💜 Благодарности</button>
       </div>
 
@@ -1594,6 +1499,104 @@
             </div>
             <p class="hint" id="dn-dpay-status"></p>
           </div>
+        </div>
+      </div>
+
+      <div id="sub-settings-tts" class="hidden">
+        <div class="card">
+          <h2>🗣 Озвучка чата голосами Silero (через Telegram)</h2>
+          <div class="tts-risk">
+            <b>⚠️ Прочитай перед включением.</b>
+            <ul>
+              <li>Фича работает через <b>автоматизацию пользовательского аккаунта Telegram</b> (юзербот): бот от имени аккаунта пишет <code>@silero_voice_bot</code> и забирает его голосовые ответы. Это не официальный API для ботов.</li>
+              <li><b>Лучше НЕ использовать свой основной аккаунт Telegram</b> — заведи отдельный (на отдельный номер).</li>
+              <li>Нужна <b>активная подписка</b> у <code>@silero_voice_bot</code> — без неё бот отвечает текстом, а не голосом.</li>
+              <li><b>Все риски — на тебе</b>: лимиты и блокировки аккаунта со стороны Telegram, условия использования <code>@silero_voice_bot</code>. Бот-панель за них не отвечает.</li>
+            </ul>
+          </div>
+          <p class="hint">Как это работает: сообщение чата Twitch → фильтры ниже → аккаунт Telegram шлёт <code>@silero_voice_bot</code> «<code>голос текст</code>» → ответное аудио сохраняется в <code>data/tts-cache</code> и играется на странице <code>/tts</code>. Запросы идут строго по одному. Зрители выбирают себе голос командой <code>!voice set &lt;голос&gt;</code> (или <code>!голос</code>, команды меняются ниже), список — <code>!voice list</code>, сброс — <code>!voice reset</code>. Основано на проекте TTV-Chat-2-Silero-Telegram-Bot (MIT).</p>
+
+          <h3>1. Библиотека GramJS</h3>
+          <p class="hint">Для Telegram нужна библиотека GramJS (npm-пакет <code>telegram</code>). Бот без неё работает как обычно — ставится только по кнопке, в папку <code>node_modules</code> бота (обновления её не трогают). Нужен интернет; установка — до 5 минут.</p>
+          <div class="row">
+            <button class="act" id="tts-install">📦 Установить GramJS</button>
+            <span class="hint" id="tts-install-status">…</span>
+          </div>
+
+          <h3>2. Вход в Telegram</h3>
+          <p class="hint" id="tts-account">…</p>
+          <details class="guide-box">
+            <summary><b>📖 Где взять api_id и api_hash? (нажми — покажу гайд)</b></summary>
+            <div class="guide-body">
+              <ol>
+                <li>Открой <a href="https://my.telegram.org/apps" target="_blank" rel="noreferrer" style="text-decoration:underline"><b>my.telegram.org → API development tools</b></a> и войди <u>тем аккаунтом, который будет озвучивать</u> (отдельным, не основным).</li>
+                <li>Создай приложение (название любое) → скопируй <b>App api_id</b> (число) и <b>App api_hash</b> (32 символа).</li>
+                <li>Впиши их ниже вместе с номером телефона этого аккаунта → «Отправить код». Код придёт в Telegram (или SMS).</li>
+                <li>Если на аккаунте включён облачный пароль (2FA) — панель попросит и его.</li>
+              </ol>
+              <p class="hint">api_id, api_hash и сессия хранятся только на твоём ПК — в <code>data/tts-silero.json</code> (не в settings.json, в git не попадают, панель их обратно не показывает). Код и пароль нигде не сохраняются.</p>
+            </div>
+          </details>
+          <div class="evcard" id="tts-login-form">
+            <label>api_id <input id="tts-api-id" inputmode="numeric" maxlength="12" autocomplete="off" placeholder="например: 1234567" /></label>
+            <label>api_hash <input type="password" id="tts-api-hash" class="wide" maxlength="32" autocomplete="off" placeholder="32 символа" /></label>
+            <label>телефон <input id="tts-phone" maxlength="20" autocomplete="off" placeholder="+79991234567" /></label>
+            <div class="row">
+              <button class="act" id="tts-login-start">📨 Отправить код</button>
+            </div>
+            <div class="row hidden" id="tts-code-row">
+              <label>код из Telegram <input id="tts-code" inputmode="numeric" maxlength="8" autocomplete="one-time-code" style="width:110px" /></label>
+              <button class="act" id="tts-code-send">Войти</button>
+            </div>
+            <div class="row hidden" id="tts-password-row">
+              <label>облачный пароль (2FA) <input type="password" id="tts-password" maxlength="256" autocomplete="off" /></label>
+              <button class="act" id="tts-password-send">Подтвердить</button>
+            </div>
+            <p class="hint" id="tts-login-status"></p>
+          </div>
+          <div class="row hidden" id="tts-logout-row" style="margin-top:12px">
+            <button class="act ghost" id="tts-logout">🚪 Выйти из Telegram (стереть сессию)</button>
+          </div>
+
+          <h3>3. Настройки озвучки</h3>
+          <div class="form">
+            <label><input type="checkbox" id="tss-enabled" /> озвучка включена <span class="hint">— выключено: к Telegram не подключаемся, чат не озвучивается</span></label>
+            <label>бот-синтезатор в Telegram <input id="tts-target" maxlength="33" placeholder="silero_voice_bot" /></label>
+            <label>голоса <span class="hint">— через запятую, как их понимает бот-синтезатор</span></label>
+            <input id="tts-voices" class="wide" maxlength="1000" />
+            <label>голос по умолчанию <input id="tts-default-voice" maxlength="32" /></label>
+            <label>максимум символов в сообщении <input type="number" id="tts-maxlen" min="10" max="1000" style="width:90px" /></label>
+            <label><input type="checkbox" id="tts-ignore-en" /> вырезать английские слова (латиницу)</label>
+            <label>что озвучивать <select id="tts-source" style="width:260px"><option value="chat">сообщения чата</option><option value="reward">только награду за баллы канала</option><option value="both">и чат, и награду</option></select></label>
+            <label id="tts-reward-row">название награды <input id="tts-reward-name" maxlength="45" placeholder="Озвучить сообщение" style="width:220px" /> <span class="hint">— создай её в Twitch с полем «Требуется ввод текста»; не вышло озвучить — баллы вернутся</span></label>
+            <label>команда для озвучки <input id="tts-trigger" maxlength="32" placeholder="например !tts" style="width:150px" /> <span class="hint">— пусто: озвучиваются все сообщения; задана: только «!tts текст» (сама команда не читается)</span></label>
+            <label>кого озвучивать <select id="tts-access" style="width:170px"><option value="everyone">все</option><option value="sub">сабы и выше</option><option value="vip">випы и выше</option><option value="mod">модеры и выше</option></select> <span class="hint">— стримера всегда</span></label>
+            <label>пауза для одного зрителя, сек <input type="number" id="tts-cooldown" min="0" max="3600" style="width:90px" /> <span class="hint">— 0: без паузы</span></label>
+            <label>команды выбора голоса <input id="tts-voice-cmds" maxlength="200" placeholder="!voice, !голос" style="width:220px" /> <span class="hint">— через запятую; первая показывается в подсказках</span></label>
+            <label>кто может выбирать голос <select id="tts-voice-access" style="width:170px"><option value="everyone">все</option><option value="sub">сабы и выше</option><option value="vip">випы и выше</option><option value="mod">модеры и выше</option></select></label>
+            <label><input type="checkbox" id="tts-ignore-cmd" /> не озвучивать команды (начинаются с <code>!</code> или <code>/</code>)</label>
+            <label>не озвучивать ники <span class="hint">— через запятую</span></label>
+            <input id="tts-bl-users" class="wide" maxlength="2000" />
+            <label>не озвучивать сообщения с фразами <span class="hint">— через запятую</span></label>
+            <input id="tts-bl-phrases" class="wide" maxlength="2000" />
+            <label>ждать ответ бота, сек <input type="number" id="tts-timeout" min="10" max="180" style="width:80px" /></label>
+            <label>громкость на /tts, % <input type="number" id="tss-volume" min="0" max="100" style="width:80px" /></label>
+            <div class="row">
+              <button class="act" id="tss-save">💾 Сохранить</button>
+              <button class="act ghost" id="tss-test" title="фраза по всему пути: Telegram → Silero → страница /tts">▶ Тест</button>
+            </div>
+            <p class="hint" id="tts-result"></p>
+          </div>
+
+          <h3>4. Страница для OBS</h3>
+          <div class="addrow">
+            <input id="tts-embed-url" class="wide" readonly />
+            <button class="act" id="tts-embed-copy">Скопировать</button>
+            <a class="act ghost" id="tts-embed-open" target="_blank">Открыть</a>
+          </div>
+          <p class="hint">Добавь эту ссылку в OBS <b>отдельным Браузер-источником</b> (размер любой, он невидимый) — у него будет своя аудиодорожка в микшере; включи у источника «Управлять аудио через OBS», если хочешь регулировать громкость там. Звуки играют строго по одному. Если страница не открыта нигде — озвучка уходит в никуда. Проверить в браузере: открой ссылку, кликни по странице (браузер не играет звук без клика) и жми «▶ Тест».</p>
+          <p class="hint">Честно: живой вход в Telegram и ответы <code>@silero_voice_bot</code> при разработке проверены не были (нужен реальный аккаунт с подпиской) — если что-то не так, смотри «Системные» логи и файл <code>data/diag.log</code>.</p>
+          <p class="hint">💜 Логика озвучки основана на коде <b>Алексы</b> — проекте <a href="https://github.com/alexxa69420/TTV-Chat-2-Silero-Telegram-Bot" target="_blank" rel="noopener noreferrer">TTV-Chat-2-Silero-Telegram-Bot</a> (лицензия MIT), перенесённом на JavaScript.</p>
         </div>
       </div>
 

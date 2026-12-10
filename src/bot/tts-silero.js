@@ -626,7 +626,7 @@ export async function loadGramJs() {
   try {
     main = await import('telegram');
   } catch (e) {
-    const err = new Error('GramJS не установлен — нажми «Установить GramJS» в панели (Оверлей → 🗣 Озвучка чата)');
+    const err = new Error('GramJS не установлен — нажми «Установить GramJS» в панели (Настройки → 🗣 TTS)');
     err.code = 'TTS_NO_GRAMJS';
     err.cause = e;
     throw err;
