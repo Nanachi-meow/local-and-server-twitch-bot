@@ -76,14 +76,23 @@ export const TTS_SILERO_DEFAULTS = Object.freeze({
   voiceAccess: 'everyone',             // кто может выбирать себе голос
   source: 'chat',       // что озвучивать: chat — сообщения чата | reward — текст награды за баллы | both
   rewardName: '',       // название награды канала (поле ввода текста у награды обязательно)
-  engine: 'silero',     // кто озвучивает: silero — бот Silero в Telegram | vtspog — программа VTS P.O.G. (локально)
+  engine: 'silero',     // кто озвучивает: silero — Silero → /tts | vtspog — VTS P.O.G. своим голосом | silero_pog — голос Silero, играет VTS P.O.G.
   pogUrl: 'http://127.0.0.1:3800', // локальный API VTS P.O.G.
   pogTts: '',           // движок P.O.G. ('' — какой выбран в самой программе)
   pogVoice: '',         // голос P.O.G. ('' — по умолчанию движка)
 });
 
 /** Кто озвучивает. */
-export const TTS_ENGINES = ['silero', 'vtspog'];
+export const TTS_ENGINES = ['silero', 'vtspog', 'silero_pog'];
+/** Команда бота Silero «присылай mp3» (P.O.G. принимает только mp3/wav, а по умолчанию приходит ogg). */
+export const SILERO_MP3_COMMAND = '/mp3';
+
+/** Тело POST /pog64: аудио в base64 с data-URI префиксом (mp3 / wav). Другие форматы — null. */
+export function pog64Body(buf, ext, user = '') {
+  const mime = ext === 'mp3' ? 'audio/mpeg' : ext === 'wav' ? 'audio/wav' : null;
+  if (!mime || !Buffer.isBuffer(buf)) return null;
+  return { user: String(user || ''), data: `data:${mime};base64,${buf.toString('base64')}` };
+}
 /** Движки VTS P.O.G. (параметр tts= у /pog); '' — не переопределять. */
 export const POG_TTS_ENGINES = ['', 'amazon', 'monster', 'SE', 'animalese', 'windows', 'tiktok', 'SAM', 'elevenlabs', 'random'];
 export const POG_TIMEOUT_MS = 5000;
@@ -727,6 +736,38 @@ export class TtsSilero {
   }
 
   get usePog() { return this.cfg.engine === 'vtspog'; }
+  /** Голос Silero, но играет VTS P.O.G. (аудио уходит в /pog64). */
+  get sileroToPog() { return this.cfg.engine === 'silero_pog'; }
+
+  /** Готовое аудио Silero → VTS P.O.G. (POST /pog64). */
+  async sendAudioToPog(buf, ext, user = '') {
+    const base = normalizePogUrl(this.cfg.pogUrl || TTS_SILERO_DEFAULTS.pogUrl);
+    if (!base) return { ok: false, error: 'адрес VTS P.O.G. — только http://127.0.0.1:порт или http://localhost:порт' };
+    const body = pog64Body(buf, ext, user);
+    if (!body) return { ok: false, error: `P.O.G. принимает mp3/wav, а пришёл ${ext}` };
+    const ctl = new AbortController();
+    const t = setTimeout(() => ctl.abort(), POG_TIMEOUT_MS * 2);
+    t.unref?.();
+    try {
+      const r = await this.fetchFn(`${base}/pog64`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: ctl.signal,
+      });
+      return r?.ok ? { ok: true } : { ok: false, error: `VTS P.O.G. ответил ${r?.status ?? '—'}` };
+    } catch (e) {
+      return { ok: false, error: `VTS P.O.G. ${e?.name === 'AbortError' ? 'не ответил за 10 с' : 'не запущен или другой порт'} (${base})` };
+    } finally {
+      clearTimeout(t);
+    }
+  }
+
+  /** Попросить Silero присылать mp3 (команда /mp3); ответ бота — текст, ждём до 10 с и не разбираем. */
+  async _askMp3() {
+    const pending = this._awaitResponse(10_000);
+    try { await this._send(SILERO_MP3_COMMAND); } catch (e) { this.waiter?.resolve(null); await pending; throw e; }
+    await pending;
+    this._mp3Client = this.client;
+    this.log('🗣 TTS: попросила Silero присылать mp3 (/mp3) — для VTS P.O.G.', 'info');
+  }
 
   /** Отдать текст программе VTS P.O.G. — озвучит она (своим движком, с ротиком модели). */
   async sendToPog(text, user = '') {
@@ -1116,7 +1157,7 @@ export class TtsSilero {
     }
     if (this.usePog) { await this.sendToPog(prepared, login); return; }
     const { voice } = ttsVoiceForUser(login, cfg, this.voices);
-    this.enqueue(buildSileroRequest(voice, prepared));
+    this.enqueue(buildSileroRequest(voice, prepared), { toPog: this.sileroToPog, user: login });
   }
 
   /**
@@ -1138,7 +1179,7 @@ export class TtsSilero {
       return this.sendToPog(prepared, login).then((r) => (r.ok ? { handled: true, ok: true } : { handled: true, ok: false, reason: r.error }));
     }
     const { voice } = ttsVoiceForUser(login, cfg, this.voices);
-    const r = this.enqueue(buildSileroRequest(voice, prepared));
+    const r = this.enqueue(buildSileroRequest(voice, prepared), { toPog: this.sileroToPog, user: login });
     return r.ok ? { handled: true, ok: true } : { handled: true, ok: false, reason: r.error };
   }
 
@@ -1146,10 +1187,10 @@ export class TtsSilero {
    *  onAudio({ id, url, volume }) — аудио отдаётся заказчику (озвучка доната играет
    *  в своём алерте на /overlay), а НЕ событием kind:'tts' на /tts; onFail(текст) —
    *  синтез не удался. Без хуков — прежний путь (страница /tts). */
-  enqueue(request, { test = false, onAudio = null, onFail = null } = {}) {
+  enqueue(request, { test = false, onAudio = null, onFail = null, toPog = false, user = '' } = {}) {
     if (!this.connected) return { ok: false, error: 'Telegram не подключён' };
     if (this.queue.length >= TTS_QUEUE_MAX) return { ok: false, error: 'Очередь озвучки переполнена' };
-    this.queue.push({ request, test, onAudio, onFail });
+    this.queue.push({ request, test, onAudio, onFail, toPog: toPog === true && !onAudio, user });
     this._pump();
     return { ok: true, position: this.queue.length };
   }
@@ -1166,7 +1207,7 @@ export class TtsSilero {
     if (!this.connected) return { ok: false, error: this.connecting ? 'Ещё подключаюсь к Telegram — секунду' : 'Telegram не подключён — войди в аккаунт' };
     const t = ttsPrepareText('', String(text || 'Проверка связи. Раз, два, три.'), { ...this.cfg, blacklistUsers: [], blacklistPhrases: [], ignoreCommands: false })
       ?? 'проверка связи';
-    return this.enqueue(buildSileroRequest(ttsDefaultVoice(this.cfg), t), { test: true });
+    return this.enqueue(buildSileroRequest(ttsDefaultVoice(this.cfg), t), { test: true, toPog: this.sileroToPog, user: 'тест' });
   }
 
   _pump() {
@@ -1236,6 +1277,8 @@ export class TtsSilero {
     const { request, test } = item;
     if (!this.botId) await this._resolveBot();
     if (!this.botId) { this._result(false, this.lastError || 'Бот-синтезатор не найден', test); return; }
+    // голос Silero → VTS P.O.G.: перед первым таким запросом на этом подключении — /mp3
+    if (item.toPog && this._mp3Client !== this.client) await this._askMp3();
     const timeoutMs = Math.max(10, Math.min(180, Number(this.cfg.responseTimeoutSec) || 45)) * 1000;
     const pending = this._awaitResponse(timeoutMs); // ждём ДО отправки: быстрый ответ не проскочит
     try {
@@ -1257,6 +1300,23 @@ export class TtsSilero {
     const mime = r.message.document?.mimeType ?? '';
     const ext = sniffTtsAudioExt(buf, mime);
     if (!ext) { this._result(false, 'ответ бота — не похожий на аудио файл', test); return; }
+    if (item.toPog) {
+      if (ext !== 'mp3' && ext !== 'wav') {
+        // /mp3 мог оказаться переключателем (выключил mp3) — пробуем ещё раз и повторяем запрос один раз
+        if (!item.mp3Retried) {
+          item.mp3Retried = true;
+          await this._askMp3();
+          return this._synthesize(item);
+        }
+        this._result(false, `Silero прислал ${ext}, а не mp3 — напиши боту /mp3 вручную в Telegram`, test);
+        return;
+      }
+      const sent = await this.sendAudioToPog(buf, ext, item.user);
+      if (!sent.ok) { this._result(false, sent.error, test); return; }
+      item.delivered = true;
+      this._result(true, test ? 'тест: голос Silero отправлен в VTS P.O.G.' : 'озвучено (VTS P.O.G.)', test);
+      return;
+    }
     const id = this.saveAudio(buf, ext);
     const volume = Math.max(0, Math.min(100, Number(this.cfg.volume ?? 70))) / 100;
     if (typeof item.onAudio === 'function') {

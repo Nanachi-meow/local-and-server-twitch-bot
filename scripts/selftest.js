@@ -7425,6 +7425,52 @@ ${fence}`;
       ok('P.O.G.: мердж — белые списки, чужие адреса не принимаются',
         curP.engine === 'vtspog' && curP.pogUrl === 'http://localhost:3801' && curP.pogTts === '' && curP.pogVoice === 'en_us_001' && wP.length === 2);
       ok('P.O.G.: по умолчанию — Silero (ничего не меняется у тех, кто обновился)', tts.TTS_SILERO_DEFAULTS.engine === 'silero');
+      // голос Silero → VTS P.O.G. (/pog64): /mp3 перед первым запросом, повтор при ogg
+      {
+        const b64 = tts.pog64Body(Buffer.from('ID3abc'), 'mp3', 'vasya');
+        ok('P.O.G. аудио: тело /pog64 — data-URI mp3/wav, ogg не принимается',
+          b64.user === 'vasya' && b64.data.startsWith('data:audio/mpeg;base64,') && tts.pog64Body(Buffer.from('x'), 'wav').data.startsWith('data:audio/wav;base64,')
+          && tts.pog64Body(Buffer.from('x'), 'ogg') === null);
+        const fa = Object.create(tts.TtsSilero.prototype);
+        Object.defineProperty(fa, 'cfg', { get: () => fa._cfg });
+        fa._cfg = { ...cfgT, enabled: true, engine: 'silero_pog', pogUrl: 'http://127.0.0.1:3800', responseTimeoutSec: 10 };
+        fa.log = () => {};
+        fa.botId = '777';
+        fa.waiter = null;
+        fa.lastResult = null;
+        const sentTg = [];
+        let replyFmt = ['ogg', 'mp3']; // первый аудио-ответ — ogg (/mp3 оказался переключателем), потом mp3
+        fa.client = { downloadMedia: async (m) => m.buf };
+        fa._send = async (req) => {
+          sentTg.push(req);
+          setTimeout(() => {
+            if (req === '/mp3') fa.waiter?.resolve({ text: 'Формат: mp3' });
+            else {
+              const f = replyFmt.shift() ?? 'mp3';
+              fa.waiter?.resolve({ message: { buf: f === 'mp3' ? Buffer.from('ID3xxxxxxxxxxxxxxx') : Buffer.from('OggSxxxxxxxxxxxxxx'), document: {} } });
+            }
+          }, 1);
+        };
+        const posts = [];
+        fa.fetchFn = async (url, opts) => { posts.push({ url, body: JSON.parse(opts.body) }); return { ok: true, status: 200 }; };
+        fa.saveAudio = () => { throw new Error('в P.O.G.-режиме файл не сохраняем'); };
+        const item = { request: 'bandit привет', toPog: true, user: 'vasya' };
+        await fa._synthesize(item);
+        ok('Silero→P.O.G.: перед первым запросом /mp3; пришёл ogg — ещё /mp3 и повтор; mp3 ушёл в /pog64 с ником',
+          sentTg.join('|') === '/mp3|bandit привет|/mp3|bandit привет' && posts.length === 1 && posts[0].url === 'http://127.0.0.1:3800/pog64'
+          && posts[0].body.user === 'vasya' && posts[0].body.data.startsWith('data:audio/mpeg;base64,') && item.delivered === true && fa.lastResult.ok === true);
+        sentTg.length = 0;
+        await fa._synthesize({ request: 'bandit ещё', toPog: true, user: 'petya' });
+        ok('Silero→P.O.G.: на том же подключении /mp3 больше не шлём', sentTg.join('|') === 'bandit ещё' && posts.length === 2);
+        replyFmt = ['ogg', 'ogg'];
+        sentTg.length = 0;
+        await fa._synthesize({ request: 'bandit упрямый', toPog: true, user: 'petya' });
+        ok('Silero→P.O.G.: ogg и после повтора — честная ошибка, без бесконечного цикла', /\/mp3 вручную/.test(fa.lastResult.text) && sentTg.length === 3 && posts.length === 2);
+        const qd = [];
+        fa.connected = true; fa.queue = []; fa.working = true; // насос не запускаем — смотрим очередь
+        fa.enqueue('x', { onAudio: () => {}, toPog: true });
+        ok('Silero→P.O.G.: озвучка доната (onAudio) в P.O.G. не уходит', fa.queue.at(-1).toPog === false);
+      }
     }
     const warnR = [];
     mergeTtsSilero(curG, { source: 'reward', rewardName: '  Озвучить сообщение  ' }, warnR);

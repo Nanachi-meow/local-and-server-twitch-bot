@@ -10027,9 +10027,12 @@ function ttsSourceUi() {
 $('#tts-source')?.addEventListener('change', ttsSourceUi);
 // Silero или VTS P.O.G.: показываем поля своего синтезатора
 function ttsEngineUi() {
-  const pog = $('#tts-engine')?.value === 'vtspog';
-  $('#tts-silero-opts')?.classList.toggle('hidden', pog);
-  $('#tts-pog-opts')?.classList.toggle('hidden', !pog);
+  const eng = $('#tts-engine')?.value || 'silero';
+  $('#tts-silero-opts')?.classList.toggle('hidden', eng === 'vtspog');
+  $('#tts-pog-opts')?.classList.toggle('hidden', eng === 'silero');
+  $('#tts-pog-voice-opts')?.classList.toggle('hidden', eng !== 'vtspog');
+  $('#tts-pog-hint-text')?.classList.toggle('hidden', eng !== 'vtspog');
+  $('#tts-pog-hint-audio')?.classList.toggle('hidden', eng !== 'silero_pog');
 }
 $('#tts-engine')?.addEventListener('change', ttsEngineUi);
 
