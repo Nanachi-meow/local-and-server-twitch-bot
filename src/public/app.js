@@ -8119,7 +8119,7 @@ function goalCardHtml(g, st, now) {
       </div>
       <details class="goal-hist"${goalHistOpen.has(g.id) ? ' open' : ''}>
         <summary class="hint">📜 история (${(g.history ?? []).length}${(g.history ?? []).length > 50 ? ', последние 50' : ''})</summary>
-        ${hist.length ? `<ul>${hist.map((h) => `<li>${esc(goalWhen(h.at))} <span class="${h.delta >= 0 ? 'plus' : 'minus'}">${h.delta >= 0 ? '+' : '−'}${GR.fmtRub(Math.abs(h.delta))} ₽</span> · ${h.source === 'donation' ? '💰 донат' : '✋ вручную'}${h.user ? ` · ${esc(h.user)}` : ''}</li>`).join('')}</ul>` : '<p class="hint">пока пусто</p>'}
+        ${hist.length ? `<ul>${hist.map((h) => `<li>${esc(goalWhen(h.at))} <span class="${h.delta >= 0 ? 'plus' : 'minus'}">${h.delta >= 0 ? '+' : '−'}${GR.fmtRub(Math.abs(h.delta))} ₽</span> · ${GR.goalSourceLabel(h.source)}${h.user ? ` · ${esc(h.user)}` : ''}</li>`).join('')}</ul>` : '<p class="hint">пока пусто</p>'}
       </details>
     </div>`;
 }
@@ -8329,6 +8329,8 @@ function gdRenderObj(o, div, api) {
 // ---------- свойства: описания полей по типу объекта ----------
 const GD_WEIGHTS = [[400, 'обычный'], [600, 'полужирный'], [700, 'жирный'], [800, 'очень жирный'], [900, 'чёрный']];
 const GD_ALIGNS = [['left', 'слева'], ['center', 'по центру'], ['right', 'справа']];
+// реакция виджета на донат — размах по сумме доната относительно цели
+const GD_REACT_OPTS = [['none', 'нет'], ['shake', 'тряска'], ['pulse', 'пульс'], ['flash', 'вспышка'], ['coins', 'монетки']];
 function gdGroups(o) {
   const groups = [{ title: 'Объект', fields: [
     { k: 'visible', t: 'chk', l: 'видимый на стриме' },
@@ -8357,6 +8359,8 @@ function gdGroups(o) {
         { k: 'imageEmpty', t: 'img', l: 'пустая', none: '— нет: полная, приглушённая —' },
         { k: 'imageDir', t: 'sel', l: 'направление', opts: [['up', 'снизу вверх'], ['down', 'сверху вниз'], ['right', 'слева направо'], ['left', 'справа налево'], ['circle', 'по кругу']] },
         { k: '_fit', t: 'fit', l: '⤢ рамку под пропорции картинки' },
+        { k: 'liquid', t: 'chk', l: '💧 жидкость (волна + пузырьки; кроме «по кругу»)' },
+        { k: 'react', t: 'sel', l: 'реакция на донат', opts: GD_REACT_OPTS },
         { k: '_hint', t: 'note', l: 'PNG с прозрачностью (бутылка, сердце) заливается по форме: пустая снизу, полная сверху под обрезкой.' },
       );
       groups.push({ title: 'Индикатор', fields: f });
@@ -8365,8 +8369,9 @@ function gdGroups(o) {
     if (o.kind === 'circle') {
       f.push({ k: 'thickness', t: 'num', l: 'толщина кольца', min: 2, max: 200 }, { k: 'radius', t: 'chk', l: 'круглые концы дуги', map: (v) => v > 0, unmap: (b) => (b ? 18 : 0) });
     } else {
-      f.push({ k: 'radius', t: 'num', l: 'закругление', min: 0, max: 500 }, { k: 'ticks', t: 'chk', l: 'засечки вех' });
+      f.push({ k: 'radius', t: 'num', l: 'закругление', min: 0, max: 500 }, { k: 'ticks', t: 'chk', l: 'засечки вех' }, { k: 'liquid', t: 'chk', l: '💧 жидкость (волна + пузырьки)' });
     }
+    f.push({ k: 'react', t: 'sel', l: 'реакция на донат', opts: GD_REACT_OPTS });
     f.push({ k: 'borderWidth', t: 'num', l: 'обводка, px', min: 0, max: 20 }, { k: 'borderColor', t: 'color', l: 'цвет обводки' }, { k: 'trackColor', t: 'color', l: 'фон шкалы' });
     groups.push({ title: 'Индикатор', fields: f });
     const fill = [{ k: 'fillMode', t: 'sel', l: 'заливка', opts: [['solid', 'цвет'], ['gradient', 'градиент']], rebuild: true }, { k: 'fillColor', t: 'color', l: o.fillMode === 'gradient' ? 'цвет 1' : 'цвет' }];

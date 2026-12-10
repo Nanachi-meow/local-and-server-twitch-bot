@@ -28,7 +28,7 @@
 <script type="module">
   import {
     GOAL_WIDGET_CSS, normalizeGoalDesign, goalSceneHtml, goalApplyProgress,
-    goalCelebrate, goalCelebrateLabel,
+    goalCelebrate, goalCelebrateLabel, goalReact, goalReactionStrength,
   } from '/goal-render.js';
 
   document.getElementById('gw-css').textContent = GOAL_WIDGET_CSS;
@@ -105,12 +105,23 @@
     goalCelebrate(root.querySelector('.gw'), goalCelebrateLabel(c));
   }
 
+  // рамка 🎯 общего оверлея (iframe, /goal без параметров): хозяйка выбрала свой
+  // виджет — уходим на него (имя сервер отдаёт, только если виджет существует)
+  const IN_FRAME = window.self !== window.top && !location.search;
+
   function apply(next, ev = null) {
     st = next;
+    if (IN_FRAME && /^[a-z0-9_-]{1,40}$/.test(String(next?.overlayWidget ?? ''))) { location.replace(`/goal/w/${next.overlayWidget}/?ovframe=1`); return; }
     if (Number.isFinite(Number(next?.serverNow))) clockOffset = Number(next.serverNow) - Date.now();
     const goal = currentGoal();
     if (ev?.celebrate && goal && (DEMO || ev.goalId === goal.id || (!ev.goalId && !PIN_ID))) pendingCelebrate = ev.celebrate;
     render();
+    // реакция индикатора на поступление (донат/саб/битсы/баллы — не ручная правка), размах по сумме
+    const gain = ev?.gain;
+    if (gain && goal && gain.goalId === goal.id && gain.delta > 0 && gain.source !== 'manual') {
+      const ind = normalizeGoalDesign(st?.design).objects.find((o) => o.type === 'indicator');
+      if (ind?.react && ind.react !== 'none') goalReact(root.querySelector('.gw'), ind.react, goalReactionStrength(gain.delta, goal.target));
+    }
   }
 
   async function loadState() {

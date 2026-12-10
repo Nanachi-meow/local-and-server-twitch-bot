@@ -28,6 +28,8 @@ export const GOAL_FILL_MODES = ['solid', 'gradient'];
 export const GOAL_IMAGE_DIRS = ['up', 'down', 'right', 'left', 'circle'];
 export const GOAL_ALIGNS = ['left', 'center', 'right'];
 export const GOAL_MILESTONES_MAX = 20;
+// реакция виджета на донат (сила — от суммы относительно цели, goalReactionStrength)
+export const GOAL_REACTIONS = ['none', 'shake', 'pulse', 'flash', 'coins'];
 export const GOAL_OBJECTS_MAX = 30;
 const IMAGE_EXT = ['png', 'apng', 'webp', 'gif', 'jpg', 'jpeg', 'svg'];
 
@@ -56,7 +58,7 @@ export function goalImageName(v) {
 // ---------- дефолты ----------
 const TEXT_DEFAULT = Object.freeze({ fontFamily: '', fontSize: 20, color: '#ffffff', fontWeight: 700, stroke: 0, strokeColor: '#000000', shadow: true, align: 'center' });
 const TYPE_DEFAULTS = Object.freeze({
-  indicator: { kind: 'bar', radius: 18, borderWidth: 2, borderColor: '#ffffff', trackColor: '#241e2e', fillMode: 'gradient', fillColor: '#8b5cf6', fillColor2: '#ec4899', fillAngle: 90, thickness: 16, imageFull: '', imageEmpty: '', imageDir: 'up', ticks: true },
+  indicator: { kind: 'bar', radius: 18, borderWidth: 2, borderColor: '#ffffff', trackColor: '#241e2e', fillMode: 'gradient', fillColor: '#8b5cf6', fillColor2: '#ec4899', fillAngle: 90, thickness: 16, imageFull: '', imageEmpty: '', imageDir: 'up', ticks: true, liquid: false, react: 'none' },
   title: { ...TEXT_DEFAULT, fontSize: 26 },
   progress: { ...TEXT_DEFAULT, format: 'full' },
   time: { ...TEXT_DEFAULT, fontSize: 16, color: '#d4d4d8', fontWeight: 600 },
@@ -123,6 +125,8 @@ export function normalizeGoalObject(raw, i = 0) {
       imageEmpty: goalImageName(o.imageEmpty),
       imageDir: pick(o.imageDir, GOAL_IMAGE_DIRS, D.imageDir),
       ticks: bool(o.ticks, D.ticks),
+      liquid: bool(o.liquid, D.liquid), // 💧 «жидкость»: волна на краю заливки + пузырьки (полосы и картинка)
+      react: pick(o.react, GOAL_REACTIONS, D.react),
     });
   } else if (type === 'backdrop') {
     Object.assign(base, {
@@ -412,6 +416,35 @@ export const GOAL_WIDGET_CSS = `
 @keyframes gw-conf{0%{opacity:1;transform:translate(0,0) rotate(0deg)}100%{opacity:0;transform:translate(var(--dx),var(--dy)) rotate(var(--rot))}}
 .gw-cel{position:absolute;left:50%;top:0;transform:translate(-50%,-60%) scale(.6);opacity:0;padding:4px 12px;border-radius:999px;background:rgba(14,11,22,.85);font-weight:800;font-size:16px;white-space:nowrap;z-index:61;transition:opacity .25s ease,transform .25s ease;pointer-events:none}
 .gw-cel.on{opacity:1;transform:translate(-50%,-60%) scale(1)}
+.gw-liq{position:absolute;inset:0;overflow:hidden;pointer-events:none;z-index:1}
+.gw-liq-in{position:absolute;inset:0}
+.gw-liq[data-dir="down"] .gw-liq-in{transform:scaleY(-1)}
+.gw-liq[data-dir="left"] .gw-liq-in{transform:scaleX(-1)}
+.gw-wave{position:absolute;opacity:0;transition:opacity .3s ease;will-change:transform}
+.gw-wave.on{opacity:1}
+.gw-wave.gw-back{opacity:0}
+.gw-wave.gw-back.on{opacity:.45}
+.gw-liq-img .gw-wave.on{opacity:.5}
+.gw-liq-img .gw-wave.gw-back.on{opacity:.25}
+.gw-liq[data-axis="v"] .gw-wave{left:0;width:calc(100% + var(--wl));height:var(--wh);background-repeat:repeat-x;background-size:var(--wl) 100%;animation:gw-wave-x 2.6s linear infinite}
+.gw-liq[data-axis="h"] .gw-wave{top:0;height:calc(100% + var(--wl));width:var(--wh);background-repeat:repeat-y;background-size:100% var(--wl);animation:gw-wave-y 2.6s linear infinite}
+.gw-liq .gw-wave.gw-back{animation-duration:4.1s;animation-direction:reverse}
+@keyframes gw-wave-x{from{transform:translateX(calc(-1 * var(--wl)))}to{transform:translateX(0)}}
+@keyframes gw-wave-y{from{transform:translateY(0)}to{transform:translateY(calc(-1 * var(--wl)))}}
+.gw-bub{position:absolute;left:0;bottom:0;overflow:hidden}
+.gw-liq[data-axis="v"] .gw-bub{right:0;height:0}
+.gw-liq[data-axis="h"] .gw-bub{top:0;width:0}
+.gw-bub i{position:absolute;bottom:-12px;width:var(--s);height:var(--s);border-radius:50%;background:rgba(255,255,255,.32);box-shadow:inset 0 0 0 1px rgba(255,255,255,.45);opacity:0;animation:gw-bub var(--d) linear var(--l) infinite;will-change:transform}
+@keyframes gw-bub{0%{transform:translate(0,0);opacity:0}12%{opacity:.9}100%{transform:translate(var(--sx),calc(-1 * var(--lh)));opacity:0}}
+.gw.gw-shake{animation:gw-shake .55s cubic-bezier(.36,.07,.19,.97) 1}
+@keyframes gw-shake{10%,90%{transform:translateX(calc(-.4 * var(--gw-amp,4px)))}20%,80%{transform:translateX(calc(.7 * var(--gw-amp,4px)))}30%,50%,70%{transform:translateX(calc(-1 * var(--gw-amp,4px))) rotate(-.4deg)}40%,60%{transform:translateX(var(--gw-amp,4px)) rotate(.4deg)}}
+.gw.gw-pop{animation:gw-pop .5s ease 1}
+@keyframes gw-pop{0%,100%{transform:scale(1)}40%{transform:scale(var(--gw-sc,1.05))}}
+.gw-flash{position:absolute;inset:-6px;border-radius:18px;pointer-events:none;z-index:59;background:radial-gradient(closest-side,rgba(255,255,255,var(--a,.6)),rgba(255,255,255,0));animation:gw-flash .7s ease-out forwards}
+@keyframes gw-flash{0%{opacity:0}20%{opacity:1}100%{opacity:0}}
+.gw-coins{position:absolute;inset:0;pointer-events:none;overflow:visible;z-index:58}
+.gw-coins b{position:absolute;top:-30px;width:18px;height:18px;margin-left:-9px;border-radius:50%;background:radial-gradient(circle at 35% 35%,#fff7c2,#f5b301 55%,#b7791f);color:#7a4b00;font:800 11px/18px Arial,sans-serif;text-align:center;opacity:0;animation:gw-coin 1.1s cubic-bezier(.4,0,.7,1) forwards}
+@keyframes gw-coin{0%{opacity:0;transform:translateY(0) rotate(0)}15%{opacity:1}85%{opacity:1}100%{opacity:0;transform:translateY(var(--fy)) rotate(var(--rot))}}
 `;
 
 function ticksHtml(o, ctx, vertical) {
@@ -429,6 +462,37 @@ function ticksHtml(o, ctx, vertical) {
   }).join('');
 }
 
+// ---------- 💧 «жидкость»: волна на краю заливки + пузырьки ----------
+// Лёгкая для CPU: два SVG-полотна волны едут transform-ом (композитор, без перерисовки
+// пикселей), 6 пузырьков — CSS-анимация. Позицию края ставит goalApplyProgress.
+const svgUri = (svg) => `url('data:image/svg+xml,${encodeURIComponent(svg)}')`;
+/** Плитка волны: axis 'v' — гребень сверху (заливка снизу вверх), 'h' — гребень справа. */
+export function goalWaveTile(axis, color) {
+  const c = /^#[0-9a-f]{6}$/i.test(String(color)) ? color : '#ffffff';
+  return axis === 'h'
+    ? svgUri(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 100" preserveAspectRatio="none"><path d="M10 0C18 25 18 25 10 50S2 75 10 100H0V0Z" fill="${c}"/></svg>`)
+    : svgUri(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 20" preserveAspectRatio="none"><path d="M0 10C25 2 25 2 50 10S75 18 100 10V20H0Z" fill="${c}"/></svg>`);
+}
+// пузырьки: фиксированный «случайный» набор — разметка стабильна (превью/тесты)
+const BUBBLES = [[12, 5, 3.1, 0], [28, 7, 4.2, 1.3], [46, 4, 2.7, 0.6], [61, 8, 4.8, 2.1], [77, 5, 3.4, 0.9], [90, 6, 3.9, 1.8]];
+function liquidHtml(o, ctx, dir, color, radiusCss, maskUrl = '') {
+  const k = ctx.k ?? 1;
+  const axis = dir === 'right' || dir === 'left' ? 'h' : 'v';
+  const across = axis === 'v' ? o.w : o.h; // поперёк движения края
+  const along = axis === 'v' ? o.h : o.w;
+  const wh = Math.max(3, Math.min(12, Math.min(o.w, o.h) * 0.25)) * k;
+  const wl = Math.max(16, Math.min(120, across * 0.6)) * k;
+  const lh = Math.max(20, axis === 'v' ? along : across) * k;
+  const mask = maskUrl ? `;-webkit-mask-image:url(${maskUrl});mask-image:url(${maskUrl});-webkit-mask-size:100% 100%;mask-size:100% 100%;-webkit-mask-repeat:no-repeat;mask-repeat:no-repeat` : '';
+  const bubbles = BUBBLES.map(([x, s, d, l]) => `<i style="left:${x}%;--s:${px(s * k)};--d:${d}s;--l:${l}s;--sx:${px((x % 2 ? 4 : -4) * k)}"></i>`).join('');
+  return `<div class="gw-liq" data-g="liq" data-dir="${dir}" data-axis="${axis}" style="${radiusCss};--wh:${px(wh)};--wl:${px(wl)};--lh:${px(lh)}${mask}">`
+    + '<div class="gw-liq-in">'
+    + `<div class="gw-wave gw-back" style="background-image:${goalWaveTile(axis, color)}"></div>`
+    + `<div class="gw-wave" style="background-image:${goalWaveTile(axis, color)}"></div>`
+    + `<div class="gw-bub">${bubbles}</div>`
+    + '</div></div>';
+}
+
 function indicatorHtml(o, ctx) {
   const k = ctx.k ?? 1;
   if (o.kind === 'bar' || o.kind === 'vbar') {
@@ -438,6 +502,7 @@ function indicatorHtml(o, ctx) {
     return `<div class="gw-ind">`
       + `<div class="gw-track" style="${r};background:${o.trackColor}"></div>`
       + `<div class="gw-fill" data-g="fill" data-dir="${vertical ? 'up' : 'right'}" data-r="${o.radius * k}" style="${r};background:${goalFillBackground(o)}"></div>`
+      + (o.liquid ? liquidHtml(o, ctx, vertical ? 'up' : 'right', o.fillMode === 'gradient' ? o.fillColor2 : o.fillColor, r) : '')
       + ticksHtml(o, ctx, vertical)
       + `<div class="gw-border" style="${r};${border}"></div>`
       + '</div>';
@@ -465,8 +530,13 @@ function indicatorHtml(o, ctx) {
     return ctx.preview ? '<div class="gw-img-missing">🖼 выбери картинку «полная» в свойствах — без неё заливке нечего показывать</div>' : '';
   }
   const emptyStyle = o.imageEmpty ? '' : ' style="filter:grayscale(1) brightness(.45);opacity:.75"';
+  // жидкость в картинке: слой волны/пузырьков вырезан маской по самой картинке «полная»
+  // (видно только внутри формы бутылки/сердца); «по кругу» — без жидкости
+  const liq = o.liquid && o.imageDir !== 'circle'
+    ? liquidHtml(o, ctx, o.imageDir, '#ffffff', 'border-radius:0', `/media/${encodeURIComponent(o.imageFull).replace(/[()']/g, (c) => `%${c.charCodeAt(0).toString(16)}`)}`).replace('class="gw-liq"', 'class="gw-liq gw-liq-img"') : '';
   return `<img class="gw-img-empty" alt="" src="${escHtml(mediaUrl(o.imageEmpty || o.imageFull))}"${emptyStyle}>`
-    + `<img class="gw-img-full" alt="" data-g="fill" data-dir="${o.imageDir}" data-r="0" src="${escHtml(mediaUrl(o.imageFull))}">`;
+    + `<img class="gw-img-full" alt="" data-g="fill" data-dir="${o.imageDir}" data-r="0" src="${escHtml(mediaUrl(o.imageFull))}">`
+    + liq;
 }
 
 /**
@@ -538,6 +608,76 @@ export function goalApplyProgress(root, goal, shownCollected) {
   }
   for (const el of root.querySelectorAll('[data-g="tick"]')) {
     el.classList.toggle('on', Number(shownCollected) >= Number(el.dataset.amt));
+  }
+  const pct = `${Math.round(f * 100000) / 1000}%`;
+  for (const el of root.querySelectorAll('[data-g="liq"]')) {
+    const h = el.dataset.axis === 'h';
+    const on = f > 0.002 && f < 0.995;
+    for (const w of el.querySelectorAll('.gw-wave')) {
+      w.style[h ? 'left' : 'bottom'] = `calc(${pct} - var(--wh) / 2)`;
+      w.classList.toggle('on', on);
+    }
+    const bub = el.querySelector('.gw-bub');
+    if (bub) bub.style[h ? 'width' : 'height'] = pct;
+  }
+}
+
+/** Сила реакции на донат 0..1: доля суммы от цели по логарифму (1% ≈ 0.36, 10% ≈ 0.64, 100% = 1). */
+export function goalReactionStrength(delta, target) {
+  const d = Number(delta);
+  if (!(d > 0)) return 0;
+  const t = Number(target);
+  const share = t > 0 ? d / t : d / 1000;
+  return Math.round((0.25 + 0.75 * Math.min(1, Math.log10(1 + share * 100) / 2)) * 100) / 100;
+}
+
+/** Реакция виджета на донат: shake / pulse / flash / coins, размах — по силе s (0..1). */
+export function goalReact(gw, kind, s = 0.5) {
+  if (!gw?.classList || !GOAL_REACTIONS.includes(kind) || kind === 'none') return;
+  const k = Math.max(0, Math.min(1, Number(s) || 0));
+  if (kind === 'shake' || kind === 'pulse') {
+    const cls = kind === 'shake' ? 'gw-shake' : 'gw-pop';
+    gw.style.setProperty('--gw-amp', `${Math.round((2 + 12 * k) * 10) / 10}px`);
+    gw.style.setProperty('--gw-sc', String(Math.round((1.02 + 0.09 * k) * 1000) / 1000));
+    gw.classList.remove(cls);
+    void gw.offsetWidth; // перезапуск, если донаты подряд
+    gw.classList.add(cls);
+    setTimeout(() => gw.classList.remove(cls), 650);
+    return;
+  }
+  if (kind === 'flash') {
+    const f = document.createElement('div');
+    f.className = 'gw-flash';
+    f.style.setProperty('--a', String(Math.round((0.3 + 0.55 * k) * 100) / 100));
+    gw.appendChild(f);
+    setTimeout(() => f.remove(), 800);
+    return;
+  }
+  const box = document.createElement('div');
+  box.className = 'gw-coins';
+  const n = 4 + Math.round(16 * k);
+  const h = gw.offsetHeight || 100;
+  for (let i = 0; i < n; i++) {
+    const b = document.createElement('b');
+    b.textContent = '₽';
+    b.style.left = `${8 + Math.random() * 84}%`;
+    b.style.setProperty('--fy', `${Math.round(h * (0.55 + Math.random() * 0.4) + 30)}px`);
+    b.style.setProperty('--rot', `${Math.round(Math.random() * 540 - 270)}deg`);
+    b.style.animationDelay = `${Math.round(Math.random() * 380)}ms`;
+    box.appendChild(b);
+  }
+  gw.appendChild(box);
+  setTimeout(() => box.remove(), 1700);
+}
+
+/** Подпись источника в истории цели. */
+export function goalSourceLabel(source) {
+  switch (source) {
+    case 'donation': return '💰 донат';
+    case 'sub': return '⭐ подписка';
+    case 'bits': return '✨ битсы';
+    case 'points': return '🪙 баллы канала';
+    default: return '✋ вручную';
   }
 }
 

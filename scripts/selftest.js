@@ -7568,6 +7568,437 @@ ${fence}`;
     && goalStatusOf({ active: false, endedAt: 1 }, nowT) === '■ завершена');
 }
 
+// ---------------- 🎯 Сборы: свои виджеты (/goal/w), жидкость, реакции, «не только донаты», инструкция ----------------
+{
+  const GW = await import('../src/bot/goal-widgets.js');
+  const GS = await import('../src/bot/goal-sources.js');
+  const GD = await import('../src/bot/goal-docs.js');
+  const GR = await import('../src/public/goal-render.js');
+  const G = await import('../src/bot/goals.js');
+  const { mergeDonationGoals } = await import('../src/bot/settings-merge.js');
+  const { csrfRejectReason } = await import('../src/server.js');
+  const vm = await import('node:vm');
+  const nowW = Date.UTC(2026, 11, 10, 12, 0, 0);
+
+  // ---- имена, пути, типы ----
+  ok('свои виджеты: имя — [a-z0-9_-]{1,40}; подсказка имени из файла (транслит, мусор → «-», пусто → widget)',
+    GW.isValidWidgetName('kolba_2-x') && !GW.isValidWidgetName('Kolba') && !GW.isValidWidgetName('') && !GW.isValidWidgetName('a'.repeat(41))
+    && !GW.isValidWidgetName('.staging') && !GW.isValidWidgetName('../x') && !GW.isValidWidgetName(5)
+    && GW.suggestWidgetName('Моя Колба.html') === 'moya-kolba' && GW.suggestWidgetName('!!!.html') === 'widget' && GW.suggestWidgetName('My_Widget v2') === 'my_widget-v2');
+  ok('свои виджеты: путь файла — без «..»/«.»/скрытых/пустых частей/обратных слэшей/двоеточий/NUL, глубина ≤ 5, только разрешённые типы; кириллица и пробелы можно',
+    GW.safeWidgetRelPath('img/фон 1.png') === 'img/фон 1.png' && GW.safeWidgetRelPath('index.html') === 'index.html'
+    && [ '../x.png', 'a/../b.png', './a.png', '.env.json', 'img/.hidden.png', 'a//b.png', '/abs.png', 'img\\a.png', 'C:x.png', 'a\0.png',
+      'x.exe', 'x', '', 'a/b/c/d/e/f.png', 'a.png.', 'evil.php', 'x.html/'].every((p) => GW.safeWidgetRelPath(p) === null));
+  ok('свои виджеты: Content-Type по расширению (html/js/css/json/картинки/видео/звук/шрифты), чужое — null',
+    GW.widgetFileType('a/b.HTML') === 'text/html; charset=utf-8' && GW.widgetFileType('x.js').startsWith('text/javascript')
+    && GW.widgetFileType('s.css').startsWith('text/css') && GW.widgetFileType('d.json').startsWith('application/json')
+    && GW.widgetFileType('a.svg') === 'image/svg+xml' && GW.widgetFileType('a.webm') === 'video/webm' && GW.widgetFileType('a.mp3') === 'audio/mpeg'
+    && GW.widgetFileType('f.woff2') === 'font/woff2' && GW.widgetFileType('f.ttf') === 'font/ttf'
+    && GW.widgetFileType('a.exe') === null && GW.widgetFileType('a.php') === null && GW.widgetFileType('noext') === null);
+  const wBase = fs.mkdtempSync(path.join(os.tmpdir(), 'gw-'));
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'gw-out-'));
+  fs.writeFileSync(path.join(outside, 'secret.json'), '{"token":"x"}');
+  fs.mkdirSync(path.join(wBase, 'w1', 'img'), { recursive: true });
+  fs.writeFileSync(path.join(wBase, 'w1', 'index.html'), '<html><head><title>Т</title></head><body></body></html>');
+  fs.writeFileSync(path.join(wBase, 'w1', 'img', 'a.png'), 'png');
+  let symOk = true;
+  try { fs.symlinkSync(path.join(outside, 'secret.json'), path.join(wBase, 'w1', 'leak.json')); } catch { symOk = false; }
+  ok('свои виджеты: файл вне папки виджета не отдаётся — «..», абсолютные, симлинк наружу, чужое имя виджета',
+    GW.resolveWidgetFile('w1', 'img/a.png', wBase) === path.join(wBase, 'w1', 'img', 'a.png')
+    && GW.resolveWidgetFile('w1', '../w1/index.html', wBase) === null && GW.resolveWidgetFile('w1', 'img/nope.png', wBase) === null
+    && GW.resolveWidgetFile('../w1', 'index.html', wBase) === null && GW.resolveWidgetFile('w1', 'img', wBase) === null
+    && (!symOk || GW.resolveWidgetFile('w1', 'leak.json', wBase) === null));
+  ok('свои виджеты: метаданные — заголовок, файлы (без симлинков), список виджетов только с index.html',
+    GW.readWidgetMeta('w1', wBase)?.title === 'Т' && JSON.stringify(GW.readWidgetMeta('w1', wBase).files) === JSON.stringify(['img/a.png', 'index.html'])
+    && GW.readWidgetMeta('nope', wBase) === null && JSON.stringify(GW.listWidgetNames(wBase)) === JSON.stringify(['w1']));
+
+  // ---- объявленные настройки ----
+  const declHtml = `<script type="application/json" id="goal-widget-settings">${JSON.stringify({ fields: [
+    { key: 'color', type: 'color', label: 'Цвет', default: '#FF4FA3' },
+    { key: 'title', type: 'text', label: 'Название', default: 'x'.repeat(50), maxLength: 10 },
+    { key: 'n', type: 'number', min: 10, max: 1, default: 99 },
+    { key: 'r', type: 'range', default: 50 },
+    { key: 'on', type: 'checkbox', default: 'yes' },
+    { key: 'shape', type: 'select', options: ['jar', { value: 'flask', label: 'колба' }, 'jar'], default: 'нет' },
+    { key: 'bg', type: 'image', default: 'img/a.png' },
+    { key: 'color', type: 'color' },
+    { key: '__proto__', type: 'text' },
+    { key: 'bad key', type: 'text' },
+    { key: 'v', type: 'video' },
+    { key: 'empty', type: 'select', options: [] },
+  ] })}</script>`;
+  const decl = GW.parseWidgetSettingsDecl(declHtml);
+  const byKey = Object.fromEntries(decl.fields.map((f) => [f.key, f]));
+  ok('свои виджеты: объявление настроек — 7 типов, дефолты нормализованы (цвет в нижнем регистре, текст ≤ maxLength, min/max переставлены, checkbox строго true, select — первый вариант, дубли без повторов), битые поля — человеческими ошибками',
+    decl.fields.length === 7 && decl.errors.length === 5
+    && byKey.color.default === '#ff4fa3' && byKey.title.default.length === 10 && byKey.n.min === 1 && byKey.n.max === 10 && byKey.n.default === 10
+    && byKey.r.min === 0 && byKey.r.max === 100 && byKey.r.default === 50 && byKey.on.default === false
+    && byKey.shape.options.length === 2 && byKey.shape.default === 'jar' && byKey.bg.default === 'img/a.png'
+    && decl.errors.some((e) => e.includes('повторяется')) && decl.errors.some((e) => e.includes('video')) && decl.errors.some((e) => e.includes('нет вариантов'))
+    && JSON.stringify(GW.parseWidgetSettingsDecl('<html>без блока</html>')) === JSON.stringify({ fields: [], errors: [] })
+    && GW.parseWidgetSettingsDecl('<script id="goal-widget-settings" type="application/json">{oops</script>').errors[0].includes('не JSON')
+    && GW.parseWidgetSettingsDecl("<script type='application/json' id='goal-widget-settings'>[{\"key\":\"a\",\"type\":\"checkbox\",\"default\":true}]</script>").fields[0].default === true);
+  const vals = GW.sanitizeWidgetValues(decl.fields, {
+    color: 'red', title: 'Очень длинное название', n: '7', r: 1e9, on: 'true', shape: 'flask', bg: '../../etc/x.png', чужой: 1, __proto__: { polluted: true },
+  }, ['img/a.png', 'index.html']);
+  ok('свои виджеты: значения против объявления — мусор → default, клампы, обрезка текста, только известные ключи, картинка — только своя/из overlay-media',
+    vals.color === '#ff4fa3' && vals.title === 'Очень длин' && vals.n === 7 && vals.r === 100 && vals.on === false && vals.shape === 'flask'
+    && vals.bg === 'img/a.png' && !('чужой' in vals) && Object.keys(vals).length === 7 && ({}).polluted === undefined
+    && GW.sanitizeWidgetImage('/media/bottle.png') === '/media/bottle.png' && GW.sanitizeWidgetImage('/media/../x.png') === null
+    && GW.sanitizeWidgetImage('img/a.png', ['index.html']) === null && GW.sanitizeWidgetImage('a.js') === null && GW.sanitizeWidgetImage('') === ''
+    && GW.sanitizeWidgetValues(decl.fields, { bg: '/media/фон.webp' }).bg === '/media/фон.webp');
+  const cliS = GW.widgetSettingsForClient('w1', decl.fields, { bg: 'img/фон 1.png' });
+  ok('свои виджеты: GoalWidget.settings — картинки виджета абсолютным адресом /goal/w/<имя>/… (с кодированием), overlay-media как есть',
+    cliS.bg === '/goal/w/w1/img/%D1%84%D0%BE%D0%BD%201.png' && GW.widgetSettingsForClient('w1', decl.fields, { bg: '/media/a.png' }).bg === '/media/a.png'
+    && GW.widgetSettingsForClient('w1', decl.fields, {}).color === '#ff4fa3');
+
+  // ---- данные для виджета: сервер и демо клиента — одна форма ----
+  const gData = GW.buildGoalWidgetData({ id: 'g1', title: 'Микрофон', target: 10000, collected: 12345.678, active: true, startAt: nowW - 1000, endAt: nowW + 90_500 },
+    { milestones: [{ amount: 2500, label: 'четверть' }, { amount: 15000, label: 'за целью' }], now: nowW, lastDonation: { user: 'Вася', amount: 500, message: 'привет', source: 'donation' }, defaultGoalId: 'g1' });
+  const gHalf = GW.buildGoalWidgetData({ id: 'g2', title: 'x', target: 1000, collected: 300 }, { milestones: [{ amount: 250, label: 'a' }, { amount: 500, label: 'b' }], now: nowW });
+  ok('свои виджеты: данные update — проценты (перебор > 100, зажатый, целый), остаток секунд, вехи внутри цели с reached, следующая веха с остатком, последний донат',
+    gData.collected === 12345.68 && gData.percent === 123.46 && gData.percentClamped === 100 && gData.percentFloor === 123 && gData.currency === '₽'
+    && gData.remainingSec === 90 && gData.reached === true && gData.isDefault === true && gData.milestones.length === 1 && gData.milestones[0].reached === true
+    && gData.nextMilestone === null && gData.lastDonation.user === 'Вася' && gData.lastDonation.message === 'привет'
+    && gHalf.remainingSec === null && gHalf.nextMilestone.amount === 500 && gHalf.nextMilestone.left === 200 && gHalf.isDefault === false
+    && gHalf.lastDonation === null && GW.buildGoalWidgetData(null) === null);
+  const apiSrc = fs.readFileSync(new URL('../src/public/goal-widget-api.js', import.meta.url), 'utf8');
+  const mkSandbox = (search) => {
+    const listeners = {};
+    const sb = {
+      console: { log() {}, warn() {}, error() {} }, URLSearchParams, setTimeout: () => 0, clearTimeout() {}, setInterval: () => 0,
+      location: { search, pathname: '/goal/w/kolba/', replace(u) { sb.__replaced = u; } },
+      document: { readyState: 'complete', documentElement: { style: {} }, getElementById: () => null, addEventListener() {} },
+      EventSource: function (url) { sb.__es = this; this.url = url; this.readyState = 0; this.close = () => {}; },
+      __GOAL_WIDGET_BOOT__: { name: 'kolba', settings: { color: '#ff4fa3' } },
+    };
+    sb.window = sb;
+    sb.__listeners = listeners;
+    vm.createContext(sb);
+    vm.runInContext(apiSrc, sb);
+    return sb;
+  };
+  const sbL = mkSandbox('?goal=g7&ovframe=1');
+  const GWc = sbL.GoalWidget;
+  const cData = GWc._build({ id: 'g1', title: 'Микрофон', target: 10000, collected: 12345.678, active: true, startAt: nowW - 1000, endAt: nowW + 90_500 },
+    [{ amount: 2500, label: 'четверть' }, { amount: 15000, label: 'за целью' }], { user: 'Вася', amount: 500, message: 'привет', source: 'donation' }, nowW);
+  const updates = [];
+  const dons = [];
+  GWc.on('update', (d) => updates.push(d));
+  GWc.on('donation', (e) => dons.push(e));
+  sbL.__es.onmessage({ data: JSON.stringify({ type: 'init', settings: { color: '#123456' }, data: gData, enabled: true, overlayWidget: 'kolba' }) });
+  sbL.__es.onmessage({ data: JSON.stringify({ type: 'donation', donation: { user: 'Петя', amount: 100, message: '', delta: 100, source: 'donation' }, data: gData }) });
+  const NBc = '\u00a0';
+  ok('свои виджеты: клиент GoalWidget — форма демо-данных совпадает с серверной (ключи и значения), SSE на /goal/wapi/feed с ?w=&goal=, init/donation доходят, настройки живые, format по-русски',
+    JSON.stringify(Object.keys(cData).sort()) === JSON.stringify(Object.keys(gData).sort())
+    && JSON.stringify({ ...cData, isDefault: true, enabled: true }) === JSON.stringify({ ...gData, enabled: true })
+    && sbL.__es.url === '/goal/wapi/feed?w=kolba&goal=g7' && updates.length === 1 && updates[0].title === 'Микрофон'
+    && dons.length === 1 && dons[0].user === 'Петя' && GWc.settings.color === '#123456' && GWc.name === 'kolba'
+    && GWc.format(12345.5) === `12${NBc}345,5` && GWc.format(1000.25) === `1${NBc}000,25` && GWc.format(-5) === '−5' && GWc.format(7, { digits: 2 }) === '7,00'
+    && GWc.formatRub(500) === `500${NBc}₽` && !sbL.__replaced);
+  sbL.__es.onmessage({ data: JSON.stringify({ type: 'update', data: null, enabled: false, overlayWidget: 'kolba' }) });
+  const hiddenWhenOff = sbL.document.documentElement.style.visibility === 'hidden';
+  sbL.__es.onmessage({ data: JSON.stringify({ type: 'update', data: gData, enabled: true, overlayWidget: '' }) });
+  const sbD = mkSandbox('?demo=1');
+  ok('свои виджеты: клиент прячет страницу, когда сборы выключены/цели нет; рамка оверлея уходит на /goal, если выбран встроенный; ?demo=1 — без сети (EventSource не создаётся)',
+    hiddenWhenOff && sbL.__replaced === '/goal' && sbD.GoalWidget.demo === true && sbD.__es === undefined);
+
+  // ---- вставка загрузчика в HTML ----
+  const inj = GW.injectWidgetBoot('<!DOCTYPE html><html><head><meta charset="utf-8"></head><body></body></html>', { name: 'w', settings: { t: '</script><script>alert(1)</script>' } });
+  const injHas = GW.injectWidgetBoot('<html><head><script src="/goal-widget-api.js"></script></head></html>', { name: 'w', settings: {} });
+  ok('свои виджеты: в HTML сразу после <head> — стартовые данные (без «</script>» внутри) и клиент API; если автор подключил сам — не дублируется; без <head> — после <html>/в начало',
+    inj.indexOf('__GOAL_WIDGET_BOOT__') > inj.indexOf('<head>') && inj.indexOf('__GOAL_WIDGET_BOOT__') < inj.indexOf('<meta')
+    && inj.includes('<script src="/goal-widget-api.js"></script>') && !inj.includes('</script><script>alert') && inj.includes('\\u003c/script>')
+    && (injHas.match(/goal-widget-api\.js/g) ?? []).length === 1
+    && GW.injectWidgetBoot('<p>x</p>', { name: 'w' }).startsWith('<script>window.__GOAL_WIDGET_BOOT__=')
+    && GW.injectWidgetBoot('<html lang="ru"><p>', { name: 'w' }).startsWith('<html lang="ru"><script>'));
+
+  // ---- курсы «не только донаты» ----
+  const R = { subRub: 100, bitsRubPer100: 50, pointsRubPer1000: 10 };
+  const notif = (notice_type, extra) => ({ broadcaster_user_id: '1', chatter_user_name: 'Саб', notice_type, ...extra });
+  ok('сборы: курсы — мусор/минус → 0 (выкл), потолок; из коробки (пусто) всё 0',
+    JSON.stringify(GS.sanitizeGoalRates({ subRub: '150.555', bitsRubPer100: -5, pointsRubPer1000: 'x' })) === JSON.stringify({ subRub: 150.56, bitsRubPer100: 0, pointsRubPer1000: 0 })
+    && GS.sanitizeGoalRates({ subRub: 1e12 }).subRub === GS.GOAL_RATE_MAX && JSON.stringify(GS.sanitizeGoalRates(undefined)) === JSON.stringify({ subRub: 0, bitsRubPer100: 0, pointsRubPer1000: 0 }));
+  ok('сборы: саб/ресаб/подарок — курс × тир (1/2/5), подарок сообществу — × количество, одиночные подарки из него не считаются второй раз, общий чат (shared_chat_*) — мимо',
+    GS.goalGainFromTwitch('channel.chat.notification', notif('sub', { sub: { sub_tier: '1000', is_prime: true } }), R)?.amount === 100
+    && GS.goalGainFromTwitch('channel.chat.notification', notif('resub', { resub: { sub_tier: '2000' } }), R)?.amount === 200
+    && GS.goalGainFromTwitch('channel.chat.notification', notif('sub_gift', { sub_gift: { sub_tier: '3000' } }), R)?.amount === 500
+    && GS.goalGainFromTwitch('channel.chat.notification', notif('sub_gift', { sub_gift: { sub_tier: '1000', community_gift_id: 'c1' } }), R) === null
+    && GS.goalGainFromTwitch('channel.chat.notification', notif('community_sub_gift', { community_sub_gift: { total: 5, sub_tier: '1000' } }), R)?.amount === 500
+    && GS.goalGainFromTwitch('channel.chat.notification', notif('shared_chat_sub', { sub: { sub_tier: '1000' } }), R) === null
+    && GS.goalGainFromTwitch('channel.chat.notification', notif('raid', { raid: {} }), R) === null
+    && GS.goalGainFromTwitch('channel.chat.notification', notif('sub', { sub: { sub_tier: '1000' } }), { subRub: 0 }) === null
+    && GS.goalGainFromTwitch('channel.chat.notification', notif('sub', { sub: {} }), R).source === 'sub');
+  ok('сборы: битсы — из чат-сообщения с чиром (курс за 100), баллы — стоимость награды (курс за 1000); без курса/битсов — null',
+    GS.goalGainFromTwitch('channel.chat.message', { chatter_user_name: 'Чирер', cheer: { bits: 250 } }, R)?.amount === 125
+    && GS.goalGainFromTwitch('channel.chat.message', { chatter_user_name: 'Чирер', cheer: { bits: 250 } }, R).source === 'bits'
+    && GS.goalGainFromTwitch('channel.chat.message', { chatter_user_name: 'x' }, R) === null
+    && GS.goalGainFromTwitch('channel.channel_points_custom_reward_redemption.add', { user_name: 'Зритель', reward: { cost: 5000 } }, R)?.amount === 50
+    && GS.goalGainFromTwitch('channel.channel_points_custom_reward_redemption.add', { reward: { cost: 5000 } }, { pointsRubPer1000: 0 }) === null
+    && GS.goalGainFromTwitch('stream.online', {}, R) === null);
+  const pushesW = [];
+  const stW = { donationGoals: { enabled: false, rates: R, design: { milestones: [{ amount: 500, label: 'полпути' }] } } };
+  const gmW = new G.GoalsManager({ settings: stW, now: () => nowW, push: (p) => pushesW.push(p) });
+  const gw1 = gmW.create({ title: 'Стул', target: 1000 });
+  gmW.start(gw1.id);
+  const subEv = notif('sub', { sub: { sub_tier: '2000' } });
+  const offR = gmW.onTwitchEvent('channel.chat.notification', subEv, '1');
+  stW.donationGoals.enabled = true;
+  const otherR = gmW.onTwitchEvent('channel.chat.notification', { ...subEv, broadcaster_user_id: '2' }, '1');
+  const subR = gmW.onTwitchEvent('channel.chat.notification', subEv, '1');
+  ok('сборы: саб основного канала по курсу → в цель по умолчанию с источником «sub» (выключено/чужой канал — мимо), пуш несёт gain для реакции и своих виджетов, последнее поступление помнится',
+    offR === null && otherR === null && subR?.delta === 200 && gw1.collected === 200 && gw1.history.at(-1).source === 'sub' && gw1.history.at(-1).user === 'Саб'
+    && pushesW.at(-1).gain?.goalId === gw1.id && pushesW.at(-1).gain.source === 'sub' && pushesW.at(-1).gain.delta === 200
+    && gmW.lastIncome(gw1).source === 'sub' && gmW.onTwitchEvent('channel.chat.notification', subEv, null) === null);
+  gmW.onDonation({ amount: 350, name: 'Вася', message: 'на стул!' });
+  const gmW2 = new G.GoalsManager({ settings: stW, push: () => {} });
+  gmW2._load(JSON.parse(JSON.stringify(gmW._store())));
+  ok('сборы: донат с сообщением → lastIncome и gain с message; источники sub/bits/points переживают рестарт, после рестарта последнее — из истории (без сообщения); подписи истории',
+    gmW.lastIncome(gw1).message === 'на стул!' && pushesW.at(-1).gain.message === 'на стул!' && pushesW.at(-1).celebrate?.[0]?.kind === 'milestone'
+    && gmW2.get(gw1.id).history.some((h) => h.source === 'sub') && gmW2.lastIncome(gmW2.get(gw1.id)).user === 'Вася' && gmW2.lastIncome(gmW2.get(gw1.id)).message === ''
+    && GR.goalSourceLabel('sub') === '⭐ подписка' && GR.goalSourceLabel('bits') === '✨ битсы' && GR.goalSourceLabel('points') === '🪙 баллы канала'
+    && GR.goalSourceLabel('donation') === '💰 донат' && GR.goalSourceLabel('что-то') === '✋ вручную');
+
+  // ---- merge-слой: свои виджеты, рамка оверлея, курсы ----
+  const curW = { enabled: true, design: {}, чужой: 1, customWidgets: { old: { a: 1 }, gone: { b: 2 } } };
+  const metaStub = (n) => (n === 'w1' || n === 'old' ? { fields: decl.fields, files: ['img/a.png', 'index.html'] } : null);
+  GW.mergeGoalWidgetSettings(curW, { customWidgets: { w1: { color: '#00ff00', n: 999 }, gone: null, 'BAD': { x: 1 }, nope: { x: 1 } }, overlayWidget: '../x', rates: { subRub: 5 } }, { readMeta: metaStub });
+  const curW2 = { enabled: false, design: {} };
+  mergeDonationGoals(curW2, { overlayWidget: 'kolba', rates: { bitsRubPer100: 10 } });
+  mergeDonationGoals(curW2, { rates: { subRub: 3 } });
+  ok('свои виджеты: merge — значения по объявлению с диска (клампы), null удаляет, чужие/несуществующие имена мимо, старые не трогаются; рамка оверлея — только валидное имя; курсы мержатся по полям; mergeDonationGoals проводит всё это',
+    curW.customWidgets.w1.color === '#00ff00' && curW.customWidgets.w1.n === 10 && curW.customWidgets.w1.shape === 'jar'
+    && !('gone' in curW.customWidgets) && !('BAD' in curW.customWidgets) && !('nope' in curW.customWidgets) && curW.customWidgets.old.a === 1
+    && curW.overlayWidget === '' && curW.rates.subRub === 5 && curW.rates.bitsRubPer100 === 0 && curW.чужой === 1
+    && curW2.overlayWidget === 'kolba' && curW2.rates.bitsRubPer100 === 10 && curW2.rates.subRub === 3 && curW2.enabled === false
+    && GW.overlayWidgetName({ overlayWidget: 'w1' }, wBase) === 'w1' && GW.overlayWidgetName({ overlayWidget: 'nope' }, wBase) === '');
+
+  // ---- встроенный виджет: жидкость и реакции ----
+  const barL = GR.normalizeGoalObject({ type: 'indicator', kind: 'bar', liquid: true, fillMode: 'solid', fillColor: '#34d399' });
+  const vbarL = GR.normalizeGoalObject({ type: 'indicator', kind: 'vbar', liquid: true, w: 40, h: 230 });
+  const imgL = GR.normalizeGoalObject({ type: 'indicator', kind: 'image', imageFull: "бутылка (1)'.png", imageDir: 'up', liquid: true });
+  const barH = GR.goalObjInner(barL, { goal: { target: 100 } });
+  const vbarH = GR.goalObjInner(vbarL, { goal: { target: 100 } });
+  const imgH = GR.goalObjInner(imgL, { goal: { target: 100 } });
+  ok('сборы: стиль «жидкость» — слой волны + пузырьков у полос (ось по направлению, цвет гребня = цвет заливки) и у картинки (маска по самой картинке, имя файла экранировано); по кругу/выключено — без слоя; дефолт — выкл, реакция «нет»',
+    barH.includes('data-g="liq"') && barH.includes('data-axis="h"') && barH.includes(encodeURIComponent('#34d399')) && (barH.match(/gw-wave/g) ?? []).length === 2
+    && (barH.match(/<i style=/g) ?? []).length === 6 && vbarH.includes('data-axis="v"') && vbarH.includes('data-dir="up"')
+    && imgH.includes('gw-liq-img') && /mask-image:url\(\/media\/[^()'"\s]+\.png\);/.test(imgH)
+    && !GR.goalObjInner({ ...imgL, imageDir: 'circle' }, { goal: { target: 100 } }).includes('data-g="liq"')
+    && !GR.goalObjInner(GR.normalizeGoalObject({ type: 'indicator', kind: 'circle', liquid: true }), { goal: { target: 100 } }).includes('data-g="liq"')
+    && !GR.goalObjInner(GR.normalizeGoalObject({ type: 'indicator' }), { goal: { target: 100 } }).includes('data-g="liq"')
+    && GR.normalizeGoalObject({ type: 'indicator' }).liquid === false && GR.normalizeGoalObject({ type: 'indicator' }).react === 'none'
+    && GR.normalizeGoalObject({ type: 'indicator', react: 'взрыв' }).react === 'none' && GR.normalizeGoalObject({ type: 'indicator', react: 'coins' }).react === 'coins'
+    && GR.GOAL_WIDGET_CSS.includes('@keyframes gw-wave-x') && GR.GOAL_WIDGET_CSS.includes('@keyframes gw-shake') && GR.GOAL_WIDGET_CSS.includes('.gw-coins b'));
+  ok('сборы: сила реакции на донат — от доли в цели, монотонно, 0 для нуля/минуса, ровно 1 при 100%+',
+    GR.goalReactionStrength(0, 1000) === 0 && GR.goalReactionStrength(-5, 1000) === 0 && GR.goalReactionStrength(100, 10000) < GR.goalReactionStrength(1000, 10000)
+    && GR.goalReactionStrength(1000, 10000) < GR.goalReactionStrength(5000, 10000) && GR.goalReactionStrength(10000, 10000) === 1
+    && GR.goalReactionStrength(1e9, 1) === 1 && GR.goalReactionStrength(10, 0) > 0 && GR.goalReactionStrength(1, 1e9) >= 0.25);
+  const waveColors = [GR.goalWaveTile('v', 'red'), GR.goalWaveTile('h', '#abcdef')];
+  ok('сборы: плитка волны — data-URI SVG без кавычек, ломающих style-атрибут; мусорный цвет → белый',
+    waveColors[0].includes(encodeURIComponent('#ffffff')) && waveColors[1].includes(encodeURIComponent('#abcdef'))
+    && waveColors.every((w) => !w.slice(5, -2).includes("'") && !w.includes('"')));
+
+  // ---- 📖 инструкция: md → html ----
+  const mdT = GD.mdToHtml('# Заголовок\n\nТекст **жирный** и `<b>код</b>` и [ссылка](https://example.org) и [плохая](javascript:alert(1)).\n\n## Раздел API\n\n- раз\n- два\n\n1. один\n2. два\n\n> цитата\n\n| a | b |\n| --- | --- |\n| `x` | y |\n\n```html\n<script>alert(1)</script>\n```\n\n```prompt\nСделай мне виджет\n```\n\n---\n');
+  ok('инструкция: md→html — заголовки с якорями и оглавлением, экранирование кода, жирный, ссылки только http(s)/относительные, списки, цитата, таблица, блок «промпт для ИИ»',
+    mdT.html.includes('<h1 id="заголовок">') && mdT.html.includes('<h2 id="раздел-api">') && mdT.toc.length === 1 && mdT.toc[0].id === 'раздел-api'
+    && mdT.html.includes('<b>жирный</b>') && mdT.html.includes('<code>&lt;b&gt;код&lt;/b&gt;</code>') && mdT.html.includes('<a href="https://example.org" target="_blank" rel="noopener noreferrer">ссылка</a>')
+    && !mdT.html.includes('javascript:') && mdT.html.includes('<ul><li>раз</li><li>два</li></ul>') && mdT.html.includes('<ol><li>один</li><li>два</li></ol>')
+    && mdT.html.includes('<blockquote><p>цитата</p></blockquote>') && mdT.html.includes('<th>a</th>') && mdT.html.includes('<td><code>x</code></td>')
+    && mdT.html.includes('<pre class="lang-html"><code>&lt;script&gt;alert(1)&lt;/script&gt;</code></pre>') && mdT.html.includes('<pre class="ai-prompt"><code>Сделай мне виджет</code></pre>')
+    && mdT.html.includes('<hr>') && !/<script>alert/.test(mdT.html));
+  const docMd = fs.readFileSync(new URL('../docs/custom-goal-widget.md', import.meta.url), 'utf8');
+  const docPage = GD.goalDocsPageHtml(docMd);
+  ok('инструкция: один источник docs/custom-goal-widget.md — разделы (что это, быстрый старт, события, данные, настройки, демо, лимиты и безопасность, если не работает, промпт для ИИ); страница — кнопки «скачать пример/.md», «сохранить в PDF» (print-стили: светлый фон, без кнопок, перенос кода), «📋 копировать» у каждого блока',
+    ['## Что это', '## Быстрый старт', '## API: события', '## API: данные цели', '## Настройки виджета', '## Демо-режим', '## Файлы, лимиты, безопасность', '## Если не работает', '## Промпт для ИИ'].every((h) => docMd.includes(h))
+    && (docMd.match(/```prompt/g) ?? []).length === 1 && docMd.includes('sandbox allow-scripts')
+    && docPage.includes('href="/docs/goal-widget/example.html" download') && docPage.includes('href="/docs/goal-widget.md" download')
+    && docPage.includes('window.print()') && docPage.includes('@media print') && /@media print[\s\S]*body \{ background: #fff/.test(docPage)
+    && /@media print[\s\S]*\.copy, \.bar/.test(docPage) && /@media print[\s\S]*white-space: pre-wrap/.test(docPage)
+    && docPage.includes("'📋 копировать'") && docPage.includes('class="ai-prompt"') && docPage.includes('<nav class="toc no-print">'));
+  const brightBlueW = (hex) => { const n = parseInt(hex.slice(1), 16); return (n & 255) > 200 && (n >> 16) < 110 && ((n >> 8) & 255) < 170; };
+  const exHtml = fs.readFileSync(new URL('../docs/goal-widget-example/index.html', import.meta.url), 'utf8');
+  const exDecl = GW.parseWidgetSettingsDecl(exHtml);
+  ok('пример виджета: объявляет настройки (≥ 8 полей, все 7 типов, без ошибок), слушает update/donation/milestone/reached/settings, волна/пузырьки/всплеск/тряска/засечки/праздник, метки «✏️ МЕНЯЙ ТУТ», без внешней сети и ярко-синего',
+    exDecl.errors.length === 0 && exDecl.fields.length >= 8 && GW.GOAL_WIDGET_FIELD_TYPES.every((t) => exDecl.fields.some((f) => f.type === t))
+    && ["on('update'", "on('donation'", "on('milestone'", "on('reached'", "on('settings'"].every((s) => exHtml.includes(`GoalWidget.${s}`))
+    && ['@keyframes wave', '@keyframes bubble', 'function splash', 'function renderTicks', 'function celebrate'].every((s) => exHtml.includes(s))
+    && (exHtml.match(/✏️ МЕНЯЙ ТУТ/g) ?? []).length >= 5 && !/(src|href)\s*=\s*["']https?:/i.test(exHtml) && !/@import|url\(\s*["']?https?:/i.test(exHtml)
+    && !(exHtml.match(/#[0-9a-f]{6}\b/gi) ?? []).some(brightBlueW) && exHtml.includes('<script src="/goal-widget-api.js"></script>'));
+
+  // ---- HTTP: загрузка, песочница, CORS только на данные, лента, инструкция, рамка оверлея ----
+  const { createHttpServer } = await import('../src/server.js');
+  const httpW = (await import('node:http')).default;
+  const logW = [];
+  const appW = {
+    port: 0, goals: gmW, settings: stW, logs: { system: { push: (x) => logW.push(x) } },
+    saveSettings: (patch) => { if (patch?.donationGoals) mergeDonationGoals(stW.donationGoals, patch.donationGoals); return {}; },
+  };
+  const srvW = createHttpServer({ app: appW });
+  await step('свои виджеты: http listen', new Promise((r) => srvW.listen(0, '127.0.0.1', r)));
+  const portW = srvW.address().port;
+  const reqW = (method, p, { body = null, headers = {} } = {}) => new Promise((resolve, reject) => {
+    const rq = httpW.request({ host: '127.0.0.1', port: portW, path: p, method, headers: { host: `localhost:${portW}`, ...headers } }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => resolve({ status: res.statusCode, h: res.headers, body: Buffer.concat(chunks).toString('utf8') }));
+    });
+    rq.on('error', reject);
+    if (body !== null) rq.write(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body));
+    rq.end();
+  });
+  const jpost = (p, body, headers = {}) => reqW('POST', p, { body, headers: { 'content-type': 'application/json', ...headers } });
+  const widgetHtml = '<!DOCTYPE html><html><head><title>Колба</title><script type="application/json" id="goal-widget-settings">{"fields":[{"key":"color","type":"color","label":"Цвет","default":"#ff4fa3"},{"key":"bg","type":"image","label":"Фон","default":"img/a.png"}]}</script></head><body><script>GoalWidget.on("update",()=>{})</script></body></html>';
+  const csrfNull = await step('свои виджеты: POST из песочницы', jpost('/api/goal-widgets/begin', { name: 'kolba' }, { origin: 'null', 'sec-fetch-site': 'cross-site' }));
+  ok('свои виджеты: страница в песочнице (Origin: null / cross-site) НЕ может менять бота — CSRF-гард режет POST/PUT/DELETE, а GET-роуты с побочными эффектами — тоже',
+    csrfNull.status === 403 && csrfRejectReason({ method: 'PUT', route: '/api/settings', headers: { host: 'localhost:1', origin: 'null' } }) !== null
+    && csrfRejectReason({ method: 'POST', route: '/api/actions/goal-set', headers: { host: 'localhost:1', 'sec-fetch-site': 'cross-site' } }) !== null
+    && csrfRejectReason({ method: 'GET', route: '/auth/bot', headers: { host: 'localhost:1', origin: 'null', 'sec-fetch-site': 'cross-site' } }) !== null);
+  const b1 = JSON.parse((await step('свои виджеты: begin', jpost('/api/goal-widgets/begin', { name: 'kolba' }))).body);
+  const f1 = await step('свои виджеты: file index', reqW('POST', `/api/goal-widgets/file?token=${b1.token}&path=index.html`, { body: widgetHtml }));
+  const f2 = await step('свои виджеты: file png', reqW('POST', `/api/goal-widgets/file?token=${b1.token}&path=${encodeURIComponent('img/a.png')}`, { body: Buffer.from([0x89, 0x50, 0x4e, 0x47]) }));
+  const fBad = await step('свои виджеты: file traversal', reqW('POST', `/api/goal-widgets/file?token=${b1.token}&path=${encodeURIComponent('../../evil.js')}`, { body: 'x' }));
+  const fBig = await step('свои виджеты: file big', reqW('POST', `/api/goal-widgets/file?token=${b1.token}&path=big.png`, { body: Buffer.alloc(GW.GOAL_WIDGET_LIMITS.fileBytes + 10) }));
+  const c1 = await step('свои виджеты: commit', jpost('/api/goal-widgets/commit', { token: b1.token }));
+  const c1j = JSON.parse(c1.body);
+  const dupBegin = await step('свои виджеты: begin dup', jpost('/api/goal-widgets/begin', { name: 'kolba' }));
+  const b2 = JSON.parse((await step('свои виджеты: begin no index', jpost('/api/goal-widgets/begin', { name: 'noindex' }))).body);
+  await step('свои виджеты: file css', reqW('POST', `/api/goal-widgets/file?token=${b2.token}&path=a.css`, { body: 'a{}' }));
+  const c2 = await step('свои виджеты: commit no index', jpost('/api/goal-widgets/commit', { token: b2.token }));
+  ok('свои виджеты: загрузка staging → commit — файлы по одному сырыми байтами, путь с «..» и файл больше 5 МБ отклонены, без index.html — отказ; имя занято — 409 «заменить?»; в настройки — значения по умолчанию',
+    f1.status === 200 && f2.status === 200 && fBad.status === 400 && fBig.status === 413 && c1.status === 200 && c1j.widget.name === 'kolba'
+    && JSON.stringify(c1j.widget.files) === JSON.stringify(['img/a.png', 'index.html']) && c1j.widgets.some((w) => w.name === 'kolba' && w.fields.length === 2)
+    && dupBegin.status === 409 && /заменить\?$/.test(JSON.parse(dupBegin.body).error) && c2.status === 400 && /index\.html/.test(JSON.parse(c2.body).error)
+    && !fs.existsSync(path.join(GW.GOAL_WIDGETS_DIR, 'noindex')) && stW.donationGoals.customWidgets?.kolba?.color === '#ff4fa3'
+    && logW.some((x) => /kolba/.test(x.message)));
+  await step('свои виджеты: сохранить настройки', Promise.resolve(appW.saveSettings({ donationGoals: { customWidgets: { kolba: { color: '#00ff88' } } } })));
+  const pSlash = await step('свои виджеты: GET без слэша', reqW('GET', '/goal/w/kolba?demo=1'));
+  const pPage = await step('свои виджеты: GET страница', reqW('GET', '/goal/w/kolba/', { headers: { origin: 'null', 'sec-fetch-site': 'cross-site' } }));
+  const pPng = await step('свои виджеты: GET png', reqW('GET', '/goal/w/kolba/img/a.png'));
+  const pTrav = await step('свои виджеты: GET traversal', reqW('GET', '/goal/w/kolba/..%2F..%2Fsettings.json'));
+  const pTrav2 = await step('свои виджеты: GET traversal 2', reqW('GET', '/goal/w/kolba/%2e%2e/%2e%2e/%2e%2e/data/settings.json'));
+  const pNo = await step('свои виджеты: GET нет виджета', reqW('GET', '/goal/w/nope/'));
+  const pPost = await step('свои виджеты: POST на страницу', reqW('POST', '/goal/w/kolba/', { body: 'x' }));
+  ok('свои виджеты: /goal/w/<имя>/ — песочница CSP «sandbox allow-scripts», nosniff, CORS * (модули/шрифты из null-origin), стартовые данные с настройками и картинкой-адресом; /goal/w/<имя> → слэш с сохранением ?; «..»/закодированные точки/чужое имя — 404; не-GET — 405',
+    pSlash.status === 301 && pSlash.h.location === '/goal/w/kolba/?demo=1'
+    && pPage.status === 200 && pPage.h['content-type'] === 'text/html; charset=utf-8' && pPage.h['content-security-policy'] === 'sandbox allow-scripts'
+    && pPage.h['x-content-type-options'] === 'nosniff' && pPage.h['access-control-allow-origin'] === '*'
+    && pPage.body.includes('window.__GOAL_WIDGET_BOOT__={"name":"kolba","settings":{"color":"#00ff88","bg":"/goal/w/kolba/img/a.png"}}')
+    && pPage.body.includes('<script src="/goal-widget-api.js"></script>') && pPage.body.indexOf('__GOAL_WIDGET_BOOT__') < pPage.body.indexOf('GoalWidget.on(')
+    && pPng.status === 200 && pPng.h['content-type'] === 'image/png' && pPng.h['content-security-policy'] === 'sandbox allow-scripts'
+    && pTrav.status === 404 && pTrav2.status === 404 && pNo.status === 404 && pPost.status === 405);
+  const pApi = await step('свои виджеты: GET клиент API', reqW('GET', '/goal-widget-api.js'));
+  const pState = await step('свои виджеты: GET state', reqW('GET', '/goal/wapi/state?w=kolba', { headers: { origin: 'null' } }));
+  const pStatePost = await step('свои виджеты: POST state', reqW('POST', '/goal/wapi/state', { body: '{}' }));
+  const pPanelApi = await step('свои виджеты: /api/goals без CORS', reqW('GET', '/api/goals', { headers: { origin: 'null' } }));
+  const stJ = JSON.parse(pState.body);
+  ok('свои виджеты: данные — только read-only /goal/wapi/state (CORS *, без истории и настроек бота) и клиент /goal-widget-api.js; панельные /api/* CORS не отдают — из песочницы их не прочитать; POST на данные — отказ',
+    pApi.status === 200 && pApi.h['content-type'].startsWith('text/javascript') && pApi.h['access-control-allow-origin'] === '*' && pApi.body.includes('window.GoalWidget = api')
+    && pState.status === 200 && pState.h['access-control-allow-origin'] === '*' && stJ.data.goalId === gw1.id && stJ.data.collected === 550
+    && stJ.settings.color === '#00ff88' && stJ.enabled === true && !('history' in stJ.data) && !JSON.stringify(stJ).includes('rates')
+    && pStatePost.status === 405 && pStatePost.h['access-control-allow-origin'] === '*');
+  ok('свои виджеты: панельные /api/goals из песочницы не читаются (нет Access-Control-Allow-Origin)',
+    pPanelApi.status === 200 && pPanelApi.h['access-control-allow-origin'] === undefined);
+  // лента SSE: init → донат → update/donation/milestone/reached
+  const feedMsgs = [];
+  let feedReq = null;
+  const feedReady = new Promise((resolve, reject) => {
+    feedReq = httpW.get({ host: '127.0.0.1', port: portW, path: '/goal/wapi/feed?w=kolba', headers: { host: `localhost:${portW}`, origin: 'null' } }, (res) => {
+      feedMsgs.headers = res.headers;
+      let buf = '';
+      res.on('data', (c) => {
+        buf += c.toString('utf8');
+        let i;
+        while ((i = buf.indexOf('\n\n')) !== -1) {
+          const chunk = buf.slice(0, i);
+          buf = buf.slice(i + 2);
+          const line = chunk.split('\n').find((l) => l.startsWith('data: '));
+          if (line) feedMsgs.push(JSON.parse(line.slice(6)));
+          if (feedMsgs.length === 1) resolve();
+        }
+      });
+    });
+    feedReq.on('error', reject);
+  });
+  await step('свои виджеты: лента init', feedReady);
+  gmW.onDonation({ amount: 600, name: 'Петя', message: 'закрываем!' });
+  await step('свои виджеты: лента события', new Promise((resolve) => {
+    const t0 = Date.now();
+    const tick = () => (feedMsgs.some((m) => m.type === 'reached') || Date.now() - t0 > 3000 ? resolve() : setTimeout(tick, 20));
+    tick();
+  }));
+  gmW.testCelebrate();
+  await step('свои виджеты: лента тест', new Promise((resolve) => {
+    const t0 = Date.now();
+    const tick = () => (feedMsgs.some((m) => m.type === 'reached' && m.reached.test) || Date.now() - t0 > 3000 ? resolve() : setTimeout(tick, 20));
+    tick();
+  }));
+  feedReq.destroy();
+  const types = feedMsgs.map((m) => m.type);
+  const donMsg = feedMsgs.find((m) => m.type === 'donation');
+  ok('свои виджеты: лента /goal/wapi/feed (SSE, CORS *) — init с настройками, на донат: update → donation {user, amount, message, delta} → reached; тест праздника — reached {test:true}',
+    feedMsgs.headers['content-type'] === 'text/event-stream' && feedMsgs.headers['access-control-allow-origin'] === '*'
+    && types[0] === 'init' && feedMsgs[0].settings.color === '#00ff88' && feedMsgs[0].data.collected === 550
+    && types.indexOf('update') < types.indexOf('donation') && types.indexOf('donation') < types.indexOf('reached')
+    && donMsg.donation.user === 'Петя' && donMsg.donation.message === 'закрываем!' && donMsg.donation.amount === 600 && donMsg.donation.delta === 600
+    && feedMsgs.find((m) => m.type === 'update').data.collected === 1150 && feedMsgs.some((m) => m.type === 'reached' && m.reached.test === true));
+  const pGoalPlain = await step('свои виджеты: /goal без рамки', reqW('GET', '/goal'));
+  await step('свои виджеты: выбрать рамку', Promise.resolve(appW.saveSettings({ donationGoals: { overlayWidget: 'kolba' } })));
+  const pGoalFrame = await step('свои виджеты: /goal в рамке', reqW('GET', '/goal', { headers: { 'sec-fetch-dest': 'iframe' } }));
+  const pGoalDoc = await step('свои виджеты: /goal документом', reqW('GET', '/goal', { headers: { 'sec-fetch-dest': 'document' } }));
+  const pGoalQ = await step('свои виджеты: /goal?id в рамке', reqW('GET', '/goal?id=x', { headers: { 'sec-fetch-dest': 'iframe' } }));
+  ok('свои виджеты: рамка 🎯 общего оверлея — iframe /goal без параметров уходит на выбранный свой виджет (?ovframe=1); отдельный источник /goal, /goal?id=… и без выбора — встроенный; состояние виджета /goal знает overlayWidget',
+    pGoalPlain.status === 200 && pGoalFrame.status === 302 && pGoalFrame.h.location === '/goal/w/kolba/?ovframe=1'
+    && pGoalDoc.status === 200 && pGoalDoc.body.includes("from '/goal-render.js'") && pGoalQ.status === 200
+    && gmW.widgetState().overlayWidget === 'kolba');
+  const pDoc = await step('инструкция: GET страница', reqW('GET', '/docs/goal-widget'));
+  const pMd = await step('инструкция: GET md', reqW('GET', '/docs/goal-widget.md'));
+  const pEx = await step('инструкция: GET пример', reqW('GET', '/docs/goal-widget/example.html'));
+  ok('инструкция: /docs/goal-widget — страница из md; «.md» и пример — скачиванием (attachment)',
+    pDoc.status === 200 && pDoc.h['content-type'].startsWith('text/html') && pDoc.body.includes('Промпт для ИИ') && pDoc.body.includes('class="ai-prompt"')
+    && pMd.status === 200 && pMd.h['content-type'].startsWith('text/markdown') && /attachment; filename="custom-goal-widget\.md"/.test(pMd.h['content-disposition']) && pMd.body === docMd
+    && pEx.status === 200 && /attachment; filename="goal-widget-example\.html"/.test(pEx.h['content-disposition']) && pEx.body === exHtml);
+  const ren = await step('свои виджеты: rename', jpost('/api/goal-widgets/rename', { from: 'kolba', to: 'banka' }));
+  const renBad = await step('свои виджеты: rename bad', jpost('/api/goal-widgets/rename', { from: 'banka', to: '../x' }));
+  const renJ = JSON.parse(ren.body);
+  ok('свои виджеты: переименование — файлы, значения настроек и выбор рамки оверлея переезжают; плохое имя — 400',
+    ren.status === 200 && renJ.widgets.some((w) => w.name === 'banka') && !renJ.widgets.some((w) => w.name === 'kolba')
+    && stW.donationGoals.customWidgets.banka?.color === '#00ff88' && !('kolba' in stW.donationGoals.customWidgets)
+    && stW.donationGoals.overlayWidget === 'banka' && renBad.status === 400);
+  const ex1 = await step('свои виджеты: поставить пример', jpost('/api/goal-widgets/install-example', { name: 'example' }));
+  const del = await step('свои виджеты: delete', jpost('/api/goal-widgets/delete', { name: 'banka' }));
+  const delJ = JSON.parse(del.body);
+  const list = JSON.parse((await step('свои виджеты: list', reqW('GET', '/api/goal-widgets'))).body);
+  srvW.close();
+  ok('свои виджеты: «поставить пример» копирует docs/goal-widget-example; удаление — папка, значения и выбор рамки (вернулась к встроенному); список с лимитами и курсами',
+    ex1.status === 200 && JSON.parse(ex1.body).widget.name === 'example' && JSON.parse(ex1.body).widget.fields.length >= 8
+    && del.status === 200 && !delJ.widgets.some((w) => w.name === 'banka') && !fs.existsSync(path.join(GW.GOAL_WIDGETS_DIR, 'banka'))
+    && !('banka' in stW.donationGoals.customWidgets) && stW.donationGoals.overlayWidget === '' && list.limits.widgets === 30
+    && list.rates.subRub === 100 && list.widgets.length === 1);
+
+  // ---- проводка в общих файлах: маленькие точечные правки ----
+  const srvSrc = fs.readFileSync(new URL('../src/server.js', import.meta.url), 'utf8');
+  const idxSrc = fs.readFileSync(new URL('../src/index.js', import.meta.url), 'utf8');
+  const htmlSrc = fs.readFileSync(new URL('../src/public/index.html', import.meta.url), 'utf8');
+  const appSrc = fs.readFileSync(new URL('../src/public/app.js', import.meta.url), 'utf8');
+  const panSrc = fs.readFileSync(new URL('../src/public/goal-widgets-panel.js', import.meta.url), 'utf8');
+  const goalPage = fs.readFileSync(new URL('../src/public/goal.html', import.meta.url), 'utf8');
+  ok('свои виджеты: проводка — хук server.js после хост/CSRF-гардов и до статики, саб/битсы/баллы в конвейере EventSub index.js, карточка #gcw-card + скрипт панели, запросы панели через api() (сырой fetch — только байты файла), реакция и жидкость в редакторе, подписи истории, реакция и переход рамки в /goal',
+    srvSrc.indexOf('if (await handleGoalWidgetHttp(req, res, u, route, app)) return;') > srvSrc.indexOf('const csrf = csrfRejectReason(')
+    && srvSrc.indexOf('if (await handleGoalWidgetHttp(req, res, u, route, app)) return;') < srvSrc.indexOf('const st = STATIC[route];')
+    && idxSrc.includes('try { goals.onTwitchEvent(type, event, channels.list()[0]?.id); }')
+    && htmlSrc.includes('<div class="card goal-card" id="gcw-card"></div>') && htmlSrc.includes('<script src="/app.js"></script>\n  <script src="/goal-widgets-panel.js"></script>')
+    && (panSrc.match(/fetch\(/g) ?? []).length === 1 && panSrc.includes("fetch(`/api/goal-widgets/file?token=") && panSrc.includes("api('/api/goal-widgets/commit'")
+    && panSrc.includes('href="/docs/goal-widget" target="_blank"') && panSrc.includes('webkitdirectory')
+    && appSrc.includes("{ k: 'react', t: 'sel', l: 'реакция на донат', opts: GD_REACT_OPTS }") && appSrc.includes("{ k: 'liquid', t: 'chk', l: '💧 жидкость (волна + пузырьки)' }")
+    && appSrc.includes('${GR.goalSourceLabel(h.source)}')
+    && goalPage.includes('goalReact(root.querySelector(\'.gw\'), ind.react, goalReactionStrength(gain.delta, goal.target))')
+    && goalPage.includes('location.replace(`/goal/w/${next.overlayWidget}/?ovframe=1`)'));
+  fs.rmSync(wBase, { recursive: true, force: true });
+  fs.rmSync(outside, { recursive: true, force: true });
+}
+
 // ---- selfcheck watchdog-а (№8): лёгкий — читаем свой исходник, 20 минут не ждём ----
 {
   const src = fs.readFileSync(new URL(import.meta.url), 'utf8');

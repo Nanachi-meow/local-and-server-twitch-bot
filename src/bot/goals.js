@@ -17,6 +17,9 @@
  */
 import { overlay } from './alerts.js';
 import { normalizeGoalDesign, fmtRub, goalMilestonesCrossed } from '../public/goal-render.js';
+// «не только донаты» (сабы/битсы/баллы по курсу) и свои виджеты (/goal/w/<имя>/)
+import { GOAL_SOURCES, goalGainFromTwitch } from './goal-sources.js';
+import { goalWidgetFeed, overlayWidgetName } from './goal-widgets.js';
 
 export const GOALS_MAX = 50;
 export const GOAL_HISTORY_MAX = 200;
@@ -66,11 +69,12 @@ export function applyGoalDelta(goal, delta, { source = 'manual', user = '', at =
   return { before, after, delta: real };
 }
 
-/** Донат → цель: только положительная сумма и только если цель его принимает. null — мимо. */
-export function applyDonationToGoal(goal, { amount, user = '', at = Date.now() } = {}) {
+/** Донат → цель: только положительная сумма и только если цель его принимает. null — мимо.
+ *  source — donation (по умолчанию) или sub/bits/points (курс из настроек сборов). */
+export function applyDonationToGoal(goal, { amount, user = '', at = Date.now(), source = 'donation' } = {}) {
   const rub = round2(amount);
   if (!(rub > 0) || !goalAcceptsAt(goal, at)) return null;
-  return applyGoalDelta(goal, rub, { source: 'donation', user, at });
+  return applyGoalDelta(goal, rub, { source: GOAL_SOURCES.includes(source) ? source : 'donation', user, at });
 }
 
 /** Какие вехи (и сама цель) пересечены ростом before → after — одна функция с виджетом. */
@@ -109,7 +113,7 @@ function normalizeStoredGoal(g) {
     endedAt: goalTs(g.endedAt),
     history: (Array.isArray(g.history) ? g.history : [])
       .filter((h) => h && Number.isFinite(Number(h.delta)))
-      .map((h) => ({ at: goalTs(h.at) ?? 0, delta: round2(h.delta), source: h.source === 'donation' ? 'donation' : 'manual', ...(h.user ? { user: String(h.user).slice(0, 40) } : {}) }))
+      .map((h) => ({ at: goalTs(h.at) ?? 0, delta: round2(h.delta), source: GOAL_SOURCES.includes(h.source) ? h.source : 'manual', ...(h.user ? { user: String(h.user).slice(0, 40) } : {}) }))
       .slice(-GOAL_HISTORY_MAX),
   };
 }
@@ -131,6 +135,7 @@ export class GoalsManager {
     this.say = say;
     this.now = now;
     this._push = push ?? ((p) => overlay.push(p));
+    this._last = new Map(); // goalId → последний донат {user, amount, message, source, at} (для своих виджетов; в память)
     this._load();
   }
 
@@ -240,24 +245,55 @@ export class GoalsManager {
   }
 
   // ---------- донат ----------
-  /** Хвост DonaTimer.addDonation (после дедупа): {amount (₽), name}. → результат или null. */
-  onDonation({ amount, name = '' } = {}) {
+  /** Хвост DonaTimer.addDonation (после дедупа): {amount (₽), name, message}. → результат или null. */
+  onDonation({ amount, name = '', message = '' } = {}) {
+    return this._income({ amount, user: name, message, source: 'donation' });
+  }
+
+  /**
+   * EventSub-событие основного канала (index.js → onSubEvent): сабы/битсы/баллы по
+   * курсам settings.donationGoals.rates. Курс 0 (из коробки) — ничего не делает.
+   */
+  onTwitchEvent(type, event, mainChannelId) {
+    if (this.cfg().enabled !== true || !mainChannelId) return null;
+    if (String(event?.broadcaster_user_id ?? '') !== String(mainChannelId)) return null;
+    const gain = goalGainFromTwitch(type, event, this.cfg().rates);
+    if (!gain) return null;
+    return this._income({ amount: gain.amount, user: gain.user, message: gain.detail, source: gain.source });
+  }
+
+  /** Поступление в цель по умолчанию (донат или саб/битсы/баллы по курсу). */
+  _income({ amount, user = '', message = '', source = 'donation' }) {
     if (this.cfg().enabled !== true) return null;
     const g = this.defaultGoal();
     if (!g) return null;
-    const r = applyDonationToGoal(g, { amount, user: name, at: this.now() });
+    const at = this.now();
+    const r = applyDonationToGoal(g, { amount, user, at, source });
     if (!r || !r.delta) return null;
-    this.logs?.events?.push?.({ kind: 'сбор', channel: null, text: `🎯 +${fmtRub(r.delta)} ₽ в «${g.title}» (${fmtRub(g.collected)} / ${fmtRub(g.target)} ₽)` });
-    this._afterGrowth(g, r, { chat: true });
+    const tag = source === 'donation' ? '' : ` (${source === 'sub' ? 'подписка' : source === 'bits' ? 'битсы' : 'баллы'})`;
+    this.logs?.events?.push?.({ kind: 'сбор', channel: null, text: `🎯 +${fmtRub(r.delta)} ₽${tag} в «${g.title}» (${fmtRub(g.collected)} / ${fmtRub(g.target)} ₽)` });
+    const msg = String(message ?? '').slice(0, 300);
+    this._last.set(g.id, { user: String(user ?? '').slice(0, 40), amount: round2(amount), message: msg, source, at });
+    this._afterGrowth(g, r, { chat: true, gain: { source, user: String(user ?? '').slice(0, 40), amount: round2(amount), message: msg } });
     return r;
   }
 
+  /** Последнее поступление цели: из памяти, после рестарта — из истории (без сообщения). */
+  lastIncome(g) {
+    const m = this._last.get(g?.id);
+    if (m) return m;
+    const h = [...(g?.history ?? [])].reverse().find((x) => x.source !== 'manual' && x.delta > 0);
+    return h ? { user: h.user ?? '', amount: h.delta, message: '', source: h.source, at: h.at } : null;
+  }
+
   /** Сохранение + пуш; рост → праздник на виджете, цель закрыта донатом → строка в чат (если включено). */
-  _afterGrowth(g, r, { chat }) {
+  _afterGrowth(g, r, { chat, gain = null }) {
     this.saveNow();
     const crossed = r.delta > 0 && g.id === this._state.defaultGoalId
       ? milestonesCrossed(r.before, r.after, this.design().milestones, g.target) : [];
-    this.push(crossed.length ? { celebrate: crossed, goalId: g.id } : {});
+    // gain — для реакции встроенного виджета и событий своих виджетов (donation/milestone/reached)
+    const growth = { gain: { goalId: g.id, before: r.before, after: r.after, delta: r.delta, source: gain?.source ?? 'manual', user: gain?.user ?? '', amount: gain?.amount ?? r.delta, message: gain?.message ?? '' } };
+    this.push(crossed.length ? { celebrate: crossed, goalId: g.id, ...growth } : growth);
     if (chat && crossed.some((c) => c.kind === 'goal') && this.cfg().chatOnReach === true) {
       try { this.say?.(renderGoalChat(this.cfg().chatTemplate, g))?.catch?.(() => {}); } catch { /* чат — не причина ронять сбор */ }
     }
@@ -277,6 +313,8 @@ export class GoalsManager {
       defaultGoalId: this._state.defaultGoalId,
       goals: this._state.goals.map(goalSummary),
       serverNow: this.now(),
+      // рамка 🎯 общего оверлея: '' — встроенный виджет, иначе имя своего (только существующий)
+      overlayWidget: overlayWidgetName(this.cfg()),
     };
   }
 
@@ -294,6 +332,7 @@ export class GoalsManager {
   /** SSE в оверлей: kind 'goal' (страница /goal выбирает свою цель сама). */
   push(extra = {}) {
     try { this._push({ kind: 'goal', ...this.widgetState(), ...extra }); } catch { /* оверлей — не причина ронять сбор */ }
+    try { goalWidgetFeed.broadcast(this, extra); } catch { /* свои виджеты — тоже не причина */ }
   }
 
   /** 🎉 Тест празднования на живом виджете (кнопка редактора). */

@@ -11,6 +11,8 @@ import { DONATION_WEBHOOK_PATH } from './bot/donatimer.js';
 import { stripDaTokensForPanel } from './bot/settings-merge.js';
 import { isValidTtsAudioId, TTS_AUDIO_TYPES } from './bot/tts-silero.js';
 import { diagLog } from './bot/diag.js';
+// 🎯 свои виджеты сбора (/goal/w/…, read-only /goal/wapi/…, /api/goal-widgets/…) и инструкция /docs/goal-widget
+import { handleGoalWidgetHttp } from './bot/goal-widgets.js';
 
 const STATIC = {
   '/': { file: 'index.html', type: 'text/html; charset=utf-8' },
@@ -268,6 +270,9 @@ export function createHttpServer({ app }) {
       sendJson(res, 403, { error: 'Запрос отклонён: он пришёл с чужой страницы (защита от CSRF). Действия с ботом — только из панели на этом же адресе.' });
       return;
     }
+
+    // 🎯 свои виджеты сбора: песочница + CORS только на read-only данные (см. goal-widgets.js)
+    if (await handleGoalWidgetHttp(req, res, u, route, app)) return;
 
     // ---------- статика ----------
     const st = STATIC[route];

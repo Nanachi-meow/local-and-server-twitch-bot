@@ -1,0 +1,399 @@
+<!DOCTYPE html>
+<!--
+  🎯 ПРИМЕР СВОЕГО ВИДЖЕТА СБОРА: «колба с жидкостью».
+
+  Как пользоваться:
+    1. Поменяй что хочешь (ищи метки «✏️ МЕНЯЙ ТУТ»).
+    2. Панель бота → События → 🎯 Сборы → «🧩 Свои виджеты» → загрузи этот файл.
+    3. Нажми «demo» — увидишь фейковые донаты; «🔗 OBS» — скопируй ссылку в OBS
+       (Браузер-источник, например 360×460, фон прозрачный сам).
+
+  Что здесь есть: волна на поверхности (SVG, двигается одним transform — почти не
+  ест CPU), пузырьки, всплеск + тряска на донат (сила зависит от суммы), засечки
+  вех, название и прогресс, праздник на закрытие цели.
+  Никаких внешних библиотек и CDN — всё в одном файле.
+
+  API бота (подключается само, строку ниже можно не трогать):
+    GoalWidget.on('update', d => …)     — данные цели: d.title, d.collected, d.target, d.percent…
+    GoalWidget.on('donation', e => …)   — донат в эту цель: e.user, e.amount, e.message
+    GoalWidget.on('milestone', m => …)  — пройдена веха: m.amount, m.label
+    GoalWidget.on('reached', r => …)    — цель собрана
+    GoalWidget.settings                 — значения настроек (объявлены ниже, меняются в панели)
+    GoalWidget.format(12345)            — «12 345»
+  Полная инструкция: панель → 🎯 Сборы → «📖 Инструкция».
+-->
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Колба с жидкостью</title>
+
+<!-- Клиент API бота. Бот подставит его и сам, но явная строка — надёжнее (порядок скриптов). -->
+<script src="/goal-widget-api.js"></script>
+
+<!--
+  ✏️ МЕНЯЙ ТУТ: НАСТРОЙКИ ВИДЖЕТА. Это не код, а объявление: панель бота прочитает
+  его при загрузке и нарисует форму (цвета, тексты, галки…). Значения из формы
+  приходят в GoalWidget.settings. Типы: color, text, number, range, checkbox, select, image.
+-->
+<script type="application/json" id="goal-widget-settings">
+{
+  "fields": [
+    { "key": "color",      "type": "color",    "label": "Цвет жидкости",            "default": "#ff4fa3" },
+    { "key": "color2",     "type": "color",    "label": "Цвет жидкости у дна",      "default": "#a855f7" },
+    { "key": "glass",      "type": "color",    "label": "Цвет стекла",              "default": "#f5f3ff" },
+    { "key": "textColor",  "type": "color",    "label": "Цвет текста",              "default": "#ffffff" },
+    { "key": "title",      "type": "text",     "label": "Своё название (пусто — из цели)", "default": "", "maxLength": 60 },
+    { "key": "shape",      "type": "select",   "label": "Форма", "default": "flask",
+      "options": [ { "value": "flask", "label": "колба" }, { "value": "jar", "label": "банка" }, { "value": "tube", "label": "пробирка" } ] },
+    { "key": "waveSpeed",  "type": "range",    "label": "Скорость волны",  "min": 0, "max": 10, "step": 1, "default": 5 },
+    { "key": "bubbles",    "type": "number",   "label": "Пузырьков",       "min": 0, "max": 30, "default": 10 },
+    { "key": "splash",     "type": "range",    "label": "Сила всплеска",   "min": 0, "max": 10, "step": 1, "default": 6 },
+    { "key": "showPercent","type": "checkbox", "label": "Проценты в колбе", "default": true },
+    { "key": "showTicks",  "type": "checkbox", "label": "Засечки вех",      "default": true },
+    { "key": "topImage",   "type": "image",    "label": "Картинка над колбой (необязательно)", "default": "" }
+  ]
+}
+</script>
+
+<style>
+  /* ✏️ МЕНЯЙ ТУТ: общий вид. Размеры — в vmin, виджет тянется под размер источника OBS. */
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 100%; height: 100%; background: transparent; overflow: hidden; }
+  body {
+    font-family: 'Segoe UI', Arial, sans-serif;
+    color: var(--text, #fff);
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 1.5vmin;
+  }
+  .title { font-size: 6.5vmin; font-weight: 800; text-align: center; text-shadow: 0 .4vmin 1.4vmin rgba(0,0,0,.8); max-width: 96vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .top-image { max-height: 14vmin; max-width: 60vw; display: none; }
+  .stage { position: relative; height: 72vmin; aspect-ratio: 200 / 260; }
+  .stage svg { width: 100%; height: 100%; display: block; overflow: visible; }
+  .progress { font-size: 5.2vmin; font-weight: 700; text-shadow: 0 .3vmin 1.2vmin rgba(0,0,0,.85); }
+  .time { font-size: 3.6vmin; opacity: .85; text-shadow: 0 .3vmin 1vmin rgba(0,0,0,.8); }
+
+  /* волна: едет по кругу на один период (50 единиц SVG) — бесшовно */
+  .wave { animation: wave var(--wave-dur, 3s) linear infinite; }
+  .wave.back { animation-duration: calc(var(--wave-dur, 3s) * 1.6); animation-direction: reverse; opacity: .55; }
+  @keyframes wave { from { transform: translateX(0); } to { transform: translateX(-50px); } }
+
+  /* пузырьки: всплывают снизу вверх; маска по уровню жидкости обрежет их на поверхности */
+  .bubble { animation: bubble var(--d) linear var(--l) infinite; opacity: 0; }
+  @keyframes bubble {
+    0%   { transform: translate(0, 0); opacity: 0; }
+    10%  { opacity: .8; }
+    100% { transform: translate(var(--sx), -240px); opacity: 0; }
+  }
+
+  /* праздник: свечение колбы */
+  .stage.glow svg { filter: drop-shadow(0 0 2.2vmin var(--glow, #ff4fa3)); transition: filter .4s ease; }
+
+  .popup {
+    position: absolute; left: 50%; top: 30%; transform: translate(-50%, 0);
+    font-size: 5vmin; font-weight: 900; white-space: nowrap; pointer-events: none;
+    text-shadow: 0 .3vmin 1.2vmin rgba(0,0,0,.9);
+  }
+  .popup small { display: block; font-size: 3.2vmin; font-weight: 600; opacity: .9; text-align: center; }
+  .banner {
+    position: absolute; left: 50%; top: 42%; transform: translate(-50%, -50%) scale(.6); opacity: 0;
+    background: rgba(14, 11, 22, .85); border-radius: 999px; padding: 1.2vmin 3.6vmin;
+    font-size: 5.6vmin; font-weight: 900; white-space: nowrap; pointer-events: none;
+    transition: opacity .3s ease, transform .3s ease;
+  }
+  .banner.on { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+  .confetti { position: fixed; top: 40%; width: 1.4vmin; height: 2vmin; border-radius: .3vmin; pointer-events: none; }
+  .offline { position: fixed; inset: auto 0 1vmin 0; text-align: center; font-size: 3vmin; opacity: .7; }
+</style>
+</head>
+<body>
+  <img class="top-image" id="topImage" alt="">
+  <div class="title" id="title">…</div>
+  <div class="stage" id="stage">
+    <svg viewBox="0 0 200 260" aria-hidden="true">
+      <defs>
+        <!-- форма сосуда: путь подставляет JS из SHAPES (ниже) -->
+        <clipPath id="vessel"><path id="vesselClip"/></clipPath>
+        <!-- маска «ниже поверхности» для пузырьков: прямоугольник от уровня жидкости до дна -->
+        <clipPath id="below"><rect id="belowRect" x="-50" y="260" width="300" height="400"/></clipPath>
+        <linearGradient id="liquidGrad" x1="0" y1="0" x2="0" y2="1">
+          <stop id="gradTop" offset="0" stop-color="#ff4fa3"/>
+          <stop id="gradBottom" offset="1" stop-color="#a855f7"/>
+        </linearGradient>
+        <linearGradient id="shine" x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0" stop-color="#fff" stop-opacity="0"/>
+          <stop offset=".25" stop-color="#fff" stop-opacity=".35"/>
+          <stop offset=".4" stop-color="#fff" stop-opacity="0"/>
+        </linearGradient>
+      </defs>
+
+      <!-- стекло: полупрозрачная заливка -->
+      <path id="glassBack" fill="#f5f3ff" fill-opacity=".10"/>
+
+      <!-- всё, что внутри сосуда -->
+      <g clip-path="url(#vessel)">
+        <!-- уровень жидкости: JS двигает эту группу по вертикали (translate) -->
+        <g id="level" transform="translate(0 260)">
+          <g class="wave back"><path id="waveBack" fill="url(#liquidGrad)"/></g>
+          <g class="wave"><path id="waveFront" fill="url(#liquidGrad)"/></g>
+        </g>
+        <g clip-path="url(#below)" id="bubbles"></g>
+        <text id="pct" x="100" y="190" text-anchor="middle" font-size="30" font-weight="900" fill="#fff" fill-opacity=".9" style="paint-order:stroke;stroke:rgba(0,0,0,.35);stroke-width:3px">0%</text>
+      </g>
+
+      <!-- засечки вех (справа от сосуда) -->
+      <g id="ticks"></g>
+      <!-- контур и блик стекла -->
+      <path id="glassEdge" fill="url(#shine)" stroke="#f5f3ff" stroke-opacity=".85" stroke-width="3"/>
+      <!-- брызги всплеска -->
+      <g id="drops"></g>
+    </svg>
+    <div class="banner" id="banner">🎉 Цель собрана!</div>
+  </div>
+  <div class="progress" id="progress"></div>
+  <div class="time" id="time"></div>
+
+<script>
+  // Страницу открыли не через бота (например, двойным кликом) — API нет.
+  if (!window.GoalWidget) {
+    document.body.innerHTML = '<div class="offline">Открой виджет через бота: панель → 🎯 Сборы → 🧩 Свои виджеты → загрузи этот файл и нажми «demo».</div>';
+    throw new Error('GoalWidget не подключён');
+  }
+
+  // ---------- ✏️ МЕНЯЙ ТУТ: формы сосуда ----------
+  // path — контур (SVG viewBox 200×260); top/bottom — где жидкость пуста (bottom) и полна (top);
+  // tickX — где рисовать засечки вех.
+  const SHAPES = {
+    flask: { path: 'M84 18 H116 V84 L176 216 Q186 246 156 246 H44 Q14 246 24 216 L84 84 Z', top: 30, bottom: 246, tickX: 182 },
+    jar:   { path: 'M40 22 H160 Q172 22 172 34 V226 Q172 248 150 248 H50 Q28 248 28 226 V34 Q28 22 40 22 Z', top: 28, bottom: 248, tickX: 178 },
+    tube:  { path: 'M72 14 H128 V206 A28 28 0 0 1 72 206 Z', top: 18, bottom: 234, tickX: 134 },
+  };
+
+  // ---------- волна: один период = 50 единиц, путь шире сосуда на запас движения ----------
+  // ✏️ МЕНЯЙ ТУТ: amp — высота гребня, период менять вместе с @keyframes wave (-50px).
+  function wavePath(amp, phase) {
+    let d = `M-100 0`;
+    for (let x = -100; x < 300; x += 50) {
+      d += ` Q${x + 12.5} ${-amp * phase} ${x + 25} 0 T${x + 50} 0`;
+    }
+    return d + ' V400 H-100 Z'; // вниз до дна с запасом
+  }
+
+  const $ = (id) => document.getElementById(id);
+  const S = GoalWidget.settings;   // живой объект: панель поменяла — значения обновятся сами
+  let shape = SHAPES.flask;
+  let data = null;                 // последние данные цели
+  let shownFrac = 0;               // показанная доля (анимируется к настоящей)
+  let tween = null;
+
+  // ---------- применить настройки (при старте и когда хозяйка меняет их в панели) ----------
+  function applySettings() {
+    shape = SHAPES[S.shape] || SHAPES.flask;
+    for (const id of ['vesselClip', 'glassBack', 'glassEdge']) $(id).setAttribute('d', shape.path);
+    $('gradTop').setAttribute('stop-color', S.color || '#ff4fa3');
+    $('gradBottom').setAttribute('stop-color', S.color2 || '#a855f7');
+    $('glassBack').setAttribute('fill', S.glass || '#f5f3ff');
+    $('glassEdge').setAttribute('stroke', S.glass || '#f5f3ff');
+    document.body.style.setProperty('--text', S.textColor || '#fff');
+    document.body.style.setProperty('--glow', S.color || '#ff4fa3');
+    // скорость волны: 0 — стоит, 10 — быстро
+    const speed = Number(S.waveSpeed ?? 5);
+    document.body.style.setProperty('--wave-dur', speed > 0 ? `${(11 - speed) * 0.55}s` : '0s');
+    for (const w of document.querySelectorAll('.wave')) w.style.animationPlayState = speed > 0 ? 'running' : 'paused';
+    $('waveFront').setAttribute('d', wavePath(6, 1));
+    $('waveBack').setAttribute('d', wavePath(8, -1));
+    $('pct').style.display = S.showPercent === false ? 'none' : '';
+    const img = $('topImage');
+    if (S.topImage) { img.src = S.topImage; img.style.display = 'block'; } else { img.removeAttribute('src'); img.style.display = 'none'; }
+    makeBubbles(Math.max(0, Math.min(30, Number(S.bubbles ?? 10))));
+    if (data) render(data);
+  }
+
+  // ---------- пузырьки: CSS-анимация, параметры случайные ----------
+  function makeBubbles(n) {
+    const g = $('bubbles');
+    g.innerHTML = '';
+    for (let i = 0; i < n; i++) {
+      const c = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+      c.setAttribute('class', 'bubble');
+      c.setAttribute('cx', String(40 + Math.random() * 120));
+      c.setAttribute('cy', String(shape.bottom - 4));
+      c.setAttribute('r', String(1.5 + Math.random() * 3.5));
+      c.setAttribute('fill', '#fff');
+      c.setAttribute('fill-opacity', '.45');
+      c.style.setProperty('--d', `${3 + Math.random() * 4}s`);
+      c.style.setProperty('--l', `${-Math.random() * 6}s`);
+      c.style.setProperty('--sx', `${(Math.random() - 0.5) * 16}px`);
+      g.appendChild(c);
+    }
+  }
+
+  // ---------- уровень жидкости ----------
+  const levelY = (frac) => shape.bottom - (shape.bottom - shape.top) * Math.max(0, Math.min(1, frac));
+  function setLevel(frac) {
+    const y = levelY(frac);
+    // при 0% прячем волну целиком под дно (иначе гребни торчат над пустым дном)
+    $('level').setAttribute('transform', `translate(0 ${frac <= 0.001 ? shape.bottom + 12 : y})`);
+    $('belowRect').setAttribute('y', String(y + 4));
+    $('pct').textContent = `${Math.floor(frac * 100)}%`;
+  }
+
+  // плавный рост: ~1 сек, ease-out
+  function animateTo(frac) {
+    const from = shownFrac;
+    const t0 = performance.now();
+    const me = {};
+    tween = me;
+    const step = (t) => {
+      if (tween !== me) return;
+      const p = Math.min(1, (t - t0) / 1000);
+      shownFrac = from + (frac - from) * (1 - (1 - p) ** 3);
+      setLevel(shownFrac);
+      if (p < 1) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  }
+
+  // ---------- засечки вех ----------
+  function renderTicks(d) {
+    const g = $('ticks');
+    g.innerHTML = '';
+    if (S.showTicks === false || !(d.target > 0)) return;
+    for (const m of d.milestones) {
+      const y = levelY(m.amount / d.target);
+      const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+      line.setAttribute('x1', String(shape.tickX - 10));
+      line.setAttribute('x2', String(shape.tickX));
+      line.setAttribute('y1', String(y));
+      line.setAttribute('y2', String(y));
+      line.setAttribute('stroke', '#fff');
+      line.setAttribute('stroke-width', m.reached ? '3' : '2');
+      line.setAttribute('stroke-opacity', m.reached ? '1' : '.55');
+      const text = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+      text.setAttribute('x', String(shape.tickX + 4));
+      text.setAttribute('y', String(y + 4));
+      text.setAttribute('font-size', '11');
+      text.setAttribute('font-weight', m.reached ? '800' : '600');
+      text.setAttribute('fill', '#fff');
+      text.setAttribute('fill-opacity', m.reached ? '1' : '.7');
+      text.textContent = m.label || `${GoalWidget.format(m.amount)} ₽`;
+      g.append(line, text);
+    }
+  }
+
+  // ---------- тексты ----------
+  function fmtLeft(sec) {
+    if (sec === null || sec === undefined) return '';
+    if (sec <= 0) return 'время вышло';
+    const m = Math.floor(sec / 60), h = Math.floor(m / 60), d = Math.floor(h / 24);
+    if (d) return `осталось ${d} д ${h % 24} ч`;
+    if (h) return `осталось ${h} ч ${m % 60} мин`;
+    return `осталось ${Math.max(1, m)} мин`;
+  }
+  function render(d) {
+    $('title').textContent = S.title || d.title;
+    // ✏️ МЕНЯЙ ТУТ: формат строки прогресса
+    $('progress').textContent = `${GoalWidget.format(d.collected)} / ${GoalWidget.format(d.target)} ₽`;
+    $('time').textContent = fmtLeft(GoalWidget.remainingSec());
+    renderTicks(d);
+  }
+
+  // ---------- всплеск и тряска: сила зависит от доли доната в цели ----------
+  function strength(amount) {
+    const share = data && data.target > 0 ? amount / data.target : amount / 1000;
+    // 1% цели — слабо, 10% — заметно, 30%+ — на полную
+    return Math.min(1, 0.2 + Math.log10(1 + share * 100) / 2);
+  }
+  function splash(amount) {
+    const k = strength(amount) * (Number(S.splash ?? 6) / 6);
+    if (k <= 0) return;
+    const y = levelY(shownFrac);
+    const g = $('drops');
+    const n = Math.round(6 + 16 * k);
+    for (let i = 0; i < n; i++) {
+      const c = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+      const x = 60 + Math.random() * 80;
+      c.setAttribute('cx', String(x));
+      c.setAttribute('cy', String(y));
+      c.setAttribute('r', String(2 + Math.random() * 3.5 * (0.6 + k)));
+      c.setAttribute('fill', Math.random() < 0.5 ? (S.color || '#ff4fa3') : (S.color2 || '#a855f7'));
+      g.appendChild(c);
+      const dx = (Math.random() - 0.5) * 90 * k;
+      const up = 20 + Math.random() * 70 * k;
+      // Web Animations: взлёт и падение обратно в жидкость
+      c.animate([
+        { transform: 'translate(0, 0)', opacity: 1 },
+        { transform: `translate(${dx * 0.6}px, ${-up}px)`, opacity: 1, offset: 0.45 },
+        { transform: `translate(${dx}px, 8px)`, opacity: 0 },
+      ], { duration: 700 + Math.random() * 400, easing: 'cubic-bezier(.2,.7,.4,1)' }).onfinish = () => c.remove();
+    }
+    // тряска сосуда: амплитуда по силе
+    const a = 2 + 10 * k;
+    $('stage').animate([
+      { transform: 'translateX(0) rotate(0)' },
+      { transform: `translateX(${-a}px) rotate(${-a / 4}deg)` },
+      { transform: `translateX(${a}px) rotate(${a / 4}deg)` },
+      { transform: `translateX(${-a / 2}px)` },
+      { transform: 'translateX(0) rotate(0)' },
+    ], { duration: 520, easing: 'ease-out' });
+  }
+
+  // всплывающее «+500 ₽ — Котик»
+  function popup(e) {
+    const el = document.createElement('div');
+    el.className = 'popup';
+    el.textContent = `+${GoalWidget.format(e.amount)} ₽`;
+    if (e.user) {
+      const s = document.createElement('small');
+      s.textContent = e.user;
+      el.appendChild(s);
+    }
+    $('stage').appendChild(el);
+    el.animate([
+      { transform: 'translate(-50%, 10px) scale(.7)', opacity: 0 },
+      { transform: 'translate(-50%, -10px) scale(1)', opacity: 1, offset: 0.2 },
+      { transform: 'translate(-50%, -60px) scale(1)', opacity: 0 },
+    ], { duration: 2200, easing: 'ease-out' }).onfinish = () => el.remove();
+  }
+
+  // ---------- праздник: свечение, плашка, конфетти ----------
+  function celebrate(text) {
+    const stage = $('stage');
+    const banner = $('banner');
+    banner.textContent = text;
+    banner.classList.add('on');
+    stage.classList.add('glow');
+    // ✏️ МЕНЯЙ ТУТ: цвета конфетти (без кричащего синего)
+    const colors = [S.color || '#ff4fa3', S.color2 || '#a855f7', '#fde047', '#34d399', '#fb923c', '#ffffff'];
+    for (let i = 0; i < 60; i++) {
+      const c = document.createElement('div');
+      c.className = 'confetti';
+      c.style.left = `${10 + Math.random() * 80}vw`;
+      c.style.background = colors[i % colors.length];
+      document.body.appendChild(c);
+      c.animate([
+        { transform: 'translate(0, 0) rotate(0)', opacity: 1 },
+        { transform: `translate(${(Math.random() - 0.5) * 40}vw, ${-30 - Math.random() * 30}vh) rotate(${Math.random() * 720}deg)`, opacity: 1, offset: 0.4 },
+        { transform: `translate(${(Math.random() - 0.5) * 60}vw, 60vh) rotate(${Math.random() * 1080}deg)`, opacity: 0 },
+      ], { duration: 2200 + Math.random() * 900, delay: Math.random() * 300, easing: 'cubic-bezier(.2,.6,.4,1)' }).onfinish = () => c.remove();
+    }
+    setTimeout(() => { banner.classList.remove('on'); stage.classList.remove('glow'); }, 4000);
+  }
+
+  // ---------- подписки на события бота ----------
+  GoalWidget.on('settings', applySettings);
+  GoalWidget.on('update', (d) => {
+    data = d;
+    render(d);
+    animateTo(d.target > 0 ? Math.min(1, d.collected / d.target) : 0);
+  });
+  GoalWidget.on('donation', (e) => { splash(e.amount); popup(e); });
+  GoalWidget.on('milestone', (m) => celebrate(`🏁 ${m.label || `${GoalWidget.format(m.amount)} ₽`}`));
+  GoalWidget.on('reached', () => celebrate('🎉 Цель собрана!'));
+
+  // «осталось …» тикает раз в 20 секунд
+  setInterval(() => { if (data) $('time').textContent = fmtLeft(GoalWidget.remainingSec()); }, 20000);
+  applySettings();
+  setLevel(0);
+</script>
+</body>
+</html>

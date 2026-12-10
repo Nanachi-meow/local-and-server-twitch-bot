@@ -350,6 +350,8 @@ const onSubEvent = async (type, event) => {
     });
     void r;
   }
+  // 🎯 сборы: сабы/битсы/баллы основного канала по курсу (курсы 0 — из коробки — ничего не делают)
+  try { goals.onTwitchEvent(type, event, channels.list()[0]?.id); } catch { /* сбор не роняет конвейер */ }
   processor.dispatch(type, event);
 };
 
