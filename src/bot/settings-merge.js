@@ -24,6 +24,7 @@ import { normalizeTheme } from './chatwidget.js';
 import { normalizeVoiceList, normalizeVoiceName, normalizeTextList, normalizeTargetBot } from './tts-silero.js';
 import { prefixError, triggerConflicts, defaultCmdPrefix } from './cmd-prefix.js';
 import { normalizeGoalDesign } from '../public/goal-render.js';
+import { mergeGoalWidgetSettings } from './goal-widgets.js';
 
 const num = (v, min, max, dflt) => {
   const n = Number(v);
@@ -442,6 +443,8 @@ export function mergeDonationGoals(cur, a) {
     }
     cur.design = normalizeGoalDesign(next);
   }
+  // свои виджеты (customWidgets), рамка оверлея (overlayWidget), курсы сабов/битсов/баллов (rates)
+  mergeGoalWidgetSettings(cur, a);
 }
 
 /** 📖 «Слово дня»: тумблер/угол/раскладка + игнор-листы. Была жива инлайном в
