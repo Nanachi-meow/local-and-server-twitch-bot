@@ -5277,7 +5277,7 @@ ok('obs: ошибка переключения подсказывает дост
   };
   const catDeps = {
     helix: catHelix, helixBc: catBc,
-    broadcasterAuth: { tokens: { userId: '100', scopes: ['user:read:chat', 'channel:manage:channel', 'clip:edit'] } },
+    broadcasterAuth: { tokens: { userId: '100', scopes: ['user:read:chat', 'channel:manage:channel', 'clips:edit'] } },
     auth: at, live: { snapshot: () => ({ mychannel: { live: true, title: 'т', game: 'g', durationMs: 60000 } }), isLive: () => true },
     channels: { list: () => [{ id: '100', login: 'mychannel' }], loginOf: () => 'mychannel' },
     songs: null, obs: { status: 'off' }, commands: {}, processor: {}, donaTimer: {}, quotes: {},
@@ -5306,14 +5306,14 @@ ok('obs: ошибка переключения подсказывает дост
     rNoBc.ok === false && /Вход как стример/.test(rNoBc.text) && patchCalls.length === 1);
 
   const rClip = await catMcp.callTool({ name: 'create_clip', args: {}, via: 'chat', user: 'modguy', ctx: { broadcasterId: '100', role: 'mod' } });
-  ok('агент: клип — POST /clips broadcaster-клиентом (clip:edit)',
+  ok('агент: клип — POST /clips broadcaster-клиентом (clips:edit)',
     rClip.ok === true && clipPosts.length === 1 && clipPosts[0].query.broadcaster_id === '100'
     && /клип создан/.test(rClip.text));
 
   const offlineMcp = new McpServer({ settings: catSettings, journal: new AgentJournal({ file: path.join(process.env.BOT_DATA_DIR, 'agent-journal-off.json') }), getContext: () => ({}) })
     .registerAll(buildAgentTools({
       helix: catHelix, helixBc: catBc,
-      broadcasterAuth: { tokens: { userId: '100', scopes: ['clip:edit'] } },
+      broadcasterAuth: { tokens: { userId: '100', scopes: ['clips:edit'] } },
       auth: at, live: { snapshot: () => ({}), isLive: () => false },
       channels: { list: () => [{ id: '100', login: 'mychannel' }], loginOf: () => 'mychannel' },
       settings: {},
@@ -7954,6 +7954,94 @@ ${fence}`;
     && goalStatusLine({ enabled: true, defaultGoalId: 'a', goals: [{ id: 'a', title: 'М', active: true, endAt: nowT }] }, nowT).includes('время вышло')
     && goalStatusLine({ enabled: true, defaultGoalId: 'a', goals: [{ id: 'a', title: 'М', active: true }] }, nowT) === '✅ Донаты идут в «М».'
     && goalStatusOf({ active: false, endedAt: 1 }, nowT) === '■ завершена');
+}
+
+// ---- 🎬 модуль clip: !клип [длина] [-назад] название ----
+{
+  const clipMod = await import('../modules/clip.js');
+  const { parseDuration, parseClipArgs, parseVodDuration, vodOffsetFor, fmtSec } = clipMod;
+  ok('клип: время по-русски и по-английски, слитно и с дробью',
+    parseDuration('20с') === 20 && parseDuration('45s') === 45 && parseDuration('1м30с') === 90
+    && parseDuration('1h30m') === 5400 && parseDuration('2ч') === 7200 && parseDuration('90') === 90
+    && parseDuration('1,5м') === 90 && parseDuration('10мин') === 600
+    && parseDuration('кот') === null && parseDuration('20x') === null && parseDuration('') === null);
+  const a1 = parseClipArgs(['20с', 'смешной', 'момент']);
+  const a2 = parseClipArgs(['-10м', 'фейл']);
+  const a3 = parseClipArgs(['1ч', 'назад', '30с', 'босс']);
+  const a4 = parseClipArgs(['1h30m', 'ago', '15s', 'boss']);
+  const a5 = parseClipArgs(['просто', 'название']);
+  ok('клип: разбор аргументов — длина, «-время», «назад/ago», название',
+    a1.duration === 20 && a1.back === 0 && a1.title === 'смешной момент'
+    && a2.duration === null && a2.back === 600 && a2.title === 'фейл'
+    && a3.duration === 30 && a3.back === 3600 && a3.title === 'босс'
+    && a4.duration === 15 && a4.back === 5400 && a4.title === 'boss'
+    && a5.duration === null && a5.back === 0 && a5.title === 'просто название'
+    && parseClipArgs([]).title === '');
+  ok('клип: длина вне 5–60 с — понятная ошибка (ограничение Twitch), час длины нельзя',
+    /от 5 до 60/.test(parseClipArgs(['1ч', 'x']).error) && /от 5 до 60/.test(parseClipArgs(['3с', 'x']).error)
+    && !parseClipArgs(['60с', 'x']).error && !parseClipArgs(['5s', 'x']).error);
+  const now = Date.parse('2026-12-10T12:00:00Z');
+  ok('клип из записи: смещение конца клипа в VOD (живой стрим и завершённый)',
+    parseVodDuration('1h2m3s') === 3723 && parseVodDuration('45s') === 45 && parseVodDuration('x') === null
+    && vodOffsetFor({ createdAt: '2026-12-10T11:00:00Z', live: true, now, back: 600, duration: 30 }).offset === 3000
+    && vodOffsetFor({ vodDuration: 3723, live: false, now, back: 723, duration: 30 }).offset === 3000
+    && /раньше начала/.test(vodOffsetFor({ createdAt: '2026-12-10T11:00:00Z', live: true, now, back: 3590, duration: 30 }).error)
+    && fmtSec(90) === '1 мин 30 с' && fmtSec(3600) === '1 ч' && fmtSec(20) === '20 с');
+
+  const def = clipMod.default;
+  const fn = def.commands['клип'];
+  ok('клип: модуль выключен по умолчанию, !клип и !clip, доступ/кулдаун из настроек (по умолчанию mod, 30 с)',
+    def.enabled === false && def.commands.clip === fn && fn.level === 'mod' && fn.cooldown === 30);
+  const mkApi = (bcGet = {}) => {
+    const said = []; const posts = [];
+    const api = {
+      settings: { ...def.settings },
+      say: async (t) => { said.push(t); },
+      log: () => {},
+      helix: { get: async (p, q) => (p === '/clips' ? { data: [{ id: q.id, url: `https://clips.twitch.tv/${q.id}` }] } : { data: [] }) },
+      broadcaster: { helix: {
+        get: async (p) => bcGet[p] ?? { data: [] },
+        post: async (p) => { posts.push(p); return { data: [{ id: 'Clip1', edit_url: 'e' }] }; },
+      } },
+    };
+    return { api, said, posts };
+  };
+  const users = { '/users': { data: [{ id: '7' }] } };
+  const realST = globalThis.setTimeout;
+  globalThis.setTimeout = (f) => realST(f, 0); // не ждём 3 с опроса клипа
+  try {
+    await def.start(mkApi().api);
+    const L = mkApi(users);
+    await fn({ broadcasterId: '7', channel: 'c', displayName: 'Mod' }, ['20с', 'смешной', 'момент'], L.api);
+    const wrong = mkApi(users);
+    await def.start(wrong.api);
+    await fn({ broadcasterId: '999', channel: 'other', displayName: 'Mod' }, ['кот'], wrong.api);
+    const noTitle = mkApi(users);
+    await fn({ broadcasterId: '7', channel: 'c', displayName: 'Mod' }, ['20с'], noTitle.api);
+    await def.start(mkApi().api);
+    const V = mkApi({ ...users,
+      '/streams': { data: [{ id: 's' }] },
+      '/videos': { data: [{ id: 'v9', created_at: new Date(Date.now() - 3600_000).toISOString(), duration: '1h' }] } });
+    await fn({ broadcasterId: '7', channel: 'c', displayName: 'Mod' }, ['-10м', '30с', 'фейл'], V.api);
+    const NV = mkApi(users);
+    await fn({ broadcasterId: '7', channel: 'c', displayName: 'Mod' }, ['-10м', 'фейл'], NV.api);
+    ok('клип с эфира: POST /clips с длиной и названием стримерским токеном, в чат — ссылка',
+      L.posts.length === 1 && /^\/clips\?broadcaster_id=7&title=%D1%81/.test(L.posts[0]) && L.posts[0].includes('duration=20')
+      && L.said.some((t) => t.includes('https://clips.twitch.tv/Clip1') && t.includes('«смешной момент»')));
+    ok('клип: чужой канал — отказ без запроса клипа; без названия — подсказка (название обязательно по умолчанию)',
+      wrong.posts.length === 0 && wrong.said.some((t) => /только на канале стримера/.test(t))
+      && noTitle.posts.length === 0 && noTitle.said.some((t) => /нужно название/.test(t)));
+    const vp = V.posts[0] || '';
+    ok('клип из прошлого: POST /videos/clips (vod_id, смещение конца, длина, editor_id); нет записи — понятная ошибка',
+      vp.startsWith('/videos/clips?') && vp.includes('vod_id=v9') && vp.includes('editor_id=7') && vp.includes('duration=30')
+      && /vod_offset=(299\d|3000)\b/.test(vp) && V.said.some((t) => t.includes('10 мин назад'))
+      && NV.posts.length === 0 && NV.said.some((t) => /нет записи стрима/.test(t)));
+  } finally {
+    globalThis.setTimeout = realST;
+  }
+  ok('скоупы стримера: clips:edit (не «clip:edit») и channel:manage:clips для клипов из записи',
+    BROADCASTER_SCOPES.includes('clips:edit') && BROADCASTER_SCOPES.includes('channel:manage:clips')
+    && !BROADCASTER_SCOPES.includes('clip:edit'));
 }
 
 // ---- selfcheck watchdog-а (№8): лёгкий — читаем свой исходник, 20 минут не ждём ----

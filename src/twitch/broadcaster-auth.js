@@ -9,7 +9,7 @@ import { BROADCASTER_TOKENS_FILE, loadJson, saveJson } from '../store.js';
  *  user:read:chat — читать чат (базовый скоуп чтения от имени зрителя).
  *  moderator:read:moderators — список модераторов канала для !модеры.
  *  channel:manage:channel — 🤖 агент: смена категории/названия (PATCH /channels).
- *  clip:edit — 🤖 агент: создание клипов (POST /clips).
+ *  clips:edit — 🤖 агент и модуль 🎬 clip: клип с эфира (POST /clips).
  *  channel:manage:broadcast — 🤖 агент: стрим-маркеры (POST /streams/markers).
  */
 export const BROADCASTER_SCOPES = [
@@ -18,7 +18,8 @@ export const BROADCASTER_SCOPES = [
   'user:read:chat',
   'moderator:read:moderators',
   'channel:manage:channel',
-  'clip:edit',
+  'clips:edit',
+  'channel:manage:clips', // клип из записи (POST /videos/clips) — модуль 🎬 clip
   'channel:manage:broadcast',
 ];
 
