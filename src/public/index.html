@@ -1561,26 +1561,47 @@
           <h3>3. Настройки озвучки</h3>
           <div class="form">
             <label><input type="checkbox" id="tss-enabled" /> озвучка включена <span class="hint">— выключено: к Telegram не подключаемся, чат не озвучивается</span></label>
-            <label>бот-синтезатор в Telegram <input id="tts-target" maxlength="33" placeholder="silero_voice_bot" /></label>
-            <label>голоса <span class="hint">— через запятую, как их понимает бот-синтезатор</span></label>
-            <input id="tts-voices" class="wide" maxlength="1000" />
-            <label>голос по умолчанию <input id="tts-default-voice" maxlength="32" /></label>
-            <label>максимум символов в сообщении <input type="number" id="tts-maxlen" min="10" max="1000" style="width:90px" /></label>
-            <label><input type="checkbox" id="tts-ignore-en" /> вырезать английские слова (латиницу)</label>
-            <label>что озвучивать <select id="tts-source" style="width:260px"><option value="chat">сообщения чата</option><option value="reward">только награду за баллы канала</option><option value="both">и чат, и награду</option></select></label>
-            <label id="tts-reward-row">название награды <input id="tts-reward-name" maxlength="45" placeholder="Озвучить сообщение" style="width:220px" /> <span class="hint">— создай её в Twitch с полем «Требуется ввод текста»; не вышло озвучить — баллы вернутся</span></label>
-            <label>команда для озвучки <input id="tts-trigger" maxlength="32" placeholder="например !tts" style="width:150px" /> <span class="hint">— пусто: озвучиваются все сообщения; задана: только «!tts текст» (сама команда не читается)</span></label>
-            <label>кого озвучивать <select id="tts-access" style="width:170px"><option value="everyone">все</option><option value="sub">сабы и выше</option><option value="vip">випы и выше</option><option value="mod">модеры и выше</option></select> <span class="hint">— стримера всегда</span></label>
-            <label>пауза для одного зрителя, сек <input type="number" id="tts-cooldown" min="0" max="3600" style="width:90px" /> <span class="hint">— 0: без паузы</span></label>
-            <label>команды выбора голоса <input id="tts-voice-cmds" maxlength="200" placeholder="!voice, !голос" style="width:220px" /> <span class="hint">— через запятую; первая показывается в подсказках</span></label>
-            <label>кто может выбирать голос <select id="tts-voice-access" style="width:170px"><option value="everyone">все</option><option value="sub">сабы и выше</option><option value="vip">випы и выше</option><option value="mod">модеры и выше</option></select></label>
-            <label><input type="checkbox" id="tts-ignore-cmd" /> не озвучивать команды (начинаются с <code>!</code> или <code>/</code>)</label>
-            <label>не озвучивать ники <span class="hint">— через запятую</span></label>
-            <input id="tts-bl-users" class="wide" maxlength="2000" />
-            <label>не озвучивать сообщения с фразами <span class="hint">— через запятую</span></label>
-            <input id="tts-bl-phrases" class="wide" maxlength="2000" />
-            <label>ждать ответ бота, сек <input type="number" id="tts-timeout" min="10" max="180" style="width:80px" /></label>
-            <label>громкость на /tts, % <input type="number" id="tss-volume" min="0" max="100" style="width:80px" /></label>
+
+            <div class="tts-group">
+              <div class="tts-group-title">📥 Что читать</div>
+              <label>источник <select id="tts-source" style="width:260px"><option value="chat">сообщения чата</option><option value="reward">только награду за баллы канала</option><option value="both">и чат, и награду</option></select></label>
+              <label id="tts-reward-row">название награды <input id="tts-reward-name" maxlength="45" placeholder="Озвучить сообщение" style="width:220px" /> <span class="hint">— создай её в Twitch с полем «Требуется ввод текста»; не вышло озвучить — баллы вернутся</span></label>
+              <label>команда для озвучки <input id="tts-trigger" maxlength="32" placeholder="например !tts" style="width:150px" /> <span class="hint">— пусто: читается весь чат; задана: только «!tts текст»</span></label>
+              <label><input type="checkbox" id="tts-ignore-cmd" /> не озвучивать команды (начинаются с <code>!</code> или <code>/</code>)</label>
+            </div>
+
+            <div class="tts-group">
+              <div class="tts-group-title">👥 Кого читать</div>
+              <label>кого озвучивать <select id="tts-access" style="width:170px"><option value="everyone">все</option><option value="sub">сабы и выше</option><option value="vip">випы и выше</option><option value="mod">модеры и выше</option></select> <span class="hint">— стримера всегда</span></label>
+              <label>пауза для одного зрителя, сек <input type="number" id="tts-cooldown" min="0" max="3600" style="width:90px" /> <span class="hint">— 0: без паузы</span></label>
+              <label>не озвучивать ники <span class="hint">— через запятую</span></label>
+              <input id="tts-bl-users" class="wide" maxlength="2000" />
+            </div>
+
+            <div class="tts-group">
+              <div class="tts-group-title">🎙 Голоса</div>
+              <label>голоса на выбор <span class="hint">— имена голосов @silero_voice_bot через запятую; из них зрители выбирают себе голос</span></label>
+              <input id="tts-voices" class="wide" maxlength="1000" />
+              <label>голос по умолчанию <input id="tts-default-voice" maxlength="32" /> <span class="hint">— у тех, кто не выбирал</span></label>
+              <label>команды выбора голоса <input id="tts-voice-cmds" maxlength="200" placeholder="!voice, !голос" style="width:220px" /> <span class="hint">— через запятую; первая — в подсказках</span></label>
+              <label>кто может выбирать голос <select id="tts-voice-access" style="width:170px"><option value="everyone">все</option><option value="sub">сабы и выше</option><option value="vip">випы и выше</option><option value="mod">модеры и выше</option></select></label>
+            </div>
+
+            <div class="tts-group">
+              <div class="tts-group-title">✂️ Фильтры текста</div>
+              <label>максимум символов в сообщении <input type="number" id="tts-maxlen" min="10" max="1000" style="width:90px" /></label>
+              <label><input type="checkbox" id="tts-ignore-en" /> вырезать английские слова (латиницу)</label>
+              <label>не озвучивать сообщения с фразами <span class="hint">— через запятую</span></label>
+              <input id="tts-bl-phrases" class="wide" maxlength="2000" />
+            </div>
+
+            <div class="tts-group">
+              <div class="tts-group-title">⚙️ Синтезатор</div>
+              <label>бот-синтезатор в Telegram <input id="tts-target" maxlength="33" placeholder="silero_voice_bot" /></label>
+              <label>ждать ответ бота, сек <input type="number" id="tts-timeout" min="10" max="180" style="width:80px" /></label>
+              <label>громкость на /tts, % <input type="number" id="tss-volume" min="0" max="100" style="width:80px" /></label>
+            </div>
+
             <div class="row">
               <button class="act" id="tss-save">💾 Сохранить</button>
               <button class="act ghost" id="tss-test" title="фраза по всему пути: Telegram → Silero → страница /tts">▶ Тест</button>
