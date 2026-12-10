@@ -4,7 +4,7 @@ import { AuthManager, SCOPES } from './twitch/auth.js';
 import { BroadcasterAuth, BROADCASTER_SCOPES } from './twitch/broadcaster-auth.js';
 import { Helix, HelixError, sanitizeChatColor } from './twitch/helix.js';
 import { EventSocket } from './twitch/eventsub.js';
-import { CommandEngine, isAccessRole, loadSettings, mergeTts, mergeEventList } from './bot/commands.js';
+import { CommandEngine, isAccessRole, DEFAULT_OFF_BUILTINS, loadSettings, mergeTts, mergeEventList } from './bot/commands.js';
 import { EventProcessor } from './bot/events.js';
 import { TimerRunner } from './bot/timers.js';
 import { ModuleManager } from './bot/modules.js';
@@ -809,6 +809,8 @@ const app = {
         settings.builtins.disabled = patch.builtins.disabled
           .map((n) => String(n || '').toLowerCase().replace(/^!/, ''))
           .filter((n) => known.has(n));
+        // новые встроенные (выключены по умолчанию): включена = её нет в присланном списке выключенных
+        settings.builtins.enabled = [...DEFAULT_OFF_BUILTINS].filter((n) => known.has(n) && !settings.builtins.disabled.includes(n));
       }
       // доступ встроенных: { [имя]: { level?, allow: [роли] } } — мержим по одной команде
       if (patch.builtins.access && typeof patch.builtins.access === 'object') {

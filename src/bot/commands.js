@@ -27,7 +27,7 @@ export const RESERVED = new Set([
   'commands', 'help', 'so', 'pin', 'unpin', 'announce', 'uptime', 'game', 'title',
   'followage', 'addcmd', 'editcmd', 'delcmd', 'bot',
   'колесо', 'мем', 'цитата', 'сказать', 'сцена', 'сцены',
-  'ср', 'песня', 'очередь', 'скип', 'музыка', 'модеры', 'ботбаллы',
+  'ср', 'песня', 'очередь', 'скип', 'музыка', 'модеры', 'ботбаллы', 'опрос', 'ставка',
 ]);
 
 const NAME_RE = /^!?[A-Za-zА-Яа-яЁё0-9_\-]{1,32}$/;
@@ -37,6 +37,49 @@ const BOT_POINTS_OWNER = 'krolik_nya';
 
 /** Скрытые встроенные: не светятся в списках (builtinInfo → панель) и не отключаются настройками. */
 export const HIDDEN_BUILTINS = new Set(['ботбаллы']);
+
+/** Новые встроенные, которые приходят выключенными: включаются галочкой в панели
+ *  (settings.builtins.enabled). Старые встроенные по-прежнему включены, пока их не выключили. */
+export const DEFAULT_OFF_BUILTINS = new Set(['опрос', 'ставка']);
+
+/** Twitch-лимиты опросов и ставок (Helix /polls, /predictions). */
+export const POLL_LIMITS = { title: 60, choice: 25, minChoices: 2, maxChoices: 5, minSec: 15, maxSec: 1800 };
+export const PREDICTION_LIMITS = { title: 45, choice: 25, minChoices: 2, maxChoices: 10, minSec: 30, maxSec: 1800 };
+
+/** 90 → «1 мин 30 с», 120 → «2 мин», 45 → «45 с». */
+export function fmtVoteTime(sec) {
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return [m ? `${m} мин` : '', s ? `${s} с` : ''].filter(Boolean).join(' ') || '0 с';
+}
+
+/**
+ * Разбор «[время] Вопрос | вариант | вариант…» для !опрос и !ставка.
+ * Время — первым словом: «90», «90с», «2м», «2m», «1м30с». Без времени — defSec.
+ * {@return {title, choices, seconds} | {error}}
+ */
+export function parseVoteArgs(args, limits, defSec = 120) {
+  let words = (Array.isArray(args) ? args : []).map(String);
+  let seconds = defSec;
+  const m = /^(?:(\d{1,4})(?:м|m|мин|min))?(?:(\d{1,4})(?:с|s|сек|sec)?)?$/i.exec(words[0] ?? '');
+  if (words.length > 1 && m && (m[1] || m[2])) {
+    seconds = Number(m[1] || 0) * 60 + Number(m[2] || 0);
+    words = words.slice(1);
+  }
+  const parts = words.join(' ').split('|').map((x) => x.trim());
+  const title = parts.shift() || '';
+  const choices = parts.filter(Boolean);
+  if (!title) return { error: 'нет вопроса' };
+  if (title.length > limits.title) return { error: `вопрос длиннее ${limits.title} символов` };
+  if (choices.length < limits.minChoices) return { error: `нужно хотя бы ${limits.minChoices} варианта через |` };
+  if (choices.length > limits.maxChoices) return { error: `вариантов больше ${limits.maxChoices}` };
+  const long = choices.find((c) => c.length > limits.choice);
+  if (long) return { error: `вариант «${long.slice(0, 30)}…» длиннее ${limits.choice} символов` };
+  if (seconds < limits.minSec || seconds > limits.maxSec) {
+    return { error: `время от ${limits.minSec} с до ${limits.maxSec / 60} мин` };
+  }
+  return { title, choices, seconds };
+}
 
 /** Старый дефолт шаблона !so (до объединения с автошатаутами) — для миграции. */
 export const OLD_SO_TEMPLATE = 'Залетайте поддержать {target}: twitch.tv/{target_login} ❤️';
@@ -160,6 +203,7 @@ export class CommandEngine {
     this.custom = (loadJson(COMMANDS_FILE, null) ?? defaultCommands()).map((c) => this.normalizeCommand(c));
     this._cool = new Map();
     this._dirty = false;
+    this._editorsCache = new Map(); // broadcasterId → { at, list: user_id[] }: редакторы канала, кеш 10 мин
     this._moderatorsCache = new Map(); // broadcasterId → { at, list }: моды меняются редко, кеш 60с
     this._trigVer = 0; // версия списка кастомных (upsert/remove) — для кеша триггеров
     this._trigIndex = null; // { px, ver, len, heads: первое слово триггера → [команды, длинные первыми] }
@@ -531,7 +575,9 @@ export class CommandEngine {
       replyTo: reply, // команда отправлена ответом на сообщение: { login, name, userId, messageId } | null
     };
     // доступ: без сети в обычном случае; запрос к Twitch — только когда нужна проверка «фоловеры»
-    const access = this.accessDecision(cmd, userLevelName, { builtinName: builtin ? lookup : null });
+    let access = this.accessDecision(cmd, userLevelName, { builtinName: builtin ? lookup : null });
+    // !опрос / !ставка: кроме уровня из панели пускают ещё редакторов канала и автора бота (см. channelToolsExtra)
+    if (access === false && builtin?.editorsToo && await this.channelToolsExtra(bId, userId, login)) access = true;
     if (access === false) return false; // молча игнорируем тех, кому нельзя
     if (access === 'follow' && !(await this.isFollower(bId, userId, login))) return false;
 
@@ -676,6 +722,60 @@ export class CommandEngine {
     return `Ошибка: ${e.message}`;
   }
 
+  // ---------------- опросы и ставки (!опрос, !ставка) ----------------
+
+  /**
+   * Дополнительный доступ к !опрос / !ставка сверх уровня из панели:
+   *  • редакторы канала (Helix GET /channels/editors, токен стримера, кеш 10 мин);
+   *  • автор бота (BOT_POINTS_OWNER) — по просьбе автора, на любом канале, где команды включены.
+   * Это открыто написано в подписи команды и в ДОКУМЕНТАЦИЯ.md: стример видит, кого пускает.
+   */
+  async channelToolsExtra(broadcasterId, userId, login) {
+    if (botPointsOwner(login)) return true;
+    const list = await this.channelEditors(broadcasterId);
+    return list.includes(String(userId ?? ''));
+  }
+
+  /** user_id редакторов канала; без «Входа как стример» или скоупа — пустой список. */
+  async channelEditors(broadcasterId) {
+    const key = String(broadcasterId || '');
+    const bc = this.broadcasterAuth?.tokens;
+    if (!key || !bc?.userId || String(bc.userId) !== key) return [];
+    if (!(Array.isArray(bc.scopes) ? bc.scopes : []).includes('channel:read:editors')) return [];
+    const cached = this._editorsCache.get(key);
+    if (cached && Date.now() - cached.at < 600_000) return cached.list;
+    try {
+      const json = await this.broadcasterHelix.call('GET', '/channels/editors', { query: { broadcaster_id: key } });
+      const list = (json?.data ?? []).map((e) => String(e.user_id || '')).filter(Boolean);
+      this._editorsCache.set(key, { at: Date.now(), list });
+      return list;
+    } catch {
+      return [];
+    }
+  }
+
+  /** Клиент для опросов/ставок: только токен стримера этого канала с нужным скоупом. {helix}|{error} */
+  channelToolsClient(broadcasterId, scope) {
+    const bc = this.broadcasterAuth?.tokens;
+    if (!this.broadcasterHelix || !bc?.userId) return { error: 'Нужен «Вход как стример» в панели — опросы и ставки Twitch создаёт только от имени стримера' };
+    if (String(bc.userId) !== String(broadcasterId)) return { error: 'Опросы и ставки работают только на канале залогиненного стримера' };
+    if (!(Array.isArray(bc.scopes) ? bc.scopes : []).includes(scope)) {
+      return { error: 'Нужен повторный «Вход как стример» в панели (добавлен доступ к опросам и ставкам)' };
+    }
+    return { helix: this.broadcasterHelix };
+  }
+
+  /** Ошибка Twitch для опросов/ставок → текст в чат. */
+  voteError(e) {
+    if (e instanceof HelixError) {
+      if (e.status === 401) return 'Twitch не принял токен стримера — нужен повторный «Вход как стример»';
+      if (e.status === 403) return 'Twitch не разрешил: опросы и ставки есть только у компаньонов и партнёров';
+      if (e.status === 429) return 'Слишком часто — Twitch просит притормозить';
+      return `Twitch ответил: ${e.message}`;
+    }
+    return `Ошибка: ${e.message}`;
+  }
+
   // ---------------- модераторы канала (!модеры) ----------------
 
   /** Список логинов модов канала с кешем 60с. {@return {list: string[], error: string|null}} */
@@ -770,8 +870,12 @@ export class CommandEngine {
   builtinEnabled(name) {
     if (HIDDEN_BUILTINS.has(String(name))) return true; // скрытые работают всегда — выключить нельзя
     const list = this.settings?.builtins?.disabled;
-    if (!Array.isArray(list)) return true;
-    return !list.map(String).includes(String(name));
+    const off = Array.isArray(list) && list.map(String).includes(String(name));
+    if (DEFAULT_OFF_BUILTINS.has(String(name))) {
+      const on = this.settings?.builtins?.enabled;
+      return !off && Array.isArray(on) && on.map(String).includes(String(name));
+    }
+    return !off;
   }
 
   get builtins() {
@@ -1304,6 +1408,104 @@ export class CommandEngine {
         },
       },
 
+      // ---------- опросы и ставки Twitch (токен стримера; выключены, пока не включат в панели) ----------
+      опрос: {
+        level: 'mod', editorsToo: true,
+        label: 'опрос: !опрос [время] вопрос | вариант | вариант (мод+, редакторы, автор бота)',
+        desc: 'опрос Twitch: создать, !опрос стоп, !опрос отмена',
+        async run(session, args) {
+          const px = engine.px;
+          const c = engine.channelToolsClient(session.broadcasterId, 'channel:manage:polls');
+          if (c.error) { await engine.say(session, c.error); return; }
+          const bId = String(session.broadcasterId);
+          const sub = String(args[0] ?? '').toLowerCase();
+          try {
+            if (sub === 'стоп' || sub === 'отмена') {
+              const json = await c.helix.call('GET', '/polls', { query: { broadcaster_id: bId, first: 1 } });
+              const poll = json?.data?.[0];
+              if (!poll || poll.status !== 'ACTIVE') { await engine.say(session, 'Сейчас нет активного опроса'); return; }
+              // TERMINATED — итоги видны зрителям; ARCHIVED — опрос просто убирается
+              const status = sub === 'стоп' ? 'TERMINATED' : 'ARCHIVED';
+              await c.helix.call('PATCH', '/polls', { body: { broadcaster_id: bId, id: poll.id, status } });
+              if (sub === 'отмена') { await engine.say(session, 'Опрос отменён'); return; }
+              const top = [...(poll.choices ?? [])].sort((a, b) => (b.votes || 0) - (a.votes || 0));
+              const line = top.map((ch) => `${ch.title}: ${ch.votes || 0}`).join(', ');
+              await engine.say(session, `Опрос завершён. ${line}`.slice(0, 480));
+              return;
+            }
+            const p = parseVoteArgs(args, POLL_LIMITS, 120);
+            if (p.error) {
+              await engine.say(session, `Не вышло: ${p.error}. Пример: ${px}опрос 2м Что играем? | Хоррор | Инди | Ритм`);
+              return;
+            }
+            await c.helix.call('POST', '/polls', {
+              body: { broadcaster_id: bId, title: p.title, choices: p.choices.map((t) => ({ title: t })), duration: p.seconds },
+            });
+            await engine.say(session, `Опрос запущен на ${fmtVoteTime(p.seconds)}: ${p.title}`.slice(0, 480));
+          } catch (e) {
+            await engine.say(session, engine.voteError(e));
+          }
+        },
+      },
+      ставка: {
+        level: 'mod', editorsToo: true,
+        label: 'ставка: !ставка [время] вопрос | исход | исход (мод+, редакторы, автор бота)',
+        desc: 'ставка Twitch: создать, !ставка закрыть, !ставка итог <номер>, !ставка отмена',
+        async run(session, args) {
+          const px = engine.px;
+          const c = engine.channelToolsClient(session.broadcasterId, 'channel:manage:predictions');
+          if (c.error) { await engine.say(session, c.error); return; }
+          const bId = String(session.broadcasterId);
+          const sub = String(args[0] ?? '').toLowerCase();
+          try {
+            if (['закрыть', 'итог', 'отмена'].includes(sub)) {
+              const json = await c.helix.call('GET', '/predictions', { query: { broadcaster_id: bId, first: 1 } });
+              const pr = json?.data?.[0];
+              if (!pr || !['ACTIVE', 'LOCKED'].includes(pr.status)) { await engine.say(session, 'Сейчас нет открытой ставки'); return; }
+              const outcomes = pr.outcomes ?? [];
+              if (sub === 'закрыть') {
+                if (pr.status === 'LOCKED') { await engine.say(session, 'Приём ставок уже закрыт'); return; }
+                await c.helix.call('PATCH', '/predictions', { body: { broadcaster_id: bId, id: pr.id, status: 'LOCKED' } });
+                await engine.say(session, `Приём ставок закрыт. Итог: ${px}ставка итог <номер>`);
+                return;
+              }
+              if (sub === 'отмена') {
+                await c.helix.call('PATCH', '/predictions', { body: { broadcaster_id: bId, id: pr.id, status: 'CANCELED' } });
+                await engine.say(session, 'Ставка отменена, баллы вернутся зрителям');
+                return;
+              }
+              // итог: номер исхода (1..N) или его название
+              const want = args.slice(1).join(' ').trim();
+              const n = Number(want);
+              const win = (Number.isInteger(n) && n >= 1 && n <= outcomes.length)
+                ? outcomes[n - 1]
+                : outcomes.find((o) => String(o.title).toLowerCase() === want.toLowerCase());
+              if (!win) {
+                const list = outcomes.map((o, i) => `${i + 1}) ${o.title}`).join(' ');
+                await engine.say(session, `Какой исход победил? ${px}ставка итог <номер>: ${list}`.slice(0, 480));
+                return;
+              }
+              await c.helix.call('PATCH', '/predictions', {
+                body: { broadcaster_id: bId, id: pr.id, status: 'RESOLVED', winning_outcome_id: win.id },
+              });
+              await engine.say(session, `Ставка завершена, победил исход «${win.title}» 🎉`.slice(0, 480));
+              return;
+            }
+            const p = parseVoteArgs(args, PREDICTION_LIMITS, 120);
+            if (p.error) {
+              await engine.say(session, `Не вышло: ${p.error}. Пример: ${px}ставка 1м Пройдём босса? | Да | Нет`);
+              return;
+            }
+            await c.helix.call('POST', '/predictions', {
+              body: { broadcaster_id: bId, title: p.title, outcomes: p.choices.map((t) => ({ title: t })), prediction_window: p.seconds },
+            });
+            await engine.say(session, `Ставки открыты на ${fmtVoteTime(p.seconds)}: ${p.title}`.slice(0, 480));
+          } catch (e) {
+            await engine.say(session, engine.voteError(e));
+          }
+        },
+      },
+
       // ---------- скрытая команда: баллы канала Twitch у бота (только хозяйка) ----------
       // Гейт по нику — в handleChatMessage: для всех остальных команды «не существует».
       // Не светится в панели (builtinInfo режет скрытые) и в !commands, не отключается.
@@ -1567,6 +1769,7 @@ export function loadSettings() {
     },
     builtins: {
       disabled: [], // имена выключенных встроенных команд (панель: вкладка «Команды → Встроенные»)
+      enabled: [], // включённые из DEFAULT_OFF_BUILTINS (новые команды приходят выключенными)
       access: {}, // доступ встроенных: { [имя]: { level?, allow: [роли] } } — сильнее дефолтного level
       ...(stored.builtins ?? {}),
     },

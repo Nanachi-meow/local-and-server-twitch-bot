@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 const { renderTemplate, plural, fmtDuration, humanizeSince } = await import('../src/bot/render.js');
-const { CommandEngine, userLevel, RESERVED, botPointsOwner } = await import('../src/bot/commands.js');
+const { CommandEngine, userLevel, RESERVED, botPointsOwner, parseVoteArgs, POLL_LIMITS, PREDICTION_LIMITS, fmtVoteTime } = await import('../src/bot/commands.js');
 const { EventProcessor } = await import('../src/bot/events.js');
 const { logs } = await import('../src/logs.js');
 
@@ -269,6 +269,88 @@ ok('доступ: после отката мод снова может', soModBa
   delete fakeAuth.tokens.scopes;
   delete fakeHelix.call;
   engine.setBroadcaster(null, null);
+}
+
+// ---------- встроенные !опрос / !ставка (токен стримера, выключены по умолчанию) ----------
+{
+  const pv = parseVoteArgs(['2м', 'Что', 'играем?', '|', 'Хоррор', '|', 'Инди'], POLL_LIMITS);
+  ok('опрос: разбор времени, вопроса и вариантов', pv.seconds === 120 && pv.title === 'Что играем?' && pv.choices.join(',') === 'Хоррор,Инди');
+  ok('опрос: время «1м30с» и без времени — дефолт',
+    parseVoteArgs(['1м30с', 'q|a|b'], POLL_LIMITS).seconds === 90 && parseVoteArgs(['q|a|b'], POLL_LIMITS, 120).seconds === 120);
+  ok('опрос: один вариант — ошибка', /хотя бы 2/.test(parseVoteArgs(['q', '|', 'a'], POLL_LIMITS).error));
+  ok('опрос: 6 вариантов — больше лимита Twitch', /больше 5/.test(parseVoteArgs(['q|a|b|c|d|e|f'], POLL_LIMITS).error));
+  ok('ставка: 10 исходов можно, 5 с — мало', !parseVoteArgs(['q|1|2|3|4|5|6|7|8|9|10'], PREDICTION_LIMITS).error
+    && /от 30 с/.test(parseVoteArgs(['5с', 'q|a|b'], PREDICTION_LIMITS).error));
+  ok('опрос: формат времени', fmtVoteTime(90) === '1 мин 30 с' && fmtVoteTime(120) === '2 мин' && fmtVoteTime(45) === '45 с');
+
+  const calls = [];
+  let pollState = null;
+  let predState = null;
+  const fakeBc = {
+    call: async (method, p, { query, body } = {}) => {
+      calls.push({ method, p, query, body });
+      if (p === '/channels/editors') return { data: [{ user_id: '77', user_name: 'Editor' }] };
+      if (p === '/polls' && method === 'POST') { pollState = { id: 'p1', status: 'ACTIVE', choices: body.choices.map((c, i) => ({ ...c, votes: i })) }; return { data: [pollState] }; }
+      if (p === '/polls' && method === 'GET') return { data: pollState ? [pollState] : [] };
+      if (p === '/polls' && method === 'PATCH') { pollState.status = body.status; return { data: [pollState] }; }
+      if (p === '/predictions' && method === 'POST') { predState = { id: 'r1', status: 'ACTIVE', outcomes: body.outcomes.map((o, i) => ({ ...o, id: `o${i + 1}` })) }; return { data: [predState] }; }
+      if (p === '/predictions' && method === 'GET') return { data: predState ? [predState] : [] };
+      if (p === '/predictions' && method === 'PATCH') { predState.status = body.status; return { data: [predState] }; }
+      return { data: [] };
+    },
+  };
+  const ALL = ['channel:manage:polls', 'channel:manage:predictions', 'channel:read:editors'];
+  engine.setBroadcaster({ tokens: { userId: '100', login: 'streamer', scopes: ALL } }, fakeBc);
+  const mod = (text) => engine.handleChatMessage({ userId: '9', login: 'modguy', displayName: 'ModGuy', text, badges: [{ set_id: 'moderator' }] });
+
+  settings.builtins = { disabled: [] };
+  ok('опрос: по умолчанию выключен — команды нет', (await mod('!опрос q | a | b')) === false && !calls.length);
+  ok('опрос: builtinInfo показывает выключенной', engine.builtinInfo().find((b) => b.name === '!опрос')?.enabled === false);
+  settings.builtins = { disabled: [], enabled: ['опрос', 'ставка'] };
+
+  await mod('!опрос 2м Что играем? | Хоррор | Инди');
+  const pc = calls.find((c) => c.p === '/polls' && c.method === 'POST');
+  ok('опрос: мод создаёт — POST /polls с duration и вариантами',
+    pc?.body.duration === 120 && pc.body.title === 'Что играем?' && pc.body.choices.length === 2 && sent.at(-1) === 'Опрос запущен на 2 мин: Что играем?');
+  await mod('!опрос стоп');
+  ok('опрос: стоп — TERMINATED и итоги по голосам', pollState.status === 'TERMINATED' && sent.at(-1) === 'Опрос завершён. Инди: 1, Хоррор: 0');
+  await mod('!опрос стоп');
+  ok('опрос: без активного — честный ответ', sent.at(-1) === 'Сейчас нет активного опроса');
+  await mod('!опрос q | a');
+  ok('опрос: ошибка разбора — подсказка с примером', sent.at(-1).startsWith('Не вышло: нужно хотя бы 2') && sent.at(-1).includes('!опрос 2м'));
+
+  const before = calls.length;
+  ok('опрос: зрителю нельзя', (await engine.handleChatMessage({ userId: '55', login: 'viewer', displayName: 'V', text: '!опрос q|a|b', badges: [] })) === false);
+  ok('опрос: для зрителя проверяются только редакторы (GET), опрос не создаётся', !calls.slice(before).some((c) => c.method !== 'GET'));
+  ok('опрос: редактор канала может', (await engine.handleChatMessage({ userId: '77', login: 'editor', displayName: 'Editor', text: '!опрос q|a|b', badges: [] })) === true
+    && calls.at(-1).method === 'POST');
+  const edCalls = calls.filter((c) => c.p === '/channels/editors').length;
+  await engine.handleChatMessage({ userId: '77', login: 'editor', displayName: 'Editor', text: '!опрос отмена', badges: [] });
+  ok('опрос: редакторы кешируются, отмена — ARCHIVED', calls.filter((c) => c.p === '/channels/editors').length === edCalls && pollState.status === 'ARCHIVED');
+  ok('опрос: автор бота может без бейджей', (await engine.handleChatMessage({ userId: '7', login: 'krolik_nya', displayName: 'K', text: '!опрос q|a|b', badges: [] })) === true);
+
+  await mod('!ставка 1м Пройдём босса? | Да | Нет');
+  const rc = calls.find((c) => c.p === '/predictions' && c.method === 'POST');
+  ok('ставка: создаётся с prediction_window', rc?.body.prediction_window === 60 && rc.body.outcomes.map((o) => o.title).join() === 'Да,Нет');
+  await mod('!ставка закрыть');
+  ok('ставка: закрыть — LOCKED', predState.status === 'LOCKED');
+  await mod('!ставка итог');
+  ok('ставка: итог без номера — список исходов', sent.at(-1).includes('1) Да 2) Нет'));
+  await mod('!ставка итог нет');
+  ok('ставка: итог по названию — RESOLVED с исходом', predState.status === 'RESOLVED'
+    && calls.at(-1).body.winning_outcome_id === 'o2' && sent.at(-1).includes('«Нет»'));
+  await mod('!ставка 1м q | a | b');
+  await mod('!ставка отмена');
+  ok('ставка: отмена — CANCELED', predState.status === 'CANCELED' && sent.at(-1).includes('баллы вернутся'));
+
+  engine.setBroadcaster({ tokens: { userId: '100', login: 'streamer', scopes: ['user:read:chat'] } }, fakeBc);
+  const n = calls.length;
+  await mod('!опрос q|a|b');
+  ok('опрос: старый вход стримера без скоупа — просьба перезайти, API не трогается', sent.at(-1).includes('повторный «Вход как стример»') && calls.length === n);
+  engine.setBroadcaster(null, null);
+  await mod('!ставка q|a|b');
+  ok('ставка: без входа стримера — подсказка', sent.at(-1).startsWith('Нужен «Вход как стример»'));
+  settings.builtins = { disabled: [] };
 }
 
 // ---------- типы команд: РП и рандом ----------

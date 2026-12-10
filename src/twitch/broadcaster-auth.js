@@ -23,6 +23,9 @@ export const BROADCASTER_SCOPES = [
   'channel:manage:broadcast',
   'channel:read:vips', // модуль vip-activity: список VIP (только токеном стримера)
   'channel:manage:vips', // модуль vip-activity: снятие VIP
+  'channel:manage:polls', // !опрос: создать/завершить опрос (только токеном стримера)
+  'channel:manage:predictions', // !ставка: создать/закрыть/подвести итог (только токеном стримера)
+  'channel:read:editors', // !опрос / !ставка: редакторы канала тоже могут ими пользоваться
 ];
 
 const ID_URL = 'https://id.twitch.tv';
