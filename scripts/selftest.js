@@ -7095,6 +7095,44 @@ ${fence}`;
     /geralt/.test(hv('vasya', '!voice current').reply) && /по умолчанию/.test(hv('petya', '!voice current').reply)
     && hv('vasya', '!voice list').reply.includes('bandit, arthas')
     && /bandit/.test(hv('vasya', '!voice reset').reply) && !mem.has('vasya'));
+  // доступ, команда-префикс, кулдаун, свои команды выбора голоса
+  {
+    const ev = (text, badges = [], id = '5') => ({
+      message: { text }, badges: badges.map((set_id) => ({ set_id })), chatter_user_id: id, broadcaster_user_id: '1', chatter_user_login: `u${id}`,
+    });
+    ok('TTS гейт: без настроек — всё как раньше', tts.ttsGate(ev(' привет '), {}) === 'привет');
+    ok('TTS гейт: команда-префикс срезается, без неё и «!ttsслитно» — мимо, пустая — мимо',
+      tts.ttsGate(ev('!TTS привет'), { trigger: '!tts' }) === 'привет' && tts.ttsGate(ev('привет'), { trigger: '!tts' }) === null
+      && tts.ttsGate(ev('!ttsпривет'), { trigger: '!tts' }) === null && tts.ttsGate(ev('!tts'), { trigger: '!tts' }) === null);
+    ok('TTS гейт: доступ по ролям, стример всегда',
+      tts.ttsGate(ev('hi'), { access: 'vip' }) === null && tts.ttsGate(ev('hi', ['vip']), { access: 'vip' }) === 'hi'
+      && tts.ttsGate(ev('hi', ['moderator']), { access: 'vip' }) === 'hi' && tts.ttsGate(ev('hi', [], '1'), { access: 'mod' }) === 'hi'
+      && tts.ttsGate(ev('hi', ['founder']), { access: 'sub' }) === 'hi');
+    const lastAt = new Map([['u5', 1_000_000]]);
+    ok('TTS гейт: кулдаун зрителя',
+      tts.ttsGate(ev('hi'), { cooldownSec: 10 }, { now: 1_005_000, lastAt }) === null
+      && tts.ttsGate(ev('hi'), { cooldownSec: 10 }, { now: 1_011_000, lastAt }) === 'hi'
+      && tts.ttsGate(ev('hi', [], '6'), { cooldownSec: 10 }, { now: 1_005_000, lastAt }) === 'hi');
+    const cfgV = { ...cfgT, voiceCommands: ['!голосок'], voiceAccess: 'sub' };
+    ok('TTS выбор голоса: свои команды, подсказки с ними, старая !voice больше не команда',
+      tts.handleVoiceCommand('vasya', '!голосок', cfgV, memStore, { level: 1 }).reply.includes('!голосок list')
+      && tts.handleVoiceCommand('vasya', '!voice list', cfgV, memStore, { level: 1 }).handled === false);
+    ok('TTS выбор голоса: без доступа — молча, с доступом — отвечает',
+      tts.handleVoiceCommand('vasya', '!голосок list', cfgV, memStore, { level: 0 }).reply === null
+      && tts.handleVoiceCommand('vasya', '!голосок list', cfgV, memStore, { level: 1 }).reply.startsWith('голоса:'));
+    ok('TTS выбор голоса: пустой список команд → !voice и !голос', tts.ttsVoiceCommandNames({ voiceCommands: [] }).join() === '!voice,!голос');
+    const curG = {};
+    const warnG = [];
+    mergeTtsSilero(curG, { trigger: ' !tts ', access: 'vip', cooldownSec: 99999, voiceCommands: '!Голос, !v', voiceAccess: 'mod' }, warnG);
+    ok('TTS мердж: команда, доступ, кулдаун (кламп 3600), команды голоса',
+      curG.trigger === '!tts' && curG.access === 'vip' && curG.cooldownSec === 3600
+      && curG.voiceCommands.join() === '!голос,!v' && curG.voiceAccess === 'mod' && warnG.length === 0);
+    mergeTtsSilero(curG, { trigger: 'два слова', access: 'admin', voiceCommands: '', voiceAccess: 'god' }, warnG);
+    ok('TTS мердж: мусор не применяется, причины в warnings',
+      curG.trigger === '!tts' && curG.access === 'vip' && curG.voiceCommands.join() === '!голос,!v' && curG.voiceAccess === 'mod' && warnG.length === 4);
+    mergeTtsSilero(curG, { trigger: '' }, warnG);
+    ok('TTS мердж: пустая команда — озвучивать все сообщения', curG.trigger === '');
+  }
   ok('TTS !voice: ЧС-ник — handled без ответа; обычный текст — не команда',
     hv('nightbot', '!voice list').handled === true && hv('nightbot', '!voice list').reply === null
     && hv('vasya', 'привет').handled === false);
@@ -7416,13 +7454,20 @@ ${fence}`;
     srvT.includes("'/tts': { file: 'tts.html'")
     && ['/api/tts/status', '/api/tts/install', '/api/tts/login/start', '/api/tts/login/code', '/api/tts/login/password', '/api/tts/logout', '/api/tts/test'].every((r) => srvT.includes(`'${r}'`)));
   const htmlT = fs.readFileSync(new URL('../src/public/index.html', import.meta.url), 'utf8');
-  ok('TTS панель: подвкладка «🗣 TTS» и её блок',
-    htmlT.includes('data-subtab="settings-tts">🗣 TTS</button>') && htmlT.includes('id="sub-settings-tts" class="hidden"'));
+  ok('TTS панель: блок «🗣 Озвучка чата» на вкладке «Оверлей», подвкладки в настройках больше нет',
+    htmlT.includes('id="tts-silero-box"') && !htmlT.includes('data-subtab="settings-tts"') && !htmlT.includes('id="sub-settings-tts"')
+    && htmlT.indexOf('id="tts-silero-box"') > htmlT.indexOf('id="tab-overlay"') && htmlT.indexOf('id="tts-silero-box"') < htmlT.indexOf('id="tab-modules"'));
+  {
+    const ids = [...htmlT.matchAll(/id="([^"$]+)"/g)].map((m) => m[1]);
+    const dups = [...new Set(ids.filter((x, i) => ids.indexOf(x) !== i))];
+    ok('панель: id в разметке не повторяются (раньше озвучка алертов и Silero делили tts-enabled/save/test/volume)', dups.length === 0);
+  }
   ok('TTS панель: честные предупреждения — не основной аккаунт, подписка Silero, риски на пользователе, автоматизация аккаунта',
     htmlT.includes('Лучше НЕ использовать свой основной аккаунт Telegram') && htmlT.includes('активная подписка')
     && htmlT.includes('Все риски — на тебе') && htmlT.includes('автоматизацию пользовательского аккаунта Telegram'));
   ok('TTS панель: установка, вход (код/2FA), настройки, «▶ Тест», ссылка /tts',
-    ['tts-install', 'tts-login-start', 'tts-code-send', 'tts-password-send', 'tts-logout', 'tts-save', 'tts-test', 'tts-embed-url', 'tts-embed-copy'].every((id) => htmlT.includes(`id="${id}"`)));
+    ['tts-install', 'tts-login-start', 'tts-code-send', 'tts-password-send', 'tts-logout', 'tss-save', 'tss-test', 'tts-embed-url', 'tts-embed-copy',
+      'tts-trigger', 'tts-access', 'tts-cooldown', 'tts-voice-cmds', 'tts-voice-access'].every((id) => htmlT.includes(`id="${id}"`)));
   const appT = fs.readFileSync(new URL('../src/public/app.js', import.meta.url), 'utf8');
   ok('TTS панель app.js: эндпоинты и сохранение только своей секции',
     appT.includes("api('/api/tts/install'") && appT.includes("api('/api/tts/login/start'") && appT.includes('`/api/tts/login/${kind}`')

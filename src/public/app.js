@@ -9685,7 +9685,7 @@ setInterval(() => {
 }, 4000);
 loadGoals().then(() => { if (goalsVisible()) { gdLayoutStage(); gdEngine.rerender(); } }).catch(() => {});
 
-// ---------------- 🗣 TTS: озвучка чата через Silero (Настройки → 🗣 TTS) ----------------
+// ---------------- 🗣 TTS: озвучка чата через Silero (Оверлей → 🗣 Озвучка чата) ----------------
 // Секреты Telegram панель не видит: /api/tts/status отдаёт только факты (установлено,
 // подключено как @ник, шаг входа). Поля api_hash/кода/пароля после отправки чистятся.
 
@@ -9694,7 +9694,7 @@ let ttsHydrated = false; // форма заполнена с сервера — 
 async function loadTtsSettings() {
   const t = (await api('/api/settings')).ttsSilero ?? {};
   const set = (id, v) => { const el = $(`#${id}`); if (el && document.activeElement !== el) el.value = v; };
-  $('#tts-enabled').checked = t.enabled === true;
+  $('#tss-enabled').checked = t.enabled === true;
   set('tts-target', t.targetBot ?? 'silero_voice_bot');
   set('tts-voices', (t.voices ?? []).join(', '));
   set('tts-default-voice', t.defaultVoice ?? '');
@@ -9704,7 +9704,12 @@ async function loadTtsSettings() {
   set('tts-bl-users', (t.blacklistUsers ?? []).join(', '));
   set('tts-bl-phrases', (t.blacklistPhrases ?? []).join(', '));
   set('tts-timeout', t.responseTimeoutSec ?? 45);
-  set('tts-volume', t.volume ?? 70);
+  set('tss-volume', t.volume ?? 70);
+  set('tts-trigger', t.trigger ?? '');
+  set('tts-access', t.access || 'everyone');
+  set('tts-cooldown', t.cooldownSec ?? 0);
+  set('tts-voice-cmds', (t.voiceCommands ?? ['!voice', '!голос']).join(', '));
+  set('tts-voice-access', t.voiceAccess || 'everyone');
   ttsHydrated = true;
 }
 
@@ -9765,12 +9770,13 @@ async function refreshTtsStatus() {
   try { renderTtsStatus(await api('/api/tts/status')); } catch {}
 }
 
-// статус обновляем, только пока подвкладка на экране (не грузим опрос панели зря)
+// статус обновляем, только пока блок раскрыт на экране (не грузим опрос панели зря)
 setInterval(() => {
-  const pane = $('#sub-settings-tts');
-  if (pane && !pane.classList.contains('hidden') && $('#tab-settings')?.classList.contains('active')) refreshTtsStatus();
+  const box = $('#tts-silero-box');
+  if (box?.open && $('#tab-overlay')?.classList.contains('active')) refreshTtsStatus();
 }, 2000);
-document.querySelector('[data-subtab="settings-tts"]')?.addEventListener('click', () => {
+$('#tts-silero-box')?.addEventListener('toggle', (e) => {
+  if (!e.currentTarget.open) return;
   loadTtsSettings().catch(() => {});
   refreshTtsStatus();
 });
@@ -9829,12 +9835,12 @@ $('#tts-logout').addEventListener('click', async () => {
   } catch (e) { toast(e.message, true); }
 });
 
-$('#tts-save').addEventListener('click', async () => {
+$('#tss-save').addEventListener('click', async () => {
   if (!ttsHydrated) { toast('Настройки ещё грузятся — секунду', true); return; }
   try {
     await putSettings({
       ttsSilero: {
-        enabled: $('#tts-enabled').checked,
+        enabled: $('#tss-enabled').checked,
         targetBot: $('#tts-target').value.trim(),
         voices: $('#tts-voices').value,
         defaultVoice: $('#tts-default-voice').value.trim(),
@@ -9844,7 +9850,12 @@ $('#tts-save').addEventListener('click', async () => {
         blacklistUsers: $('#tts-bl-users').value,
         blacklistPhrases: $('#tts-bl-phrases').value,
         responseTimeoutSec: Number($('#tts-timeout').value) || 45,
-        volume: Math.max(0, Math.min(100, Number($('#tts-volume').value) || 0)),
+        volume: Math.max(0, Math.min(100, Number($('#tss-volume').value) || 0)),
+        trigger: $('#tts-trigger').value.trim(),
+        access: $('#tts-access').value,
+        cooldownSec: Math.max(0, Number($('#tts-cooldown').value) || 0),
+        voiceCommands: $('#tts-voice-cmds').value,
+        voiceAccess: $('#tts-voice-access').value,
       },
     });
     await loadTtsSettings();
@@ -9853,7 +9864,7 @@ $('#tts-save').addEventListener('click', async () => {
   } catch (e) { toast(e.message, true); }
 });
 
-$('#tts-test').addEventListener('click', async () => {
+$('#tss-test').addEventListener('click', async () => {
   try {
     await api('/api/tts/test', { method: 'POST', body: '{}' });
     toast('Тест отправлен боту — ответ сыграет на странице /tts ▶');

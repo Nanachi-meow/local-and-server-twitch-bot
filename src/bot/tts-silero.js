@@ -63,7 +63,67 @@ export const TTS_SILERO_DEFAULTS = Object.freeze({
   blacklistPhrases: ['https://'],
   responseTimeoutSec: 45,
   volume: 70,
+  trigger: '',          // команда-префикс: '' — озвучивать все сообщения; '!tts' — только «!tts текст»
+  access: 'everyone',   // кого озвучивать: everyone | sub | vip | mod (и выше; стример — всегда)
+  cooldownSec: 0,       // пауза между озвучками одного зрителя, сек (0 — без паузы)
+  voiceCommands: ['!voice', '!голос'], // команды выбора голоса (первая — в подсказках)
+  voiceAccess: 'everyone',             // кто может выбирать себе голос
 });
+
+/** Команды выбора голоса из настроек: нижний регистр, без пробелов; пусто → дефолт. */
+export function ttsVoiceCommandNames(cfg) {
+  const list = normalizeTextList(cfg?.voiceCommands ?? [], { lower: true, maxItems: 5, maxLen: 32 })
+    .filter((x) => !/\s/.test(x));
+  return list.length ? list : ['!voice', '!голос'];
+}
+
+/** Уровни доступа озвучки: значение → вес (как у команд). */
+export const TTS_ACCESS_LEVELS = Object.freeze({ everyone: 0, sub: 1, vip: 2, mod: 3 });
+
+/** Уровень зрителя по сообщению EventSub (бейджи; стример — по id канала). */
+export function ttsUserLevel(event) {
+  if (event?.chatter_user_id && String(event.chatter_user_id) === String(event?.broadcaster_user_id ?? '')) return 4;
+  const sets = new Set((Array.isArray(event?.badges) ? event.badges : []).map((b) => b?.set_id));
+  if (sets.has('broadcaster')) return 4;
+  if (sets.has('moderator')) return 3;
+  if (sets.has('vip')) return 2;
+  if (sets.has('subscriber') || sets.has('founder')) return 1;
+  return 0;
+}
+
+/** Нормализация команды-префикса: обрезка краёв, ≤32 символа, без пробелов внутри. '' — выключено. */
+export function normalizeTtsTrigger(v) {
+  const t = String(v ?? '').trim();
+  if (!t) return '';
+  if (/\s/.test(t) || t.length > 32) return null; // мусор — пусть мердж оставит прежнее
+  return t;
+}
+
+/**
+ * Гейт сообщения до фильтров: доступ, команда-префикс, кулдаун.
+ * {@return string|null} — текст для озвучки (префикс срезан) или null (не озвучивать).
+ * lastAt — Map логин → время последней озвучки (кулдаун отмечается здесь же).
+ */
+export function ttsGate(event, cfg = {}, { now = Date.now(), lastAt = null } = {}) {
+  const need = TTS_ACCESS_LEVELS[cfg.access] ?? 0;
+  if (ttsUserLevel(event) < need) return null;
+  let text = String(event?.message?.text ?? '').trim();
+  const trig = normalizeTtsTrigger(cfg.trigger) || '';
+  if (trig) {
+    const head = text.slice(0, trig.length).toLowerCase();
+    const after = text.slice(trig.length, trig.length + 1);
+    if (head !== trig.toLowerCase() || (after && !/\s/.test(after))) return null;
+    text = text.slice(trig.length).trim();
+    if (!text) return null;
+  }
+  const cd = Math.max(0, Number(cfg.cooldownSec) || 0);
+  const login = String(event?.chatter_user_login ?? '').toLowerCase();
+  if (cd && lastAt && login) {
+    const last = lastAt.get(login) ?? 0;
+    if (now - last < cd * 1000) return null;
+  }
+  return text;
+}
 
 /** Свежая копия дефолтов (массивы не делятся между объектами настроек). */
 export function ttsSileroDefaults() {
@@ -291,11 +351,11 @@ const VOICE_ACTIONS = {
 };
 
 /** «!voice set geralt» → { action:'set', value:'geralt' }; не команда → null. */
-export function parseVoiceCommand(message) {
+export function parseVoiceCommand(message, names = ['!voice', '!голос']) {
   const parts = String(message ?? '').trim().split(/\s+/).filter(Boolean);
   if (!parts.length) return null;
   const head = parts[0].toLowerCase();
-  if (head !== '!voice' && head !== '!голос') return null;
+  if (!names.includes(head)) return null;
   if (parts.length === 1) return { action: 'help', value: null };
   const action = VOICE_ACTIONS[parts[1].toLowerCase()];
   if (!action) return { action: 'help', value: null };
@@ -317,9 +377,12 @@ export function ttsVoiceForUser(login, cfg, store) {
  * ЧС-ник получает handled=true без ответа (как в исходнике).
  * store: { get(login), set(login, voice), reset(login) }.
  */
-export function handleVoiceCommand(login, message, cfg, store) {
-  const parsed = parseVoiceCommand(message);
+export function handleVoiceCommand(login, message, cfg, store, { level = 0 } = {}) {
+  const names = ttsVoiceCommandNames(cfg);
+  const parsed = parseVoiceCommand(message, names);
   if (!parsed) return { handled: false, reply: null };
+  if (level < (TTS_ACCESS_LEVELS[cfg?.voiceAccess] ?? 0)) return { handled: true, reply: null }; // нет доступа — молча
+  const vc = names[0];
   const user = String(login ?? '').toLowerCase().replace(/^@/, '');
   const blocked = normalizeTextList(cfg?.blacklistUsers ?? [], { lower: true, stripAt: true });
   if (!user || blocked.includes(user)) return { handled: true, reply: null };
@@ -332,8 +395,8 @@ export function handleVoiceCommand(login, message, cfg, store) {
     return { handled: true, reply: cur.source === 'user' ? `твой голос — ${cur.voice}` : `твой голос — ${cur.voice} (по умолчанию)` };
   }
   if (action === 'set') {
-    if (!value) return { handled: true, reply: 'как выбрать: !voice set <голос>. Список — !voice list' };
-    if (!allowed.includes(value)) return { handled: true, reply: `голоса «${value.slice(0, 32)}» нет. Список — !voice list` };
+    if (!value) return { handled: true, reply: `как выбрать: ${vc} set <голос>. Список — ${vc} list` };
+    if (!allowed.includes(value)) return { handled: true, reply: `голоса «${value.slice(0, 32)}» нет. Список — ${vc} list` };
     const ok = store?.set?.(user, value) !== false;
     return { handled: true, reply: ok ? `голос теперь ${value}` : `не смогла сохранить голос, остаётся ${def}` };
   }
@@ -341,7 +404,7 @@ export function handleVoiceCommand(login, message, cfg, store) {
     store?.reset?.(user);
     return { handled: true, reply: `голос сброшен на ${def}` };
   }
-  return { handled: true, reply: 'команды: !voice list | !voice current | !voice set <голос> | !voice reset' };
+  return { handled: true, reply: `команды: ${vc} list | ${vc} current | ${vc} set <голос> | ${vc} reset` };
 }
 
 // ---------------------------------------------------------------------------
@@ -552,7 +615,7 @@ export async function loadGramJs() {
   try {
     main = await import('telegram');
   } catch (e) {
-    const err = new Error('GramJS не установлен — нажми «Установить GramJS» в панели (Настройки → 🗣 TTS)');
+    const err = new Error('GramJS не установлен — нажми «Установить GramJS» в панели (Оверлей → 🗣 Озвучка чата)');
     err.code = 'TTS_NO_GRAMJS';
     err.cause = e;
     throw err;
@@ -926,13 +989,21 @@ export class TtsSilero {
     const text = String(event?.message?.text ?? '');
     if (!login || !text) return;
     if (botUserId && String(event?.chatter_user_id ?? '') === String(botUserId)) return; // свои ответы бота не озвучиваем
-    const cmd = handleVoiceCommand(login, text, cfg, this.voices);
+    const cmd = handleVoiceCommand(login, text, cfg, this.voices, { level: ttsUserLevel(event) });
     if (cmd.handled) {
       if (cmd.reply && this.say) await this.say(String(event?.broadcaster_user_id ?? ''), `@${login} ${cmd.reply}`);
       return;
     }
-    const prepared = ttsPrepareText(login, text, cfg);
+    // доступ, команда-префикс («!tts текст» → «текст»), кулдаун зрителя
+    this._ttsLastAt ??= new Map();
+    const gated = ttsGate(event, cfg, { lastAt: this._ttsLastAt });
+    if (gated === null) return;
+    const prepared = ttsPrepareText(login, gated, cfg);
     if (!prepared) return;
+    if (Number(cfg.cooldownSec) > 0) {
+      this._ttsLastAt.set(login, Date.now());
+      if (this._ttsLastAt.size > 5000) this._ttsLastAt.clear(); // память не растёт бесконечно
+    }
     const { voice } = ttsVoiceForUser(login, cfg, this.voices);
     this.enqueue(buildSileroRequest(voice, prepared));
   }

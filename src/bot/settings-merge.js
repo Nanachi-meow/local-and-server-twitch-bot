@@ -21,7 +21,7 @@
 import { sanitizeAlertsList, sanitizePresetsList } from './donatealerts.js';
 import { sanitizeChannel, sanitizePrivacy, sanitizeIntervalHours, sanitizeDailyHoursLimit } from './vod.js';
 import { normalizeTheme } from './chatwidget.js';
-import { normalizeVoiceList, normalizeVoiceName, normalizeTextList, normalizeTargetBot } from './tts-silero.js';
+import { normalizeVoiceList, normalizeVoiceName, normalizeTextList, normalizeTargetBot, normalizeTtsTrigger, TTS_ACCESS_LEVELS } from './tts-silero.js';
 import { prefixError, triggerConflicts, defaultCmdPrefix } from './cmd-prefix.js';
 import { normalizeGoalDesign } from '../public/goal-render.js';
 import { mergeGoalWidgetSettings } from './goal-widgets.js';
@@ -564,6 +564,25 @@ export function mergeTtsSilero(cur, a, warnings = []) {
   if (a.blacklistPhrases !== undefined) cur.blacklistPhrases = normalizeTextList(a.blacklistPhrases, { lower: true });
   if (a.responseTimeoutSec !== undefined) cur.responseTimeoutSec = num(a.responseTimeoutSec, 10, 180, cur.responseTimeoutSec ?? 45);
   if (a.volume !== undefined) cur.volume = num(a.volume, 0, 100, cur.volume ?? 70);
+  if (a.trigger !== undefined) {
+    const t = normalizeTtsTrigger(a.trigger);
+    if (t !== null) cur.trigger = t;
+    else warnings.push('TTS: команда для озвучки — одно слово без пробелов, до 32 символов');
+  }
+  if (a.access !== undefined) {
+    if (Object.hasOwn(TTS_ACCESS_LEVELS, a.access)) cur.access = a.access;
+    else warnings.push('TTS: неизвестный уровень доступа — оставлен прежний');
+  }
+  if (a.cooldownSec !== undefined) cur.cooldownSec = num(a.cooldownSec, 0, 3600, cur.cooldownSec ?? 0);
+  if (a.voiceCommands !== undefined) {
+    const v = normalizeTextList(a.voiceCommands, { lower: true, maxItems: 5, maxLen: 32 }).filter((x) => !/\s/.test(x));
+    if (v.length) cur.voiceCommands = v;
+    else warnings.push('TTS: нужна хотя бы одна команда выбора голоса — оставлены прежние');
+  }
+  if (a.voiceAccess !== undefined) {
+    if (Object.hasOwn(TTS_ACCESS_LEVELS, a.voiceAccess)) cur.voiceAccess = a.voiceAccess;
+    else warnings.push('TTS: неизвестный уровень доступа к выбору голоса — оставлен прежний');
+  }
 }
 
 /** 🤖 ИИ-агент чата: провайдер/ключ/триггеры/круг/кулдаун.
