@@ -829,6 +829,17 @@
   let dtCfg = { enabled: false, objects: [] };
   let dtEv = { label: '', footer: '', accent: '#ff5a4d', running: false, secondsLeft: 0, live: false, baseSec: 0 };
   let dtLastSec = 0, dtTs = 0, dtRunning = false;
+  let dtEndsAt = null, dtClockOffset = 0; // точный ноль бегущего таймера (часы бота) и разница часов
+
+  /**
+   * Остаток таймера, сек (дробный) — чистая функция (самотест). Бегущий с endsAt —
+   * от точного момента нуля по часам бота (now + offset); иначе — по-старому:
+   * последний остаток минус прошедшее с пуша.
+   */
+  function dtExactLeft({ running, endsAt, offset, lastSec, ts, now }) {
+    if (running && Number.isFinite(endsAt)) return Math.max(0, (endsAt - (now + (offset || 0))) / 1000);
+    return running ? lastSec - (now - ts) / 1000 : lastSec;
+  }
 
   function dtDefaultObjects() {
     // карточка 480×170 по центру сверху: подложка + надпись + часы + нижняя строка
@@ -951,7 +962,7 @@
     const left = dtShownSeconds({
       live: dtEv.live,
       running: dtRunning,
-      secondsLeft: dtRunning ? dtLastSec - (Date.now() - dtTs) / 1000 : dtLastSec,
+      secondsLeft: dtExactLeft({ running: dtRunning, endsAt: dtEndsAt, offset: dtClockOffset, lastSec: dtLastSec, ts: dtTs, now: Date.now() }),
       baseSec: dtEv.baseSec,
     });
     const clockTxt = dtFormat(left);
@@ -1013,10 +1024,26 @@
     dtLastSec = dtEv.secondsLeft;
     dtTs = Date.now();
     dtRunning = dtEv.running;
+    dtEndsAt = Number.isFinite(Number(ev.endsAt)) && ev.endsAt !== null ? Number(ev.endsAt) : null;
+    if (Number.isFinite(Number(ev.serverNow)) && ev.serverNow) dtClockOffset = Number(ev.serverNow) - Date.now();
     dtRenderScene(); // force=true и обычные пуши рисуются сразу, без ожидания тика
+    dtScheduleTick();
   }
 
-  setInterval(dtRenderScene, 1000); // локальный тик: интервал всегда жив, рисует только при включённом виджете
+  // локальный тик: перерисовка ровно на границе секунды остатка (+20мс запаса),
+  // а не «раз в 1000мс от случайной фазы» — иначе цифры то спешат, то стоят
+  let dtTickT = 0;
+  function dtNextTickMs() {
+    if (!dtRunning) return 1000;
+    const left = dtExactLeft({ running: true, endsAt: dtEndsAt, offset: dtClockOffset, lastSec: dtLastSec, ts: dtTs, now: Date.now() });
+    const frac = left - Math.floor(left); // до смены отображаемой (floor) цифры
+    return Math.max(50, Math.min(1000, Math.round(frac * 1000) + 20));
+  }
+  function dtScheduleTick() {
+    clearTimeout(dtTickT);
+    dtTickT = setTimeout(() => { dtRenderScene(); dtScheduleTick(); }, dtNextTickMs());
+  }
+  dtScheduleTick();
 
   // стартовое состояние таймера: рисуем сразу при открытии страницы (не ждём первого пуша)
   fetch('/api/state').then((r) => r.json()).then((st) => {

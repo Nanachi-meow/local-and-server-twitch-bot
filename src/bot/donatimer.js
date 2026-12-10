@@ -220,12 +220,26 @@ export class DonaTimer {
 
   /** Полное оставшееся время, сек (без вычета прошедшего, если на паузе). */
   secondsLeft() {
+    if (!this._state.running || !this._state.startedAt) return Math.max(0, this._state.pausedAtSec);
+    return Math.max(0, Math.round(this._totalSec() - (Date.now() - this._state.startedAt) / 1000));
+  }
+
+  /** Полный бюджет таймера, сек: база + донаты + ручные правки. */
+  _totalSec() {
     const base = Math.max(0, Number(this.cfg().baseMinutes ?? 0)) * 60 + Math.max(0, Number(this.cfg().baseSeconds ?? 0));
     const perHour = pricePerHourOf(this.cfg());
     const donatedSec = Math.floor((this._state.totalRub * 3600) / perHour);
-    const total = base + donatedSec + this._state.manualSec;
-    if (!this._state.running || !this._state.startedAt) return Math.max(0, this._state.pausedAtSec);
-    return Math.max(0, Math.round(total - (Date.now() - this._state.startedAt) / 1000));
+    return base + donatedSec + this._state.manualSec;
+  }
+
+  /**
+   * Точный момент нуля (epoch, мс) у бегущего таймера, иначе null. Оверлей считает
+   * от него сам: раньше он брал округлённый остаток каждого пуша и тикал своим
+   * интервалом со сдвигом фазы — цифры шли неровно (то две смены подряд, то ~2с стоят).
+   */
+  endsAt() {
+    if (!this._state.running || !this._state.startedAt) return null;
+    return Math.round(this._state.startedAt + this._totalSec() * 1000);
   }
 
   // ---------- стрим пошёл/кончился ----------
@@ -735,6 +749,8 @@ export class DonaTimer {
       enabled: cfg.enabled === true,
       running: this._state.running,
       secondsLeft: this.secondsLeft(),
+      endsAt: this.endsAt(), // точный момент нуля (мс) — оверлей тикает от него, ровно
+      serverNow: Date.now(), // часы бота: оверлей на другом ПК поправит разницу часов
       totalRub: this._state.totalRub,
       label: cfg.label ?? 'стрим закончится через',
       footer: cfg.footer ?? `продлить стрим: {price}₽ за час`

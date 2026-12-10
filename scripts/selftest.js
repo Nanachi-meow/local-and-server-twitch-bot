@@ -3901,6 +3901,25 @@ ok('obs: ошибка переключения подсказывает дост
   // live-полю payload таймера (bot: live-трекер; живой канал один — его флаг).
   {
     const ovSrc = fs.readFileSync(new URL('../src/public/overlay.html', import.meta.url), 'utf8');
+    // ровный ход таймера: оверлей считает от точного момента нуля (endsAt) по часам бота
+    {
+      const reEx = /function dtExactLeft\(\{ running, endsAt, offset, lastSec, ts, now \}\) \{[\s\S]*?\n  \}/;
+      const ex = reEx.test(ovSrc) ? new Function(`return (${ovSrc.match(reEx)[0]})`)() : null;
+      ok('таймер: dtExactLeft — от endsAt с поправкой часов (бот спешит на 2с → учтено), без endsAt — по-старому, на паузе — остаток как есть',
+        ex !== null
+        && ex({ running: true, endsAt: 100_500, offset: 0, lastSec: 0, ts: 0, now: 90_000 }) === 10.5
+        && ex({ running: true, endsAt: 100_500, offset: 2000, lastSec: 0, ts: 0, now: 90_000 }) === 8.5
+        && ex({ running: true, endsAt: 1000, offset: 0, lastSec: 0, ts: 0, now: 5000 }) === 0
+        && ex({ running: true, endsAt: null, offset: 0, lastSec: 30, ts: 1000, now: 3000 }) === 28
+        && ex({ running: false, endsAt: 99, offset: 0, lastSec: 30, ts: 1000, now: 3000 }) === 30);
+      ok('таймер: тик выровнен по границе секунды (setTimeout от дробной части), не setInterval со случайной фазой',
+        ovSrc.includes('function dtScheduleTick()') && !ovSrc.includes('setInterval(dtRenderScene, 1000)')
+        && ovSrc.includes('Math.round(frac * 1000) + 20'));
+      const dtSrc = fs.readFileSync(new URL('../src/bot/donatimer.js', import.meta.url), 'utf8');
+      ok('таймер: state() отдаёт endsAt (точный ноль, мс) и serverNow — для ровного хода на оверлее',
+        dtSrc.includes('endsAt: this.endsAt(),') && dtSrc.includes('serverNow: Date.now(),')
+        && dtSrc.includes('return Math.round(this._state.startedAt + this._totalSec() * 1000);'));
+    }
     const reShown = /function dtShownSeconds\(\{ live, running, secondsLeft, baseSec \}\) \{[\s\S]*?\n  \}/;
     ok('оверлей-база: правило «что показывать» живёт в overlay.html и извлекается',
       reShown.test(ovSrc) && ovSrc.includes('live: ev.live === true') && ovSrc.includes('baseSec: dtEv.baseSec'));
