@@ -103,6 +103,8 @@ export class McpServer {
         ? tool.inputSchema
         : { type: 'object', properties: {} },
       danger: MCP_DANGERS.has(tool?.danger) ? tool.danger : 'moderate',
+      // 'channel' — меняет канал (название/OBS/музыка/таймер/команды): чату только стример/моды
+      roleGate: tool?.roleGate === 'channel' ? 'channel' : null,
       handler: typeof tool?.handler === 'function'
         ? tool.handler
         : async () => ({ ok: false, text: 'обработчик инструмента не задан' }),
@@ -116,6 +118,18 @@ export class McpServer {
   }
 
   size() { return this.tools.size; }
+
+  /**
+   * Включён ли вход /mcp для внешних клиентов. settings.agent.mcpEnabled:
+   * true/false — явный выбор в панели; не задан — как раньше: включён, если
+   * токен есть (бот генерит его при старте). Пустой токен — всегда выключен.
+   */
+  isEnabled() {
+    const a = this.settings?.agent ?? {};
+    const hasToken = String(a.mcpToken ?? '').length > 0;
+    if (!hasToken) return false;
+    return typeof a.mcpEnabled === 'boolean' ? a.mcpEnabled : true;
+  }
 
   /** Распределение по уровням риска: { safe, moderate, dangerous } — для /api/state и отчётов. */
   byDanger() {
@@ -175,6 +189,23 @@ export class McpServer {
       this._journalAdd({ via, user, tool: tool.name, args, ok: false, result: text, channel, undo: null });
       return { ok: false, text, undo: null };
     }
+    // гейт роли (только чат-агент): роль отправителя ставит ChatAgent по бейджам
+    // Twitch; нет роли — считаем зрителем (fail-closed). Модерация — только стример
+    // и моды; инструменты, меняющие канал, — тоже, если хозяйка не разрешила зрителям
+    // (settings.agent.viewerChannelTools). MCP-клиент с токеном и откат не режутся.
+    if (via === 'chat') {
+      const role = String(ctx?.role ?? 'viewer');
+      const privileged = role === 'streamer' || role === 'mod';
+      let refusal = '';
+      if (!privileged && tool.danger === 'dangerous') refusal = `отказ: «${tool.name}» (модерация) — только по просьбе стримера или модератора`;
+      else if (!privileged && tool.roleGate === 'channel' && this.settings?.agent?.viewerChannelTools !== true) {
+        refusal = `отказ: «${tool.name}» меняет канал — это могут просить только стример и модераторы`;
+      }
+      if (refusal) {
+        this._journalAdd({ via, user, tool: tool.name, args, ok: false, result: refusal, channel, undo: null });
+        return { ok: false, text: refusal, undo: null };
+      }
+    }
     // валидация аргументов по inputSchema ДО хендлера: -32602 для RPC, ok:false для чата
     const invalid = validateToolArgs(tool.inputSchema, args ?? {});
     if (invalid) {
@@ -231,6 +262,10 @@ export class McpServer {
       && timingSafeEqual(given, expected);
     if (!authorized) {
       return { status: 401, body: rpcError(null, -32001, 'не авторизовано: MCP-токен неверен или отсутствует') };
+    }
+    // тумблер в панели (Агент → 🔌 MCP): выключен — внешние клиенты не ходят даже с токеном
+    if (!this.isEnabled()) {
+      return { status: 403, body: rpcError(null, -32002, 'MCP выключен в панели бота (Агент → 🔌 MCP-подключение)') };
     }
     if (Array.isArray(body)) {
       const out = [];

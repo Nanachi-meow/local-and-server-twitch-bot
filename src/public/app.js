@@ -105,6 +105,7 @@ $$('.tab').forEach((btn) => {
     if (btn.dataset.tab === 'agent') {
       loadAgentSettings().catch(() => {});
       loadAgentJournal().catch(() => {});
+      loadMwPending().catch(() => {});
     }
   });
 });
@@ -6705,11 +6706,11 @@ $('#modules-list').addEventListener('click', async (e) => {
 // зеркалим пресеты сервера (agent.js AGENT_PROVIDERS): подпись, дефолтная модель,
 // подсказка про baseUrl (Qwen-Китай, Gemini и т.п.)
 const AGENT_PROVIDERS_PANEL = {
-  openai: { label: 'OpenAI', baseUrl: 'https://api.openai.com/v1', defaultModel: 'gpt-4o-mini', hint: 'ключ — на platform.openai.com' },
+  openai: { label: 'OpenAI', baseUrl: 'https://api.openai.com/v1', defaultModel: 'gpt-4.1-mini', hint: 'ключ — на platform.openai.com' },
   deepseek: { label: 'DeepSeek', baseUrl: 'https://api.deepseek.com/v1', defaultModel: 'deepseek-chat', hint: 'ключ — на platform.deepseek.com' },
   qwen: { label: 'Qwen (DashScope)', baseUrl: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1', defaultModel: 'qwen-plus', hint: 'международный DashScope; для Китая впиши baseUrl: https://dashscope.aliyuncs.com/compatible-mode/v1' },
   grok: { label: 'Grok (xAI)', baseUrl: 'https://api.x.ai/v1', defaultModel: 'grok-3-mini', hint: 'ключ — на console.x.ai' },
-  gemini: { label: 'Gemini', baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai/', defaultModel: 'gemini-2.0-flash', hint: 'OpenAI-совместимый режим Gemini; если регион не пускает — прокси на подвкладке 🌐 Прокси' },
+  gemini: { label: 'Gemini', baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai/', defaultModel: 'gemini-2.5-flash', hint: 'OpenAI-совместимый режим Gemini; если регион не пускает — прокси на подвкладке 🌐 Прокси' },
   custom: { label: 'Свой сервер', baseUrl: '', defaultModel: '', hint: 'впиши baseUrl и модель — любой OpenAI-совместимый сервер' },
 };
 const AGENT_PROVIDER_KEYS = Object.keys(AGENT_PROVIDERS_PANEL);
@@ -6736,7 +6737,13 @@ async function loadAgentSettings() {
   hydrateChk('#agent-moderation', a.moderation === true);
   hydrate('#agent-cooldown', Number(a.cooldownSec) || 0);
   hydrate('#agent-maxtokens', Number(a.maxTokens) || 1024);
+  hydrate('#agent-user-cooldown', Number(a.userCooldownSec ?? 30) || 0);
+  hydrate('#agent-request-budget', Number(a.requestBudget) || 0);
+  hydrate('#agent-daily-cap', Number(a.dailyTokenCap ?? 200000) || 0);
+  hydrateChk('#agent-viewer-channel', a.viewerChannelTools === true);
   hydrate('#agent-mcp-token', a.mcpToken ?? '');
+  // MCP-тумблер: явный выбор, иначе как раньше — включён, если токен есть
+  hydrateChk('#agent-mcp-enabled', typeof a.mcpEnabled === 'boolean' ? a.mcpEnabled && Boolean(a.mcpToken) : Boolean(a.mcpToken));
   // 🧬 генератор модулей: своя подсекция (пустые поля = фолбэк на агента)
   const mw = a.moduleWriter ?? {};
   hydrateChk('#mw-enabled', mw.enabled === true);
@@ -6771,6 +6778,17 @@ function applyMwProviderUI(provider) {
 }
 $('#mw-provider').addEventListener('change', () => applyMwProviderUI($('#mw-provider').value));
 
+// ⚠️ рискованные галки: подтверждение при ВКЛЮЧЕНИИ (выключение — без вопросов)
+function confirmRiskyToggle(sel, text) {
+  $(sel)?.addEventListener('change', (e) => {
+    if (e.target.checked && !confirm(text)) e.target.checked = false;
+  });
+}
+confirmRiskyToggle('#agent-u-all', 'Агент будет отвечать ЛЮБОМУ зрителю — каждый запрос тратит твои токены. Менять канал и модерировать зрители всё равно не смогут (только ты и моды). Включить «все»?');
+confirmRiskyToggle('#mw-u-all', 'Генератор модулей будет слушать ЛЮБОГО зрителя: токены на генерацию кода и мусор в очереди на рассмотрение. Установка всё равно только из панели. Включить «все»?');
+confirmRiskyToggle('#agent-moderation', 'Разрешить ИИ бан/таймаут/анбан/варн? Модель может ошибиться с ником или поводом. Просить смогут только ты и модераторы; бан навсегда ждёт подтверждения стримера или другого мода. Включить?');
+confirmRiskyToggle('#agent-viewer-channel', 'Зрители из круга смогут через агента менять название/категорию, OBS-сцены, музыку, таймер донатона и команды. Включить?');
+
 // 💾 сохранение: патч settings.agent — merge-слой сервера сохранит неспомянутые
 $('#agent-save').addEventListener('click', async () => {
   if (!agentHydrated) { toast('Настройки ещё грузятся — секунду', true); return; }
@@ -6793,6 +6811,10 @@ $('#agent-save').addEventListener('click', async () => {
       },
       cooldownSec: Math.max(0, Number($('#agent-cooldown').value) || 0),
       maxTokens: Math.max(64, Number($('#agent-maxtokens').value) || 1024),
+      userCooldownSec: Math.max(0, Number($('#agent-user-cooldown').value) || 0),
+      requestBudget: Math.max(0, Number($('#agent-request-budget').value) || 0),
+      dailyTokenCap: Math.max(0, Number($('#agent-daily-cap').value) || 0),
+      viewerChannelTools: $('#agent-viewer-channel').checked,
     },
   };
   const key = $('#agent-api-key').value.trim();
@@ -6872,6 +6894,17 @@ $('#mw-test').addEventListener('click', async () => {
   }
 });
 
+// 🔌 MCP: тумблер входа /mcp — сохраняется сразу (без отдельной кнопки)
+$('#agent-mcp-enabled').addEventListener('change', async (e) => {
+  if (!agentHydrated) { e.target.checked = !e.target.checked; toast('Настройки ещё грузятся — секунду', true); return; }
+  const on = e.target.checked;
+  try {
+    await putSettings({ agent: { mcpEnabled: on } });
+    toast(on ? 'MCP-вход включён 🔌' : 'MCP-вход выключен — внешние клиенты получат отказ');
+    poll();
+  } catch (err) { e.target.checked = !on; toast(err.message, true); }
+});
+
 // 🔌 MCP: адрес по факту этой панели + копирование в буфер (как webhook-строки донатов)
 $('#agent-mcp-url').value = `${location.origin}/mcp`;
 $('#agent-mcp-copy').addEventListener('click', async () => {
@@ -6904,6 +6937,7 @@ function renderAgentState(a) {
     '#ag-st-tokens-total': Number(a.tokensTotal ?? 0),
     '#ag-st-tokens-stream': Number(a.tokensStream ?? 0),
     '#ag-st-requests': Number(a.requestsTotal ?? 0),
+    '#ag-st-tokens-today': `${Number(a.tokensToday ?? 0)} / ${Number(a.dailyTokenCap ?? 0) > 0 ? Number(a.dailyTokenCap) : '∞'}`,
   };
   for (const [sel, v] of Object.entries(nums)) {
     const el = $(sel);
@@ -6919,7 +6953,14 @@ function renderAgentState(a) {
     else bits = `✅ включён · ${AGENT_PROVIDERS_PANEL[a.provider]?.label ?? a.provider} · модель: ${a.modelChosen || '—'}`;
     bits += ` · инструментов: ${total} (safe ${tools.safe ?? 0} / меняющие ${tools.moderate ?? 0} / опасные ${tools.dangerous ?? 0})`;
     if (a.moderation === true) bits += ' · модерация разрешена ⚠️';
+    if (a.dailyCapReached === true) bits += ` · ⛔ суточный лимит токенов (${a.dailyTokenCap}) исчерпан — до завтра молчит`;
     if (line.dataset.key !== bits) { line.dataset.key = bits; line.textContent = bits; }
+  }
+  // 🔌 MCP: статус входа для внешних клиентов
+  const mcpLine = $('#agent-mcp-status');
+  if (mcpLine && a.mcp) {
+    const t = a.mcp.enabled ? '✅ MCP-вход включён — клиенты с токеном видят инструменты бота' : (a.mcp.hasToken ? '⏸ MCP-вход выключен — /mcp отвечает отказом' : '⏸ MCP-вход выключен: токена нет (перегенерируй)');
+    if (mcpLine.textContent !== t) mcpLine.textContent = t;
   }
   // 🧬 генератор модулей: строка статуса из лёгкого среза /api/state
   const mwLine = $('#mw-status-line');
@@ -6928,10 +6969,56 @@ function renderAgentState(a) {
     let bits;
     if (w.enabled !== true) bits = '⏸ генератор выключен — в чате молчит (из коробки так и живёт)';
     else if (!w.configured) bits = '⚠️ включён, но ключа нет (ни своего, ни у агента) — молчание; вставь ключ здесь или у агента';
-    else bits = `✅ включён · триггер «${w.triggerWord || '—'}» · ключ: ${w.own ? 'свой' : 'агента'} · установка после «${w.triggerWord || 'модуль'} да» (выключенным) · код исполняется уже при проверке`;
+    else bits = `✅ включён · триггер «${w.triggerWord || '—'}» · ключ: ${w.own ? 'свой' : 'агента'} · «${w.triggerWord || 'модуль'} да» = на рассмотрение · установка только из панели`;
+    if (Number(w.pending) > 0) bits += ` · ждут рассмотрения: ${Number(w.pending)}`;
     if (mwLine.dataset.key !== bits) { mwLine.dataset.key = bits; mwLine.textContent = bits; }
+    const cnt = $('#mw-pending-count');
+    const cntText = Number(w.pending) > 0 ? `ждут: ${Number(w.pending)}` : '';
+    if (cnt && cnt.textContent !== cntText) cnt.textContent = cntText;
   }
 }
+
+// 🧬 модули на рассмотрении: ПОЛНЫЙ код (только текст, ничего не исполняется) +
+// «Установить» (modules\ai-*.js выключенным) / «Удалить». Тянем по открытию вкладки/кнопке.
+async function loadMwPending() {
+  const box = $('#mw-pending-list');
+  if (!box) return;
+  try {
+    const r = await api('/api/modules/pending');
+    const list = Array.isArray(r?.pending) ? r.pending : [];
+    $('#mw-pending-count').textContent = list.length ? `ждут: ${list.length}` : '';
+    box.innerHTML = list.length
+      ? list.map((m) => `<div class="evcard" style="margin-bottom:10px">
+  <div class="rp-row"><b>${esc(m.name || 'module')}</b><span class="hint">${esc(String(m.kb))} КБ · экспорт: ${esc((m.keys || []).join(', ') || '—')} · просил: ${esc(m.by || '—')}${m.approvedBy && m.approvedBy !== m.by ? ` · одобрил: ${esc(m.approvedBy)}` : ''} · ${fmtTime(m.at)}</span></div>
+  <pre style="white-space:pre-wrap;max-height:420px;overflow:auto;margin:6px 0;font-size:12px;line-height:1.45">${esc(m.code)}</pre>
+  <div class="row">
+    <button class="act mw-p-install" data-id="${esc(m.id)}" data-name="${esc(m.name)}">✅ Установить</button>
+    <button class="act ghost mw-p-delete" data-id="${esc(m.id)}" data-name="${esc(m.name)}">🗑 Удалить</button>
+  </div>
+</div>`).join('')
+      : '<p class="hint">Очередь пуста — модули появятся здесь после «модуль да» в чате.</p>';
+  } catch (e) {
+    box.innerHTML = `<p class="hint">Список недоступен: ${esc(e.message)}</p>`;
+  }
+}
+$('#mw-pending-reload').addEventListener('click', () => loadMwPending().catch(() => {}));
+$('#mw-pending-list').addEventListener('click', async (e) => {
+  const inst = e.target.closest('.mw-p-install');
+  const del = e.target.closest('.mw-p-delete');
+  const btn = inst || del;
+  if (!btn) return;
+  const name = btn.dataset.name || 'модуль';
+  if (inst && !confirm(`Установить «${name}»? Файл ляжет в modules\ выключенным, но его код исполнится при загрузке модулей с ПОЛНЫМИ правами бота. Ставь, только если прочитала код целиком.`)) return;
+  if (del && !confirm(`Удалить «${name}» из очереди? Код пропадёт.`)) return;
+  btn.disabled = true;
+  try {
+    const r = await api(`/api/actions/${inst ? 'modulepending-install' : 'modulepending-delete'}`, { method: 'POST', body: JSON.stringify({ id: btn.dataset.id }) });
+    toast(inst ? `Установлен: ${r.file} — включи во вкладке Модули 🧬` : 'Удалён из очереди');
+  } catch (err) { toast(err.message, true); }
+  loadMwPending().catch(() => {});
+  loadAgentJournal().catch(() => {});
+  poll();
+});
 
 $('#agent-stats-reset').addEventListener('click', async () => {
   try {

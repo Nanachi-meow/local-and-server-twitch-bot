@@ -579,6 +579,14 @@ export function mergeAgent(cur, a) {
     cur.cooldownSec = Math.max(floor, Math.min(3600, Math.round(Number(a.cooldownSec) || 0)));
   }
   if (a.maxTokens !== undefined) cur.maxTokens = Math.max(64, Math.min(8192, Math.round(Number(a.maxTokens) || 1024)));
+  // бюджет одного обращения (все круги tool_calls): 0 = авто 6 × maxTokens
+  if (a.requestBudget !== undefined) cur.requestBudget = Math.max(0, Math.min(1_000_000, Math.round(Number(a.requestBudget) || 0)));
+  // суточный потолок токенов (агент + генератор): 0 = без потолка
+  if (a.dailyTokenCap !== undefined) cur.dailyTokenCap = Math.max(0, Math.min(100_000_000, Math.round(Number(a.dailyTokenCap) || 0)));
+  if (a.userCooldownSec !== undefined) cur.userCooldownSec = Math.max(0, Math.min(3600, Math.round(Number(a.userCooldownSec) || 0)));
+  if (a.viewerChannelTools !== undefined) cur.viewerChannelTools = Boolean(a.viewerChannelTools);
+  // MCP-вход для внешних клиентов: явный тумблер панели (не задан = как раньше, по токену)
+  if (a.mcpEnabled !== undefined) cur.mcpEnabled = Boolean(a.mcpEnabled);
 }
 
 /** 🧬 Генератор модулей (settings.agent.moduleWriter): свой провайдер НЕ обязателен —

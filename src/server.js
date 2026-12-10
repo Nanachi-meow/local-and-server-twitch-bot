@@ -10,6 +10,7 @@ import { validateImportSchema, importBytesFit, IMPORT_MAX_BYTES } from './bot/do
 import { DONATION_WEBHOOK_PATH } from './bot/donatimer.js';
 import { stripDaTokensForPanel } from './bot/settings-merge.js';
 import { isValidTtsAudioId, TTS_AUDIO_TYPES } from './bot/tts-silero.js';
+import { diagLog } from './bot/diag.js';
 
 const STATIC = {
   '/': { file: 'index.html', type: 'text/html; charset=utf-8' },
@@ -67,6 +68,57 @@ export function isAllowedHost(raw) {
     name = name.slice(0, name.indexOf(':'));
   }
   return name === 'localhost' || name === '127.0.0.1' || name === '[::1]';
+}
+
+/**
+ * CSRF-защита панели и API: любая чужая веб-страница в браузере хозяйки может
+ * слать «простые» POST/PUT на 127.0.0.1 (форма, fetch no-cors) — Host при этом
+ * честный (localhost), гейт DNS-rebinding такие запросы не ловит.
+ * Правило: изменяющий запрос (всё, кроме GET/HEAD/OPTIONS) и GET-роуты с
+ * побочными эффектами (CSRF_GET_ROUTES) — только со СВОЕЙ страницы:
+ *   • есть Origin → он обязан совпасть с http://<Host> (Host уже из белого списка);
+ *   • есть Sec-Fetch-Site → только same-origin или none (адресная строка/закладка).
+ * Нет ни того, ни другого (curl, OBS, скрипты, вебхуки сервисов) — пропускаем:
+ * так ходят не-браузеры, а браузеры эти заголовки на чужих запросах ставят всегда.
+ * OAuth-колбэки (/auth/callback и т.п.) намеренно НЕ в списке: на них приходит
+ * редирект С ЧУЖОГО сайта (Twitch/Google/DA), их защищает одноразовый state.
+ */
+export const CSRF_GET_ROUTES = new Set([
+  '/auth/bot', // старт OAuth бота: новый state + уход на Twitch
+  '/auth/broadcaster', // старт «Входа как стример»
+  '/api/vod/auth', // старт подключения YouTube
+  '/api/donations/da/auth', // старт DA + сетевая проба кредов
+]);
+const CSRF_SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+
+/** Причина отказа (строка) или null — запрос свой/не из браузера. Чистая функция (самотест). */
+export function csrfRejectReason({ method, route, headers } = {}) {
+  const m = String(method ?? 'GET').toUpperCase();
+  if (CSRF_SAFE_METHODS.has(m) && !CSRF_GET_ROUTES.has(String(route ?? ''))) return null;
+  const h = headers ?? {};
+  const origin = h.origin;
+  if (origin !== undefined) {
+    const own = `http://${String(h.host ?? '').trim().toLowerCase()}`;
+    if (String(origin).trim().toLowerCase() !== own) return `чужой Origin (${String(origin).slice(0, 80)})`;
+  }
+  const site = h['sec-fetch-site'];
+  if (site !== undefined) {
+    const v = String(site).trim().toLowerCase();
+    if (v !== 'same-origin' && v !== 'none') return `Sec-Fetch-Site: ${v.slice(0, 20)}`;
+  }
+  return null;
+}
+
+/** Отказы CSRF — в diag не чаще раза в минуту (иначе вредная вкладка зальёт файл). */
+let csrfLastLogAt = 0;
+let csrfSuppressed = 0;
+function csrfLog(route, method, reason) {
+  const now = Date.now();
+  if (now - csrfLastLogAt < 60_000) { csrfSuppressed += 1; return; }
+  const extra = csrfSuppressed ? ` (+ ещё ${csrfSuppressed} отказ(ов) за минуту)` : '';
+  csrfLastLogAt = now;
+  csrfSuppressed = 0;
+  diagLog('warn', `🛡 CSRF: отклонён ${method} ${String(route).slice(0, 80)} — ${reason}${extra}`);
 }
 
 const AVATAR_LOGIN_RE = /^[a-zA-Z0-9_]{2,25}$/;
@@ -202,6 +254,16 @@ export function createHttpServer({ app }) {
     // с localhost, но держим отдельный маршрут без гейта, как договорились.
     if (route !== '/overlay/feed' && !isAllowedHost(req.headers.host)) {
       send(res, 403, 'forbidden');
+      return;
+    }
+
+    // CSRF: изменяющие запросы и GET с побочными эффектами — только со своей
+    // страницы (Origin/Sec-Fetch-Site); не-браузерные клиенты без этих заголовков
+    // проходят (csrfRejectReason). Панель/оверлеи/плеер ходят same-origin.
+    const csrf = csrfRejectReason({ method: req.method, route, headers: req.headers });
+    if (csrf) {
+      csrfLog(route, req.method, csrf);
+      sendJson(res, 403, { error: 'Запрос отклонён: он пришёл с чужой страницы (защита от CSRF). Действия с ботом — только из панели на этом же адресе.' });
       return;
     }
 
@@ -717,6 +779,13 @@ export function createHttpServer({ app }) {
 
     if (route === '/api/modules' && req.method === 'GET') {
       sendJson(res, 200, { modules: app.modules.list() });
+      return;
+    }
+
+    // 🧬 модули ИИ «на рассмотрении» (data/module-pending): ПОЛНЫЙ код для панели.
+    // Установка/удаление — экшены modulepending-install / modulepending-delete.
+    if (route === '/api/modules/pending' && req.method === 'GET') {
+      sendJson(res, 200, { pending: app.moduleWriter?.pendingList?.() ?? [] });
       return;
     }
 

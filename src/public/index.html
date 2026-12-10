@@ -918,7 +918,7 @@
           <label>API-ключ <span class="hint">— как у password-полей донатов: оставь пустым, чтобы не менять сохранённый</span></label>
           <input type="password" id="agent-api-key" class="wide" maxlength="300" placeholder="sk-…" autocomplete="off" />
           <label>модель <span class="hint">— пусто = дефолтная модель провайдера</span></label>
-          <input type="text" id="agent-model" maxlength="100" placeholder="gpt-4o-mini" />
+          <input type="text" id="agent-model" maxlength="100" placeholder="gpt-4.1-mini" />
           <div id="agent-baseurl-row" class="hidden">
             <label>baseUrl <span class="hint">— адрес OpenAI-совместимого сервера, например http://127.0.0.1:8000/v1</span></label>
             <input type="text" id="agent-baseurl" class="wide" maxlength="300" placeholder="http://127.0.0.1:8000/v1" />
@@ -932,13 +932,20 @@
             <label class="hint"><input type="checkbox" id="agent-u-vips" /> 💎 випы</label>
             <label class="hint"><input type="checkbox" id="agent-u-all" /> 🎭 все</label>
           </div>
+          <p class="hint" style="color:var(--warn)">⚠️ «все» = любой зритель тратит твои токены и может просить действия. Смену канала (название/категория/OBS/музыка/таймер/команды) и модерацию бот всё равно разрешает только тебе и модам — роль проверяется по бейджам Twitch, не по словам модели.</p>
           <label>доп. ники через запятую <span class="hint">— персональный круг поверх галок</span></label>
           <input type="text" id="agent-u-list" class="wide" maxlength="300" placeholder="friend_login, ещё_ник" />
-          <label><input type="checkbox" id="agent-moderation" /> разрешить модерацию (бан/таймаут/варн)</label>
-          <p class="hint">опасные инструменты для агента в чате; ВЫКЛ = агент их не видит. Кому можно ещё — смотри тумблеры круга выше.</p>
+          <label><input type="checkbox" id="agent-moderation" /> разрешить модерацию (бан/таймаут/анбан/варн)</label>
+          <p class="hint" style="color:var(--warn)">⚠️ ИИ может ошибиться с ником или поводом. Просить модерацию могут только стример и модераторы; бан навсегда ждёт «агент да» от стримера или ДРУГОГО модератора. ВЫКЛ = агент этих инструментов не видит.</p>
+          <label><input type="checkbox" id="agent-viewer-channel" /> зрителям из круга можно менять канал <span class="hint">— название, категория, анонсы, шатауты, OBS, музыка, таймер донатона, команды; ВЫКЛ (по умолчанию) = только стример и моды</span></label>
           <div class="rp-row">
             <label class="hint">кулдаун, сек (между обращениями к ИИ) <input type="number" id="agent-cooldown" min="0" max="3600" style="width:90px" /></label>
-            <label class="hint">maxTokens (потолок ответа модели) <input type="number" id="agent-maxtokens" min="64" max="8192" style="width:90px" /></label>
+            <label class="hint">личный кулдаун зрителя, сек <input type="number" id="agent-user-cooldown" min="0" max="3600" style="width:90px" /></label>
+            <label class="hint">maxTokens (потолок одного ответа модели) <input type="number" id="agent-maxtokens" min="64" max="8192" style="width:90px" /></label>
+          </div>
+          <div class="rp-row">
+            <label class="hint">бюджет на одно обращение, токенов <span class="hint">(0 = авто: 6 × maxTokens)</span> <input type="number" id="agent-request-budget" min="0" max="1000000" style="width:110px" /></label>
+            <label class="hint">лимит токенов в сутки <span class="hint">(агент + генератор; 0 = без лимита)</span> <input type="number" id="agent-daily-cap" min="0" max="100000000" style="width:120px" /></label>
           </div>
           <div class="row">
             <button class="act" id="agent-save">💾 Сохранить настройки агента</button>
@@ -954,7 +961,7 @@
 
       <div class="card">
         <h2>🧬 Генератор модулей</h2>
-        <p class="hint">Хозяйка пишет в чате «<b>модуль</b>, сделай команду !погладить кота с рандомным ответом» → ИИ пишет код модуля → бот проверяет его (размер, синтаксис, пробная загрузка в изолированном процессе) → после твоего «<b>модуль да</b>» файл ставится в modules\ <b>выключенным</b> — включи его в панели Модули. ⚠️ <b>Честно: код исполняется уже при просмотре/тесте</b> (пробная загрузка) — «модуль да» защищает только установку. Барьеры проверки: пустой env без секретов, рабочая папка = временная (до data/ код не дотянется), таймаут убивает всё дерево процессов. Главный барьер — узкий круг: из коробки только стример, не расширяй без необходимости. Код перед «да» можно прочитать: Агент → Журнал; откат — кнопка «↩» там же.</p>
+        <p class="hint">Хозяйка пишет в чате «<b>модуль</b>, сделай команду !погладить кота с рандомным ответом» → ИИ пишет код модуля → бот проверяет его (размер, синтаксис, пробная загрузка <b>без прав</b>: Node permission model — ни файлов, ни сети, ни процессов) → «<b>модуль да</b>» кладёт модуль <b>на рассмотрение</b> (ниже, карточка «Модули на рассмотрении») → ты читаешь ПОЛНЫЙ код и жмёшь «Установить» — только тогда файл попадает в modules\ <b>выключенным</b>. ⚠️ Установленный модуль — обычный модуль бота: при загрузке его код работает с полными правами, даже выключенный. Ставь только то, что прочитала. Круг генератора держи узким — из коробки только стример. Откат установки — кнопка «↩» в журнале.</p>
         <p class="hint" id="mw-status-line"></p>
         <div class="evcard">
           <label><input type="checkbox" id="mw-enabled" /> включён <span class="hint">— из коробки выключен: молчит, даже если ключи вставлены</span></label>
@@ -972,7 +979,7 @@
           <label>API-ключ <span class="hint">— пусто = ключ агента (фолбэк); для «Своего сервера» впиши отдельный</span></label>
           <input type="password" id="mw-api-key" class="wide" maxlength="300" placeholder="пусто = ключ агента" autocomplete="off" />
           <label>модель <span class="hint">— пусто = модель агента или дефолт пресета</span></label>
-          <input type="text" id="mw-model" maxlength="100" placeholder="gpt-4o-mini" />
+          <input type="text" id="mw-model" maxlength="100" placeholder="gpt-4.1-mini" />
           <div id="mw-baseurl-row" class="hidden">
             <label>baseUrl <span class="hint">— адрес OpenAI-совместимого сервера; нужен только для «Своего сервера» (№9)</span></label>
             <input type="text" id="mw-baseurl" class="wide" maxlength="300" placeholder="http://127.0.0.1:8000/v1" />
@@ -986,6 +993,7 @@
             <label class="hint"><input type="checkbox" id="mw-u-vips" /> 💎 випы</label>
             <label class="hint"><input type="checkbox" id="mw-u-all" /> 🎭 все</label>
           </div>
+          <p class="hint" style="color:var(--warn)">⚠️ «все» = любой зритель тратит токены на генерацию кода и засоряет очередь на рассмотрение. Установка всё равно только из панели.</p>
           <label>доп. ники через запятую <span class="hint">— персональный круг поверх галок</span></label>
           <input type="text" id="mw-u-list" class="wide" maxlength="300" placeholder="friend_login, ещё_ник" />
           <div class="rp-row">
@@ -1005,9 +1013,21 @@
       </div>
 
       <div class="card">
+        <h2>🧬 Модули на рассмотрении</h2>
+        <p class="hint">Модули от генератора после «модуль да». Здесь они <b>не исполняются</b> — это просто текст. Прочитай код целиком: «Установить» положит файл в modules\ выключенным (включение — во вкладке Модули), «Удалить» выбросит модуль.</p>
+        <div class="rp-row" style="margin-bottom:10px">
+          <button class="act ghost" id="mw-pending-reload">⟳ Обновить список</button>
+          <span class="hint" id="mw-pending-count"></span>
+        </div>
+        <div id="mw-pending-list"></div>
+      </div>
+
+      <div class="card">
         <h2>🔌 MCP-подключение</h2>
         <p class="hint">Для внешних ИИ-клиентов с поддержкой MCP: подключись к адресу ниже с этим Bearer-токеном — станут доступны инструменты бота (стрим, OBS, музыка и др.).</p>
         <div class="evcard">
+          <label><input type="checkbox" id="agent-mcp-enabled" /> MCP-вход включён <span class="hint">— ВЫКЛ = /mcp отвечает отказом даже с верным токеном</span></label>
+          <p class="hint" id="agent-mcp-status"></p>
           <label>адрес MCP-сервера (POST)</label>
           <div class="row">
             <input type="text" id="agent-mcp-url" readonly style="flex:1; min-width:240px" />
@@ -1030,6 +1050,7 @@
         <div class="statgrid">
           <div class="stat"><div class="num" id="ag-st-tokens-total">—</div><div class="lbl">токенов всего</div></div>
           <div class="stat"><div class="num" id="ag-st-tokens-stream">—</div><div class="lbl">за эфир</div></div>
+          <div class="stat"><div class="num" id="ag-st-tokens-today">—</div><div class="lbl">сегодня / лимит</div></div>
           <div class="stat"><div class="num" id="ag-st-requests">—</div><div class="lbl">запросов</div></div>
         </div>
         <div class="row">

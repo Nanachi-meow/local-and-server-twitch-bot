@@ -303,9 +303,10 @@ const agent = new ChatAgent({
 });
 
 // 🧬 Генератор модулей (этап 3): тот же журнал (кнопка «↩» панели откатит
-// установку), свои гейты/кулдаун/семафор — чат-агент не страдает. Свойства
-// модулей: пишет modules\ai-<slug>-<ts>.js ВЫКЛЮЧЕННЫМ (включение — руками в
-// панели Модули, №10), ModuleManager подхватит fs.watch'ем.
+// установку), свои гейты/кулдаун/семафор — чат-агент не страдает. «модуль да»
+// кладёт модуль на рассмотрение (data/module-pending, не исполняется); файл
+// modules\ai-<slug>-<ts>.js (ВЫКЛЮЧЕННЫМ, №10) появляется только по кнопке
+// «Установить» в панели — ModuleManager подхватит его fs.watch'ем.
 const moduleWriter = new ModuleWriter({
   settings, logs, journal: agentJournal,
   helix, auth, channels, modules, // менеджер — авто-выключение установленного (№10)
@@ -1529,6 +1530,7 @@ const app = {
         const cfg = agent.cfg();
         cfg.tokensTotal = 0;
         cfg.tokensStream = 0;
+        cfg.tokensToday = 0; // и суточный счётчик — осознанный клик хозяйки снимает дневной потолок
         cfg.requestsTotal = 0;
         saveJson(SETTINGS_FILE, settings);
         logSystem('🤖 Агент: счётчики токенов и запросов обнулены из панели', 'info');
@@ -1546,6 +1548,16 @@ const app = {
       case 'modulewritertest': { // 🧪 пробная генерация модуля от лица стримера: проверки БЕЗ установки в modules\ (тратит токены!)
         const answer = await moduleWriter.runTest(String(body?.text ?? ''));
         return { answer };
+      }
+      case 'modulepending-install': { // 🧬 «Установить» модуль с рассмотрения: файл modules\ai-*.js, ВЫКЛЮЧЕННЫМ
+        const r = moduleWriter.installPending(String(body?.id ?? ''), 'панель');
+        logSystem(`🧬 Модуль ИИ «${r.name}» установлен из панели (${r.file}) — пока выключен, включение во вкладке Модули`, 'warn');
+        return r;
+      }
+      case 'modulepending-delete': { // 🧬 «Удалить» модуль с рассмотрения (не устанавливался)
+        const r = moduleWriter.deletePending(String(body?.id ?? ''));
+        logSystem(`🧬 Модуль ИИ «${r.name}» удалён из очереди на рассмотрение`, 'info');
+        return r;
       }
       default:
         throw new Error(`Неизвестное действие: ${action}`);
