@@ -599,26 +599,20 @@
       </div>
       <div class="card">
         <h2>📋 Список таймеров</h2>
-        <p class="hint">Клик по таймеру — раскрыть и поправить. «Как писать»: <b>сообщение</b> — обычный текст бота, <b>анонс</b> — цветная плашка Announcement (бот должен быть модером канала).</p>
-        <div id="t-list" class="t-list"></div>
-        <details class="t-card t-new" id="t-add">
-          <summary class="t-head"><span class="t-title">➕ Новый таймер</span></summary>
-          <div class="t-fields">
-            <label class="t-wide">текст <textarea id="t-add-text" rows="2" maxlength="400" placeholder="Подпишись на соцсети — ссылки в шапке канала 💜"></textarea></label>
-            <label>название (для себя) <input id="t-add-name" maxlength="40" /></label>
-            <label>как писать <select id="t-add-style"><option value="text">💬 сообщение</option><option value="announce">📢 анонс</option></select></label>
-            <label class="t-color-l">цвет анонса <select id="t-add-color"></select></label>
-            <label>когда <select id="t-add-mode">
-              <option value="time">по времени</option>
-              <option value="messages">по сообщениям</option>
-              <option value="and">и время, и сообщения</option>
-              <option value="or">или время, или сообщения</option>
-            </select></label>
-            <label class="t-min-l">раз в, минут <input id="t-add-interval" type="number" min="1" max="720" value="15" /></label>
-            <label class="t-msg-l">после сообщений в чате <input id="t-add-minmsg" type="number" min="1" max="1000" value="5" /></label>
+        <p class="hint">В одном таймере может быть несколько сообщений: <b>🔗 цепочкой</b> — при срабатывании все подряд, с паузой перед каждым следующим; <b>🔁 по очереди</b> — каждый раз следующее по кругу. Каждое сообщение — обычным текстом или 📢 анонсом (для анонса бот должен быть модером канала).</p>
+        <div class="ce-layout">
+          <div class="ce-listcol">
+            <div class="ce-listbar">
+              <input id="tm-search" placeholder="🔍 найти таймер…" autocomplete="off" />
+              <button class="act" id="tm-new">+ Новый таймер</button>
+            </div>
+            <div id="t-list" class="ce-list"></div>
           </div>
-          <div class="row"><button class="act" id="t-add-btn">Добавить</button></div>
-        </details>
+          <div class="ce-editcol">
+            <div id="tm-editor" class="ce-editor hidden"></div>
+            <p id="tm-empty" class="hint ce-empty">Ткни таймер в списке, чтобы открыть его настройки, или нажми «+ Новый таймер».</p>
+          </div>
+        </div>
       </div>
     </section>
 

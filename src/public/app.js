@@ -1967,79 +1967,60 @@ const TIMER_COLORS = [
   ['green', '🟢 зелёный'],
   ['orange', '🟠 оранжевый'],
 ];
+const TIMER_MAX_STEPS = 10;
 const timerColorOptions = (cur = 'primary') => TIMER_COLORS
   .map(([v, l]) => `<option value="${v}"${cur === v ? ' selected' : ''}>${l}</option>`).join('');
 
-// краткая строка в заголовке карточки: когда и как пишет
-function timerSummary(x) {
+// сообщения таймера: старые (только text) — одно сообщение
+function timerStepsOf(x) {
+  const st = Array.isArray(x?.steps) ? x.steps.filter((m) => m && String(m.text || '').trim()) : [];
+  if (st.length) return st.map((m) => ({ ...m }));
+  return [{ text: x?.text || '', style: x?.style || 'text', color: x?.color || 'primary', delaySec: 0 }];
+}
+
+function timerWhen(x) {
   const min = x.intervalMinutes ?? 15;
   const msg = x.minMessages ?? 5;
-  const when = {
+  return {
     time: `раз в ${min} мин`,
     messages: `после ${msg} сообщ.`,
     and: `${min} мин и ${msg} сообщ.`,
     or: `${min} мин или ${msg} сообщ.`,
   }[x.mode || 'time'] ?? `раз в ${min} мин`;
-  const how = x.style === 'announce'
-    ? `📢 анонс · ${(TIMER_COLORS.find(([v]) => v === (x.color || 'primary')) ?? TIMER_COLORS[0])[1].split(' ')[0]}`
-    : '💬 сообщение';
-  return `${when} · ${how}`;
 }
 
-// показать только нужные поля: цвет — для анонса, минуты/сообщения — по режиму
-function timerFieldsUi(box) {
-  const style = box.querySelector('.t-style, #t-add-style')?.value;
-  const mode = box.querySelector('.t-mode, #t-add-mode')?.value || 'time';
-  box.querySelector('.t-color-l')?.classList.toggle('hidden', style !== 'announce');
-  box.querySelector('.t-min-l')?.classList.toggle('hidden', mode === 'messages');
-  box.querySelector('.t-msg-l')?.classList.toggle('hidden', mode === 'time');
-}
+const fmtSec = (sec) => (sec >= 60 ? `${Math.floor(sec / 60)} мин${sec % 60 ? ` ${sec % 60} с` : ''}` : `${sec} с`);
 
-function timerCardHTML(x, open) {
-  return `
-    <details class="t-card${x.enabled === false ? ' t-off' : ''}" data-id="${esc(x.id)}"${open ? ' open' : ''}>
-      <summary class="t-head">
-        <span class="t-title">${esc(x.name || (x.text || '').slice(0, 40) || 'таймер')}</span>
-        <span class="t-sum hint">${esc(timerSummary(x))}</span>
-        <button type="button" class="chip t-toggle${x.enabled !== false ? ' ok' : ''}" title="включить/выключить">${x.enabled !== false ? '▶ вкл' : '⏸ выкл'}</button>
-      </summary>
-      <div class="t-fields">
-        <label class="t-wide">текст <textarea class="t-text" rows="2" maxlength="400">${esc(x.text || '')}</textarea></label>
-        <label>название (для себя) <input class="t-name" value="${esc(x.name || '')}" maxlength="40" /></label>
-        <label>как писать <select class="t-style">
-          <option value="text"${x.style !== 'announce' ? ' selected' : ''}>💬 сообщение</option>
-          <option value="announce"${x.style === 'announce' ? ' selected' : ''}>📢 анонс</option>
-        </select></label>
-        <label class="t-color-l">цвет анонса <select class="t-color">${timerColorOptions(x.color || 'primary')}</select></label>
-        <label>когда <select class="t-mode">${TIMER_MODES.map(([v, l]) => `<option value="${v}"${(x.mode || 'time') === v ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
-        <label class="t-min-l">раз в, минут <input class="t-interval" type="number" min="1" max="720" value="${x.intervalMinutes ?? 15}" /></label>
-        <label class="t-msg-l">после сообщений в чате <input class="t-minmsg" type="number" min="1" max="1000" value="${x.minMessages ?? 5}" /></label>
-      </div>
-      <div class="row">
-        <button class="act t-save-row">Сохранить</button>
-        <button class="act ghost t-test" title="написать сейчас в выбранный канал">Тест</button>
-        <button class="act ghost t-del" title="удалить">🗑 Удалить</button>
-      </div>
-    </details>`;
-}
+// ---- список слева ----
+let tmState = null; // { id|null (новый), draft, dirty }
 
 function renderTimers() {
   const t = window.__settings?.timers;
   if (!t) return;
   $('#t-enabled').checked = Boolean(t.enabled);
   $('#t-onlylive').checked = t.onlyWhenLive !== false;
-  const list = $('#t-list');
-  const a = document.activeElement;
-  // юзер печатает в карточке — не перерисовываем под руками
-  if (a && list.contains(a) && a.matches?.('input, select, textarea')) return;
-  const items = t.items ?? [];
-  if (!items.length) {
-    list.innerHTML = '<p class="hint">Таймеров нет — добавь первый ниже</p>';
-    return;
-  }
-  const open = new Set([...list.querySelectorAll('details.t-card[open]')].map((d) => d.dataset.id));
-  list.innerHTML = items.map((x) => timerCardHTML(x, open.has(x.id))).join('');
-  list.querySelectorAll('.t-card').forEach(timerFieldsUi);
+  tmRenderList();
+}
+
+function tmRenderList() {
+  const items = window.__settings?.timers?.items ?? [];
+  const q = String($('#tm-search')?.value || '').trim().toLowerCase();
+  const rows = items.filter((x) => !q || String(x.name || '').toLowerCase().includes(q)
+    || timerStepsOf(x).some((m) => String(m.text || '').toLowerCase().includes(q)));
+  const sel = tmState?.id ?? null;
+  $('#t-list').innerHTML = rows.map((x) => {
+    const on = x.enabled !== false;
+    const steps = timerStepsOf(x);
+    const multi = steps.length > 1 ? `${x.order === 'rotate' ? '🔁' : '🔗'}${steps.length}` : (steps[0].style === 'announce' ? '📢' : '💬');
+    return `
+    <div class="ce-item tm-item${x.id === sel ? ' sel' : ''}${on ? '' : ' off'}" data-id="${esc(x.id)}" tabindex="0" title="открыть настройки">
+      <span class="ce-trig">${esc(x.name || 'таймер')}</span>
+      <span class="ce-kind" title="${steps.length > 1 ? (x.order === 'rotate' ? 'по очереди' : 'цепочка') : (steps[0].style === 'announce' ? 'анонс' : 'сообщение')}">${multi}</span>
+      <span class="ce-short">${esc(steps[0].text || '')}</span>
+      <span class="ce-acc" title="когда пишет">${esc(timerWhen(x))}</span>
+      <label class="ce-onoff" title="включён"><input type="checkbox" class="tm-toggle" ${on ? 'checked' : ''} /></label>
+    </div>`;
+  }).join('') || `<p class="hint">${items.length ? 'Ничего не нашлось 🤷' : 'Таймеров нет — нажми «+ Новый таймер» 👆'}</p>`;
 }
 
 function currentTimers() {
@@ -2058,72 +2039,219 @@ $('#t-save').addEventListener('click', async () => {
   } catch (e) { toast(e.message, true); }
 });
 
-$('#t-add-color').innerHTML = timerColorOptions('primary');
-timerFieldsUi($('#t-add'));
-$('#t-add').addEventListener('change', () => timerFieldsUi($('#t-add')));
+// ---- редактор справа ----
+function tmConfirmDiscard() {
+  return !tmState?.dirty || confirm('В редакторе таймера есть несохранённые правки. Выбросить их?');
+}
 
-$('#t-add-btn').addEventListener('click', async () => {
-  const text = $('#t-add-text').value.trim();
-  if (!text) { toast('Нужен текст сообщения', true); return; }
-  const items = currentTimers();
-  if (items.length >= 30) { toast('Максимум 30 таймеров', true); return; }
-  items.push({
-    id: crypto.randomUUID?.() ?? `t${Date.now()}`,
-    name: $('#t-add-name').value.trim(),
-    text,
-    intervalMinutes: Number($('#t-add-interval').value) || 15,
-    minMessages: Number($('#t-add-minmsg').value) || 5,
-    mode: $('#t-add-mode').value,
-    style: $('#t-add-style').value,
-    color: $('#t-add-color').value,
-    enabled: true,
+function tmOpen(id) {
+  if (tmState && tmState.id === id) return;
+  if (!tmConfirmDiscard()) return;
+  if (id === null) {
+    tmState = { id: null, dirty: false, draft: { name: '', mode: 'time', intervalMinutes: 15, minMessages: 5, order: 'chain', enabled: true, steps: [{ text: '', style: 'text', color: 'primary', delaySec: 0 }] } };
+  } else {
+    const x = currentTimers().find((t) => t.id === id);
+    if (!x) return;
+    tmState = { id, dirty: false, draft: { ...x, order: x.order || 'chain', steps: timerStepsOf(x) } };
+  }
+  tmRender();
+  tmRenderList();
+}
+
+function tmClose() {
+  tmState = null;
+  $('#tm-editor').classList.add('hidden');
+  $('#tm-editor').innerHTML = '';
+  $('#tm-empty').classList.remove('hidden');
+  tmRenderList();
+}
+
+function tmStepHTML(m, i, d) {
+  const n = d.steps.length;
+  const chain = d.order !== 'rotate';
+  const pause = i > 0 && chain
+    ? `<label class="hint tm-pause">⏱ через <input class="tm-delay" type="number" min="1" max="3600" value="${esc(m.delaySec || 30)}" /> сек после предыдущего</label>`
+    : `<span class="hint">${i === 0 ? (chain ? 'сразу при срабатывании' : 'на 1-м срабатывании') : `на ${i + 1}-м срабатывании`}</span>`;
+  return `
+    <div class="tm-step" data-i="${i}">
+      <div class="tm-step-head">
+        <b>${n > 1 ? `#${i + 1}` : 'Сообщение'}</b>
+        ${pause}
+        <span class="tm-step-tools">
+          <button type="button" class="chip tm-up" title="выше" ${i === 0 ? 'disabled' : ''}>↑</button>
+          <button type="button" class="chip tm-down" title="ниже" ${i === n - 1 ? 'disabled' : ''}>↓</button>
+          <button type="button" class="chip tm-rm" title="убрать сообщение" ${n === 1 ? 'disabled' : ''}>✕</button>
+        </span>
+      </div>
+      <textarea class="tm-text" rows="2" maxlength="400" placeholder="Подпишись на соцсети — ссылки в шапке канала 💜">${esc(m.text || '')}</textarea>
+      <div class="tm-step-opts">
+        <select class="tm-style">
+          <option value="text"${m.style !== 'announce' ? ' selected' : ''}>💬 сообщение</option>
+          <option value="announce"${m.style === 'announce' ? ' selected' : ''}>📢 анонс</option>
+        </select>
+        <select class="tm-color${m.style === 'announce' ? '' : ' hidden'}">${timerColorOptions(m.color || 'primary')}</select>
+      </div>
+    </div>`;
+}
+
+function tmRender() {
+  const box = $('#tm-editor');
+  const d = tmState.draft;
+  const n = d.steps.length;
+  const chainTotal = d.order !== 'rotate' ? d.steps.slice(1).reduce((s, m) => s + (Number(m.delaySec) || 30), 0) : 0;
+  box.innerHTML = `
+    <div class="ce-head"><h3>${tmState.id ? `⏰ ${esc(d.name || 'таймер')}` : '➕ Новый таймер'}</h3><button class="act ghost tm-close" title="закрыть">✕</button></div>
+    <div class="tm-row">
+      <label class="hint">название (для себя) <input class="tm-name" value="${esc(d.name || '')}" maxlength="40" placeholder="например: соцсети" /></label>
+      <label class="hint"><span><input class="tm-enabled" type="checkbox" ${d.enabled !== false ? 'checked' : ''} /> включён</span></label>
+    </div>
+    <div class="tm-row">
+      <label class="hint">когда <select class="tm-mode">${TIMER_MODES.map(([v, l]) => `<option value="${v}"${(d.mode || 'time') === v ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
+      <label class="hint${d.mode === 'messages' ? ' hidden' : ''}">раз в, минут <input class="tm-interval" type="number" min="1" max="720" value="${esc(d.intervalMinutes ?? 15)}" /></label>
+      <label class="hint${(d.mode || 'time') === 'time' ? ' hidden' : ''}">после сообщений в чате <input class="tm-minmsg" type="number" min="1" max="1000" value="${esc(d.minMessages ?? 5)}" /></label>
+    </div>
+    ${n > 1 ? `<div class="tm-row">
+      <label class="hint">несколько сообщений <select class="tm-order">
+        <option value="chain"${d.order !== 'rotate' ? ' selected' : ''}>🔗 цепочкой — все подряд, с паузами</option>
+        <option value="rotate"${d.order === 'rotate' ? ' selected' : ''}>🔁 по очереди — каждый раз следующее</option>
+      </select></label>
+      ${chainTotal ? `<span class="hint">цепочка длится ${fmtSec(chainTotal)}</span>` : ''}
+    </div>` : ''}
+    <div class="tm-steps">${d.steps.map((m, i) => tmStepHTML(m, i, d)).join('')}</div>
+    <div><button class="act ghost tm-add-step" ${n >= TIMER_MAX_STEPS ? 'disabled' : ''}>＋ ещё сообщение${n === 1 ? ' (цепочка / по очереди)' : ''}</button></div>
+    <div class="row ce-actions">
+      <button class="act tm-save">💾 Сохранить</button>
+      ${tmState.id ? `<button class="act ghost tm-test" title="написать сейчас в выбранный канал">Тест</button>
+      <button class="act ghost tm-del">🗑 Удалить</button>` : ''}
+    </div>`;
+  box.classList.remove('hidden');
+  $('#tm-empty').classList.add('hidden');
+}
+
+// поля редактора → черновик
+function tmSync() {
+  const box = $('#tm-editor');
+  const d = tmState.draft;
+  d.name = box.querySelector('.tm-name').value;
+  d.enabled = box.querySelector('.tm-enabled').checked;
+  d.mode = box.querySelector('.tm-mode').value;
+  d.intervalMinutes = Number(box.querySelector('.tm-interval').value) || 15;
+  d.minMessages = Number(box.querySelector('.tm-minmsg').value) || 5;
+  const ord = box.querySelector('.tm-order');
+  if (ord) d.order = ord.value;
+  box.querySelectorAll('.tm-step').forEach((el) => {
+    const m = d.steps[Number(el.dataset.i)];
+    if (!m) return;
+    m.text = el.querySelector('.tm-text').value;
+    m.style = el.querySelector('.tm-style').value;
+    m.color = el.querySelector('.tm-color').value;
+    const dl = el.querySelector('.tm-delay');
+    if (dl) m.delaySec = Number(dl.value) || 30;
   });
+}
+
+$('#tm-search').addEventListener('input', tmRenderList);
+$('#tm-new').addEventListener('click', () => tmOpen(null));
+
+$('#t-list').addEventListener('click', (e) => {
+  if (e.target.closest('.ce-onoff')) return;
+  const item = e.target.closest('.tm-item[data-id]');
+  if (item) tmOpen(item.dataset.id);
+});
+$('#t-list').addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter') return;
+  const item = e.target.closest('.tm-item[data-id]');
+  if (item) tmOpen(item.dataset.id);
+});
+$('#t-list').addEventListener('change', async (e) => {
+  if (!e.target.classList.contains('tm-toggle')) return;
+  const id = e.target.closest('.tm-item')?.dataset.id;
+  const box = e.target;
+  box.disabled = true;
   try {
-    await putSettings({ timers: { items } });
-    $('#t-add-name').value = '';
-    $('#t-add-text').value = '';
-    $('#t-add').open = false;
-    toast('Таймер добавлен ✅');
-  } catch (err) { toast(err.message, true); }
+    await putSettings({ timers: { items: currentTimers().map((x) => (x.id === id ? { ...x, enabled: box.checked } : x)) } });
+    if (tmState?.id === id && !tmState.dirty) { tmState.draft.enabled = box.checked; tmRender(); }
+    toast(box.checked ? 'Таймер включён ▶' : 'Таймер выключен ⏸');
+  } catch (err) {
+    box.checked = !box.checked;
+    toast(err.message, true);
+  } finally {
+    box.disabled = false;
+  }
 });
 
-$('#t-list').addEventListener('change', (e) => {
-  const card = e.target.closest('details.t-card');
-  if (card) timerFieldsUi(card);
+$('#tm-editor').addEventListener('input', () => { if (tmState) { tmSync(); tmState.dirty = true; } });
+$('#tm-editor').addEventListener('change', (e) => {
+  if (!tmState) return;
+  tmSync();
+  tmState.dirty = true;
+  // от этих полей зависит, что показывать — перерисовать
+  if (e.target.matches('.tm-mode, .tm-order, .tm-style, .tm-delay')) tmRender();
 });
 
-$('#t-list').addEventListener('click', async (e) => {
-  const card = e.target.closest('details.t-card[data-id]');
-  if (!card) return;
-  const id = card.dataset.id;
+$('#tm-editor').addEventListener('click', async (e) => {
+  if (!tmState) return;
+  const d = tmState.draft;
+  const stepEl = e.target.closest('.tm-step');
+  const i = stepEl ? Number(stepEl.dataset.i) : -1;
+  if (e.target.closest('.tm-close')) { if (tmConfirmDiscard()) tmClose(); return; }
+  if (e.target.closest('.tm-add-step')) {
+    tmSync();
+    if (d.steps.length >= TIMER_MAX_STEPS) return;
+    const last = d.steps.at(-1);
+    d.steps.push({ text: '', style: last?.style || 'text', color: last?.color || 'primary', delaySec: 30 });
+    tmState.dirty = true;
+    tmRender();
+    $('#tm-editor').querySelectorAll('.tm-text')[d.steps.length - 1]?.focus();
+    return;
+  }
+  if (e.target.closest('.tm-up, .tm-down, .tm-rm')) {
+    tmSync();
+    if (e.target.closest('.tm-rm')) d.steps.splice(i, 1);
+    else {
+      const j = e.target.closest('.tm-up') ? i - 1 : i + 1;
+      if (j < 0 || j >= d.steps.length) return;
+      [d.steps[i], d.steps[j]] = [d.steps[j], d.steps[i]];
+    }
+    if (d.steps[0]) d.steps[0].delaySec = 0;
+    d.steps.slice(1).forEach((m) => { if (!m.delaySec) m.delaySec = 30; });
+    tmState.dirty = true;
+    tmRender();
+    return;
+  }
   try {
-    if (e.target.closest('.t-toggle')) {
-      e.preventDefault(); // клик по чипу в заголовке не сворачивает карточку
-      const items = currentTimers().map((x) => (x.id === id ? { ...x, enabled: x.enabled === false } : x));
+    if (e.target.closest('.tm-save')) {
+      tmSync();
+      const steps = d.steps.filter((m) => String(m.text || '').trim());
+      if (!steps.length) { toast('Нужен текст хотя бы одного сообщения', true); return; }
+      const items = currentTimers();
+      const next = { ...d, steps, text: steps[0].text, style: steps[0].style, color: steps[0].color };
+      if (tmState.id) {
+        const idx = items.findIndex((x) => x.id === tmState.id);
+        if (idx < 0) { toast('Таймер уже удалён', true); return; }
+        items[idx] = next;
+      } else {
+        if (items.length >= 30) { toast('Максимум 30 таймеров', true); return; }
+        next.id = crypto.randomUUID?.() ?? `t${Date.now()}`;
+        items.push(next);
+      }
       await putSettings({ timers: { items } });
-      const on = items.find((x) => x.id === id)?.enabled !== false;
-      toast(on ? 'Таймер включён ▶' : 'Таймер выключен ⏸');
-    } else if (e.target.classList.contains('t-del')) {
-      if (!confirm('Удалить этот таймер?')) return;
-      await putSettings({ timers: { items: currentTimers().filter((x) => x.id !== id) } });
-      toast('Таймер удалён 🗑');
-    } else if (e.target.classList.contains('t-save-row')) {
-      e.target.blur();
-      const items = currentTimers().map((x) => (x.id === id ? {
-        ...x,
-        name: card.querySelector('.t-name').value,
-        text: card.querySelector('.t-text').value,
-        intervalMinutes: Number(card.querySelector('.t-interval').value) || 5,
-        minMessages: Number(card.querySelector('.t-minmsg').value) || 5,
-        mode: card.querySelector('.t-mode').value,
-        style: card.querySelector('.t-style').value,
-        color: card.querySelector('.t-color').value,
-      } : x));
-      await putSettings({ timers: { items } });
+      const saved = (window.__settings?.timers?.items ?? []).find((x) => x.id === next.id);
+      tmState = { id: next.id, dirty: false, draft: { ...(saved ?? next), order: (saved ?? next).order || 'chain', steps: timerStepsOf(saved ?? next) } };
+      tmRender();
+      tmRenderList();
       toast('Таймер сохранён ✅');
-    } else if (e.target.classList.contains('t-test')) {
-      await api('/api/actions/timertest', { method: 'POST', body: JSON.stringify({ id, channel: qaChannel() }) });
-      toast('Отправлено в выбранный канал — глянь чат');
+    } else if (e.target.closest('.tm-del')) {
+      if (!confirm('Удалить этот таймер?')) return;
+      await putSettings({ timers: { items: currentTimers().filter((x) => x.id !== tmState.id) } });
+      tmState = null;
+      tmClose();
+      toast('Таймер удалён 🗑');
+    } else if (e.target.closest('.tm-test')) {
+      if (tmState.dirty) { toast('Сначала сохрани — тест пишет сохранённую версию', true); return; }
+      await api('/api/actions/timertest', { method: 'POST', body: JSON.stringify({ id: tmState.id, channel: qaChannel() }) });
+      const many = tmState.draft.steps.length > 1 && tmState.draft.order !== 'rotate';
+      toast(many ? 'Цепочка пошла в выбранный канал — остальные сообщения по паузам' : 'Отправлено в выбранный канал — глянь чат');
     }
   } catch (err) { toast(err.message, true); }
 });

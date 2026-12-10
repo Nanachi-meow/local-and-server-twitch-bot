@@ -6,7 +6,7 @@ import { Helix, HelixError, sanitizeChatColor } from './twitch/helix.js';
 import { EventSocket } from './twitch/eventsub.js';
 import { CommandEngine, isAccessRole, DEFAULT_OFF_BUILTINS, loadSettings, mergeTts, mergeEventList } from './bot/commands.js';
 import { EventProcessor } from './bot/events.js';
-import { TimerRunner, TIMER_STYLES, ANNOUNCE_COLORS } from './bot/timers.js';
+import { TimerRunner, normalizeTimer } from './bot/timers.js';
 import { ModuleManager, MODULE_TWITCH_EVENTS } from './bot/modules.js';
 import { QuotesManager } from './bot/quotes.js';
 import { ObsClient } from './bot/obs.js';
@@ -928,17 +928,7 @@ const app = {
       if (Array.isArray(a.items)) {
         cur.items = a.items
           .slice(0, 30)
-          .map((t, i) => ({
-            id: String(t?.id || `t${Date.now()}-${i}`),
-            name: String(t?.name || '').trim().slice(0, 40),
-            text: String(t?.text || '').trim().slice(0, 400),
-            intervalMinutes: Math.max(1, Math.min(720, Number(t?.intervalMinutes) || 5)),
-            minMessages: Math.max(1, Math.min(1000, Number(t?.minMessages) || 5)),
-            mode: ['time', 'messages', 'and', 'or'].includes(t?.mode) ? t.mode : 'time',
-            style: TIMER_STYLES.includes(t?.style) ? t.style : 'text',
-            color: ANNOUNCE_COLORS.includes(t?.color) ? t.color : 'primary',
-            enabled: t?.enabled !== false,
-          }))
+          .map((t, i) => normalizeTimer(t, i)) // сообщения/цепочка/анонс — белые списки в timers.js
           .filter((t) => t.text);
       }
     }

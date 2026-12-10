@@ -1472,15 +1472,59 @@ ok('таймер: несуществующий id — ошибка', timerTestTh
   ok('таймер без style — как раньше, обычным сообщением', sentA.length === 1 && annA.length === 1);
   await rA.test('a3', 'beta');
   ok('таймер-анонс: неизвестный цвет → primary', annA.at(-1).color === 'primary');
+  const { normalizeTimer, timerSteps, TIMER_ORDERS } = await import('../src/bot/timers.js');
   const idxT = fs.readFileSync(new URL('../src/index.js', import.meta.url), 'utf8');
-  ok('таймеры: PUT чистит style/color по белым спискам',
-    TIMER_STYLES.join() === 'text,announce' && ANNOUNCE_COLORS.includes('purple')
-    && idxT.includes("style: TIMER_STYLES.includes(t?.style) ? t.style : 'text'") && idxT.includes("color: ANNOUNCE_COLORS.includes(t?.color) ? t.color : 'primary'"));
+  const nOld = normalizeTimer({ id: 'x', text: ' привет ', style: 'announce', color: 'red', mode: 'bad' });
+  ok('таймеры: старый формат (только text) → одно сообщение, белые списки style/color/mode',
+    TIMER_STYLES.join() === 'text,announce' && ANNOUNCE_COLORS.includes('purple') && TIMER_ORDERS.join() === 'chain,rotate'
+    && nOld.steps.length === 1 && nOld.text === 'привет' && nOld.style === 'announce' && nOld.color === 'primary' && nOld.mode === 'time' && nOld.order === 'chain'
+    && idxT.includes('normalizeTimer(t, i)'));
+  const nNew = normalizeTimer({ id: 'y', order: 'rotate', steps: [
+    { text: 'раз', delaySec: 99 }, { text: '', delaySec: 5 }, { text: 'два', style: 'announce', color: 'blue', delaySec: 99999 }, { text: 'три', delaySec: 'abc' },
+    ...Array.from({ length: 12 }, (_, i) => ({ text: `x${i}` })) ] });
+  ok('таймеры: цепочка — пустые выкинуты, максимум 10, пауза 1..3600 (у первого 0), text/style = первое сообщение',
+    nNew.steps.length === 10 && nNew.steps[0].delaySec === 0 && nNew.steps[1].text === 'два' && nNew.steps[1].delaySec === 3600
+    && nNew.steps[2].delaySec === 30 && nNew.order === 'rotate' && nNew.text === 'раз' && nNew.style === 'text');
+  ok('таймеры: timerSteps старого таймера — одно сообщение', timerSteps({ text: 'a', style: 'announce' }).length === 1 && timerSteps({ text: ' ' }).length === 0);
+
+  // цепочка: первое сразу, остальные после пауз; выключили посреди — хвост не досылается
+  const sentC = [];
+  const helixC = { sendMessage: async (b) => { sentC.push(b.text); return {}; }, announce: async (b) => { sentC.push(`📢${b.text}`); return {}; }, getStreamByLogin: async () => null };
+  const stC = { timers: { enabled: true, onlyWhenLive: false, items: [
+    normalizeTimer({ id: 'c1', name: 'цепь', steps: [{ text: 'один' }, { text: 'два', delaySec: 5, style: 'announce' }, { text: 'три', delaySec: 7 }] }),
+    normalizeTimer({ id: 'r1', order: 'rotate', steps: [{ text: 'A' }, { text: 'B' }, { text: 'C' }] }),
+  ] } };
+  const rC = new TimerRunner({ helix: helixC, auth: fakeAuth, logs, settings: stC, channels: registry });
+  const sleeps = [];
+  let release;
+  rC.sleepFn = (ms) => { sleeps.push(ms); return new Promise((r) => { release = r; }); };
+  await rC.test('c1', 'beta');
+  ok('цепочка: первое сообщение сразу, дальше ждёт паузу', sentC.join() === 'один' && sleeps.join() === '5000');
+  ok('цепочка: пока идёт — новый выход этого таймера не наслаивается', rC._chains.has('c1:200'));
+  release(); await new Promise((r) => setTimeout(r, 5));
+  ok('цепочка: второе — анонсом, после 5 с; затем пауза 7 с', sentC.join() === 'один,📢два' && sleeps.join() === '5000,7000');
+  stC.timers.items[0].enabled = false; // выключили посреди цепочки
+  release(); await rC._lastChain;
+  ok('цепочка: выключили посреди — хвост не досылается, цепочка снята', sentC.join() === 'один,📢два' && !rC._chains.has('c1:200'));
+  stC.timers.items[0].enabled = true;
+  sentC.length = 0;
+  rC.sleepFn = async () => {};
+  for (let i = 0; i < 4; i++) await rC.test('r1', 'beta');
+  ok('по очереди: каждый выход — следующее сообщение по кругу', sentC.join() === 'A,B,C,A');
+  sentC.length = 0;
+  await rC.test('c1', 'beta'); await rC._lastChain;
+  ok('цепочка без пауз в тесте: все три по порядку', sentC.join() === 'один,📢два,три');
+  rC.sleepFn = () => new Promise(() => {});
+  await rC.test('c1', 'beta');
+  rC.stop();
+  ok('stop(): идущие цепочки отменены', rC._chains.size === 0);
+
   const appT = fs.readFileSync(new URL('../src/public/app.js', import.meta.url), 'utf8');
   const htmlT = fs.readFileSync(new URL('../src/public/index.html', import.meta.url), 'utf8');
-  ok('таймеры в панели: карточки со «как писать» и цветом, новый таймер — та же форма',
-    htmlT.includes('id="t-list"') && htmlT.includes('id="t-add-style"') && htmlT.includes('id="t-add-color"') && !htmlT.includes('id="t-body"')
-    && appT.includes('class="t-style"') && appT.includes('class="t-color"') && appT.includes("style: card.querySelector('.t-style').value"));
+  ok('таймеры в панели: список + редактор как у команд, сообщения цепочкой/по очереди, пауза, анонс и цвет у каждого',
+    htmlT.includes('id="t-list" class="ce-list"') && htmlT.includes('id="tm-editor"') && htmlT.includes('id="tm-new"') && !htmlT.includes('id="t-add-text"')
+    && appT.includes('class="tm-delay"') && appT.includes('class="tm-order"') && appT.includes('tm-style') && appT.includes('tm-color')
+    && appT.includes('function tmConfirmDiscard()'));
 }
 
 // ---------- таймеры: режимы «по времени / по сообщениям / и / или» ----------

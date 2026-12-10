@@ -6,6 +6,50 @@ import { renderTemplate, fmtDuration } from './render.js';
 export const TIMER_STYLES = ['text', 'announce'];
 /** Цвета анонса, которые принимает Twitch (/chat/announcements). */
 export const ANNOUNCE_COLORS = ['primary', 'blue', 'green', 'orange', 'purple'];
+/**
+ * Несколько сообщений в одном таймере:
+ *   chain  — цепочка: при срабатывании все сообщения подряд, с паузой перед каждым следующим;
+ *   rotate — по очереди: каждое срабатывание — следующее сообщение по кругу.
+ */
+export const TIMER_ORDERS = ['chain', 'rotate'];
+export const TIMER_MAX_STEPS = 10;
+
+/** Сообщения таймера. Старые таймеры (только text/style/color) — одно сообщение. */
+export function timerSteps(t) {
+  const steps = Array.isArray(t?.steps) ? t.steps.filter((s) => s && String(s.text || '').trim()) : [];
+  if (steps.length) return steps.slice(0, TIMER_MAX_STEPS);
+  return String(t?.text || '').trim() ? [{ text: t.text, style: t.style, color: t.color, delaySec: 0 }] : [];
+}
+
+/** Нормализация таймера из PUT панели (белые списки, лимиты). text/style/color = первое сообщение. */
+export function normalizeTimer(t, i = 0) {
+  const raw = Array.isArray(t?.steps) && t.steps.length
+    ? t.steps
+    : [{ text: t?.text, style: t?.style, color: t?.color, delaySec: 0 }];
+  const steps = raw.slice(0, 50)
+    .map((s) => ({
+      text: String(s?.text || '').trim().slice(0, 400),
+      style: TIMER_STYLES.includes(s?.style) ? s.style : 'text',
+      color: ANNOUNCE_COLORS.includes(s?.color) ? s.color : 'primary',
+      delaySec: Math.max(1, Math.min(3600, Math.round(Number(s?.delaySec)) || 30)),
+    }))
+    .filter((s) => s.text)
+    .slice(0, TIMER_MAX_STEPS); // пустые выкидываем ДО лимита
+  if (steps[0]) steps[0].delaySec = 0; // первое — сразу при срабатывании
+  return {
+    id: String(t?.id || `t${Date.now()}-${i}`),
+    name: String(t?.name || '').trim().slice(0, 40),
+    text: steps[0]?.text ?? '',
+    style: steps[0]?.style ?? 'text',
+    color: steps[0]?.color ?? 'primary',
+    steps,
+    order: TIMER_ORDERS.includes(t?.order) ? t.order : 'chain',
+    intervalMinutes: Math.max(1, Math.min(720, Number(t?.intervalMinutes) || 5)),
+    minMessages: Math.max(1, Math.min(1000, Number(t?.minMessages) || 5)),
+    mode: ['time', 'messages', 'and', 'or'].includes(t?.mode) ? t.mode : 'time',
+    enabled: t?.enabled !== false,
+  };
+}
 
 /**
  * Периодические сообщения (таймеры). Режимы срабатывания:
@@ -25,7 +69,11 @@ export class TimerRunner {
     this.channels = channels;
     this._last = new Map(); // `${timerId}:${channelId}` -> ts последнего выхода
     this._msgSince = new Map(); // `${timerId}:${channelId}` -> сообщений с последнего выхода
+    this._rot = new Map(); // `${timerId}:${channelId}` -> индекс следующего сообщения (режим «по очереди»)
+    this._chains = new Map(); // `${timerId}:${channelId}` -> { cancelled } — идущая цепочка
     this._timer = null;
+    // пауза между сообщениями цепочки (подменяется в тестах)
+    this.sleepFn = (ms) => new Promise((r) => { const h = setTimeout(r, ms); h.unref?.(); });
   }
 
   start() {
@@ -37,6 +85,8 @@ export class TimerRunner {
   stop() {
     if (this._timer) clearInterval(this._timer);
     this._timer = null;
+    for (const c of this._chains.values()) c.cancelled = true; // недосланные хвосты цепочек — отмена
+    this._chains.clear();
   }
 
   /** После запуска/перенастройки бот считает, что всё уже «стрельнуло» — первый выход через полный интервал. */
@@ -100,6 +150,7 @@ export class TimerRunner {
           this._msgSince.set(key, 0);
           continue;
         }
+        if (this._chains.has(key)) continue; // прошлая цепочка ещё идёт — не наслаиваем
         if (!this._shouldFire({ t, key, now })) continue;
         if (onlyLive) {
           const stream = await this.helix.getStreamByLogin(ch.login).catch(() => null);
@@ -112,7 +163,7 @@ export class TimerRunner {
     }
   }
 
-  async fireOne(ch, t) {
+  async _vars(ch) {
     const vars = {
       channel: ch.login,
       user: 'таймер',
@@ -126,16 +177,21 @@ export class TimerRunner {
       vars.game = stream ? stream.game_name : '—';
       vars.title = stream ? stream.title : '—';
     } catch {}
-    const text = renderTemplate(t.text, vars).slice(0, 480);
+    return vars;
+  }
+
+  /** Отправить одно сообщение таймера (обычным текстом или анонсом). */
+  async _sendStep(ch, t, step, vars, label = '') {
+    const text = renderTemplate(String(step.text || ''), vars).slice(0, 480);
     if (!text) return;
-    const announce = t.style === 'announce';
+    const announce = step.style === 'announce';
     try {
       if (announce) {
         await this.helix.announce({
           broadcasterId: ch.id,
           moderatorId: this.auth.tokens?.userId,
           text,
-          color: ANNOUNCE_COLORS.includes(t.color) ? t.color : 'primary',
+          color: ANNOUNCE_COLORS.includes(step.color) ? step.color : 'primary',
         });
       } else {
         await this.helix.sendMessage({
@@ -147,14 +203,57 @@ export class TimerRunner {
       this.logs.events.push({
         kind: announce ? 'таймер (анонс)' : 'таймер',
         channel: ch.login,
-        text: t.name ? `[${t.name}] ${text}` : text,
+        text: t.name ? `[${t.name}${label}] ${text}` : text,
       });
     } catch (e) {
       this.logs.system.push({
         level: 'error',
-        message: `Таймер «${t.name || t.id}» (#${ch.login})${announce ? ' [анонс — бот должен быть модером канала]' : ''}: ${e.message}`,
+        message: `Таймер «${t.name || t.id}»${label} (#${ch.login})${announce ? ' [анонс — бот должен быть модером канала]' : ''}: ${e.message}`,
       });
     }
+  }
+
+  /** Таймер всё ещё включён (между сообщениями цепочки его могли выключить/удалить). */
+  _stillOn(id) {
+    const cfg = this.settings?.timers;
+    if (!cfg?.enabled) return false;
+    const t = (cfg.items || []).find((x) => x.id === id);
+    return Boolean(t && t.enabled !== false);
+  }
+
+  /**
+   * Выход таймера. Одно сообщение — как раньше. Несколько: «по очереди» — следующее по кругу;
+   * «цепочка» — первое сразу, остальные в фоне, каждое после своей паузы.
+   */
+  async fireOne(ch, t, { force = false } = {}) {
+    const steps = timerSteps(t);
+    if (!steps.length) return;
+    const key = `${t.id}:${ch.id}`;
+    const vars = await this._vars(ch);
+    if (steps.length === 1) { await this._sendStep(ch, t, steps[0], vars); return; }
+    if (t.order === 'rotate') {
+      const i = (this._rot.get(key) || 0) % steps.length;
+      this._rot.set(key, (i + 1) % steps.length);
+      await this._sendStep(ch, t, steps[i], vars, ` ${i + 1}/${steps.length}`);
+      return;
+    }
+    const prev = this._chains.get(key);
+    if (prev) { if (!force) return; prev.cancelled = true; } // тест перезапускает цепочку
+    const run = { cancelled: false };
+    this._chains.set(key, run);
+    await this._sendStep(ch, t, steps[0], vars, ` 1/${steps.length}`);
+    const rest = (async () => {
+      try {
+        for (let i = 1; i < steps.length; i++) {
+          await this.sleepFn(Math.max(1, Number(steps[i].delaySec) || 30) * 1000);
+          if (run.cancelled || !this._stillOn(t.id)) return;
+          await this._sendStep(ch, t, steps[i], vars, ` ${i + 1}/${steps.length}`);
+        }
+      } finally {
+        if (this._chains.get(key) === run) this._chains.delete(key);
+      }
+    })();
+    this._lastChain = rest; // для тестов: дождаться хвоста
   }
 
   /** Кнопка «Тест»: написать сообщение этого таймера сейчас, в выбранный канал. */
@@ -166,7 +265,7 @@ export class TimerRunner {
     const key = `${t.id}:${ch.id}`;
     this._last.set(key, Date.now());
     this._msgSince.set(key, 0);
-    await this.fireOne(ch, t);
+    await this.fireOne(ch, t, { force: true });
     return { tested: t.id, channel: ch.login };
   }
 }
