@@ -37,6 +37,34 @@ const BOT_POINTS_OWNER = 'krolik_nya';
 /** Скрытые встроенные: не светятся в списках (builtinInfo → панель) и не отключаются настройками. */
 export const HIDDEN_BUILTINS = new Set(['ботбаллы']);
 
+/** Старый дефолт шаблона !so (до объединения с автошатаутами) — для миграции. */
+export const OLD_SO_TEMPLATE = 'Залетайте поддержать {target}: twitch.tv/{target_login} ❤️';
+export const ASO_DEFAULT_TEMPLATE = 'Стример {target} у нас в чате! Поддержим: twitch.tv/{target_login} ❤️';
+
+/**
+ * Текст !so: тот же, что у автошатаута — личный текст человека из списка
+ * автошатаутов, иначе «текст по умолчанию» автошатаутов (запрос хозяйки:
+ * один текст на оба шатаута; отдельного шаблона !so больше нет).
+ */
+export function soTemplateFor(settings, login) {
+  const want = String(login ?? '').trim().toLowerCase().replace(/^@/, '');
+  const aso = settings?.autoShoutouts ?? {};
+  const entry = (Array.isArray(aso.users) ? aso.users : []).find((u) => String(u?.login ?? '').toLowerCase() === want);
+  return String(entry?.text || '').trim() || String(aso.defaultTemplate || '').trim() || ASO_DEFAULT_TEMPLATE;
+}
+
+/**
+ * Миграция: свой шаблон !so (менялся) переезжает в дефолт автошатаутов, если тот
+ * пуст или стоит заводской. Иначе null — ничего не трогаем.
+ */
+export function soMigratedTemplate(stored) {
+  const so = String(stored?.so?.template ?? '').trim();
+  if (!so || so === OLD_SO_TEMPLATE) return null;
+  const aso = String(stored?.autoShoutouts?.defaultTemplate ?? '').trim();
+  if (aso && aso !== ASO_DEFAULT_TEMPLATE) return null;
+  return so.slice(0, 400);
+}
+
 /** Гейт скрытой команды !ботбаллы: ник строго хозяйки (регистр неважен, @ и пробелы срезаются). */
 export function botPointsOwner(login) {
   return String(login ?? '').trim().replace(/^@/, '').toLowerCase() === BOT_POINTS_OWNER;
@@ -810,7 +838,7 @@ export class CommandEngine {
           const vars = await engine.templateVars({
             session, args, targetLogin: user.login, extra: { target: user.display_name },
           });
-          const template = engine.settings.so?.template || 'Залетайте поддержать {target}: twitch.tv/{target_login} ❤️';
+          const template = soTemplateFor(engine.settings, user.login); // общий текст с автошатаутами
           const rendered = renderTemplate(template, vars);
           // оверлей-виджет шатаута: аватарка/баннер + текст (аватар и баннер отдаёт Helix, gif тоже покажется)
           overlay.push({
@@ -1416,9 +1444,12 @@ export function loadSettings() {
     autoShoutouts: {
       enabled: true,
       cooldownMinutes: 240,
-      defaultTemplate: 'Стример {target} у нас в чате! Поддержим: twitch.tv/{target_login} ❤️',
+      defaultTemplate: ASO_DEFAULT_TEMPLATE,
       users: [],
+      // миграция: !so раньше жил своим шаблоном. Если его меняли, а дефолт
+      // автошатаутов — нет, свой текст !so переезжает в общий дефолт
       ...(stored.autoShoutouts ?? {}),
+      ...(soMigratedTemplate(stored) ? { defaultTemplate: soMigratedTemplate(stored) } : {}),
     },
     // оверлей-виджет автошатаута: аватарка + текст, раскладка как у плеера музыки
     shoutoutOverlay: {

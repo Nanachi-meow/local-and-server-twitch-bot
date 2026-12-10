@@ -1428,7 +1428,6 @@ async function loadSettings() {
     cards.appendChild(div);
   }
   renderMediaFiles();
-  $('#so-template').value = st.so?.template ?? '';
   renderAso();
   renderAutoPin();
   renderTimers();
@@ -1677,16 +1676,6 @@ $('#events-list').addEventListener('click', async (e) => {
       toast('Тест отправлен в чат — смотри ленту событий');
     } catch (err) { toast(err.message, true); }
   }
-});
-
-$('#so-save').addEventListener('click', async () => {
-  try {
-    await api('/api/settings', {
-      method: 'PUT',
-      body: JSON.stringify({ so: { template: $('#so-template').value } }),
-    });
-    toast('Шаблон шатаута сохранён ✅');
-  } catch (e) { toast(e.message, true); }
 });
 
 // ---------------- OBS (obs-websocket 5) ----------------

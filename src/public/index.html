@@ -259,13 +259,6 @@
         <div id="media-files" class="chips"></div>
       </div>
       <div class="card">
-        <h2>📣 Шаблон шатаута (!so)</h2>
-        <div class="addrow">
-          <input id="so-template" class="wide" maxlength="400" />
-          <button class="act" id="so-save">Сохранить</button>
-        </div>
-      </div>
-      <div class="card">
         <h2>📌 Автозакреп на старте стрима</h2>
         <p class="hint">Стрим стартанул → бот сам отправит сообщение и закрепит его в чате. Режим «до конца стрима» — Twitch снимет закреп сам, когда стрим закончится. Если бот перезапустили во время стрима, закреп обновится только там, где его нет (чужой закреп не трогаем). Работает в каждом канале, где бот модератор.</p>
         <div class="evcard">
@@ -380,7 +373,7 @@
         <div class="evcard">
           <label><input type="checkbox" id="aso-enabled" /> автошатауты включены</label>
           <label>кулдаун на человека, минут <input type="number" id="aso-cooldown" min="1" max="1440" style="width:90px" /></label>
-          <label>текст по умолчанию (если у человека нет своего)</label>
+          <label>текст по умолчанию (если у человека нет своего) — его же пишет команда <code>!so ник</code></label>
           <input type="text" id="aso-default" maxlength="400" />
           <div class="row"><button class="act" id="aso-save">Сохранить</button></div>
         </div>

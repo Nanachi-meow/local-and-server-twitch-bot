@@ -134,7 +134,7 @@ const fakeHelix = {
   announce: async ({ text }) => { sent.push(text); },
 };
 const fakeAuth = { tokens: { userId: '1', login: 'testbot' } };
-const settings = { events: {}, so: { template: 'GO {target}' } };
+const settings = { events: {}, autoShoutouts: { defaultTemplate: 'GO {target}', users: [] } };
 const state = { counters: {} };
 
 const engine = new CommandEngine({ helix: fakeHelix, auth: fakeAuth, logs, settings, state });
@@ -1786,6 +1786,24 @@ const elGarbage = mergeEventList(elCur, 'мусор');
 ok('event list: mergeEventList частичный патч держит size, мусор не меняет ничего',
   elPartial.enabled === false && elPartial.size === 8
   && elGarbage.enabled === true && elGarbage.size === 8);
+
+// ---------- !so = текст автошатаутов (личный → дефолт), миграция старого шаблона !so ----------
+{
+  const { soTemplateFor, soMigratedTemplate, OLD_SO_TEMPLATE, ASO_DEFAULT_TEMPLATE } = await import('../src/bot/commands.js');
+  const st = { autoShoutouts: { defaultTemplate: 'дефолт {target}', users: [{ login: 'vasya', text: 'личный {target}' }, { login: 'petya', text: '' }] } };
+  ok('!so: личный текст из списка автошатаутов, иначе дефолт автошатаутов, иначе заводской',
+    soTemplateFor(st, '@Vasya') === 'личный {target}' && soTemplateFor(st, 'petya') === 'дефолт {target}'
+    && soTemplateFor(st, 'kto') === 'дефолт {target}' && soTemplateFor({}, 'x') === ASO_DEFAULT_TEMPLATE);
+  ok('!so: миграция — изменённый шаблон !so переезжает в пустой/заводской дефолт автошатаутов, свой дефолт не перетирается',
+    soMigratedTemplate({ so: { template: 'мой !so' } }) === 'мой !so'
+    && soMigratedTemplate({ so: { template: 'мой !so' }, autoShoutouts: { defaultTemplate: ASO_DEFAULT_TEMPLATE } }) === 'мой !so'
+    && soMigratedTemplate({ so: { template: 'мой !so' }, autoShoutouts: { defaultTemplate: 'свой' } }) === null
+    && soMigratedTemplate({ so: { template: OLD_SO_TEMPLATE } }) === null && soMigratedTemplate({}) === null);
+  const cmdSrc = fs.readFileSync(new URL('../src/bot/commands.js', import.meta.url), 'utf8');
+  ok('!so: встроенная берёт soTemplateFor, панельной карточки отдельного шаблона нет',
+    cmdSrc.includes('const template = soTemplateFor(engine.settings, user.login);')
+    && !fs.readFileSync(new URL('../src/public/index.html', import.meta.url), 'utf8').includes('id="so-template"'));
+}
 
 // ---------- loadSettings: дефолты наград (балльные секции исчезли) ----------
 ok('награды: дефолты в loadSettings — из коробки всё выключено (секция и каждый мэппинг)', loadSettings().redemptions.enabled === false
