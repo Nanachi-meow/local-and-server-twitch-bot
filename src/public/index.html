@@ -599,24 +599,26 @@
       </div>
       <div class="card">
         <h2>📋 Список таймеров</h2>
-        <table class="cmds">
-          <thead><tr><th>Название</th><th>Текст</th><th>Мин</th><th>Сообщ.</th><th>Режим</th><th>Вкл</th><th></th></tr></thead>
-          <tbody id="t-body"></tbody>
-        </table>
-        <h3>Добавить</h3>
-        <div class="addrow">
-          <input id="t-add-name" placeholder="название (для себя)" maxlength="40" />
-          <input id="t-add-text" placeholder="текст сообщения…" maxlength="400" class="wide" />
-          <input id="t-add-interval" type="number" min="1" max="720" value="15" style="width:80px" title="интервал в минутах" />
-          <input id="t-add-minmsg" type="number" min="1" max="1000" value="5" style="width:80px" title="сколько сообщений в чате ждать (для режимов про сообщения)" />
-          <select id="t-add-mode" title="условие выхода">
-            <option value="time">по времени</option>
-            <option value="messages">по сообщениям</option>
-            <option value="and">и время, и сообщения</option>
-            <option value="or">или время, или сообщения</option>
-          </select>
-          <button class="act" id="t-add-btn">Добавить</button>
-        </div>
+        <p class="hint">Клик по таймеру — раскрыть и поправить. «Как писать»: <b>сообщение</b> — обычный текст бота, <b>анонс</b> — цветная плашка Announcement (бот должен быть модером канала).</p>
+        <div id="t-list" class="t-list"></div>
+        <details class="t-card t-new" id="t-add">
+          <summary class="t-head"><span class="t-title">➕ Новый таймер</span></summary>
+          <div class="t-fields">
+            <label class="t-wide">текст <textarea id="t-add-text" rows="2" maxlength="400" placeholder="Подпишись на соцсети — ссылки в шапке канала 💜"></textarea></label>
+            <label>название (для себя) <input id="t-add-name" maxlength="40" /></label>
+            <label>как писать <select id="t-add-style"><option value="text">💬 сообщение</option><option value="announce">📢 анонс</option></select></label>
+            <label class="t-color-l">цвет анонса <select id="t-add-color"></select></label>
+            <label>когда <select id="t-add-mode">
+              <option value="time">по времени</option>
+              <option value="messages">по сообщениям</option>
+              <option value="and">и время, и сообщения</option>
+              <option value="or">или время, или сообщения</option>
+            </select></label>
+            <label class="t-min-l">раз в, минут <input id="t-add-interval" type="number" min="1" max="720" value="15" /></label>
+            <label class="t-msg-l">после сообщений в чате <input id="t-add-minmsg" type="number" min="1" max="1000" value="5" /></label>
+          </div>
+          <div class="row"><button class="act" id="t-add-btn">Добавить</button></div>
+        </details>
       </div>
     </section>
 

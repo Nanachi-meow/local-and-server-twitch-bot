@@ -1057,3 +1057,23 @@ table.cmds + .addrow { margin-top: 12px; }
 
 /* «⚙ Алерт — файл · звук · 6с» в карточке события: не шире карточки, длинное — «…» */
 button.act.a-open { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; text-align: left; }
+
+/* ⏰ таймеры — сворачиваемые карточки */
+.t-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; }
+.t-card { background: var(--card2); border: 1px solid var(--line); border-radius: 10px; padding: 0 12px; }
+.t-card[open] { padding-bottom: 12px; }
+.t-card.t-off .t-title { opacity: .55; }
+.t-new { border-style: dashed; }
+.t-head { display: flex; align-items: center; gap: 10px; padding: 10px 0; cursor: pointer; list-style: none; }
+.t-head::-webkit-details-marker { display: none; }
+.t-head::before { content: '▸'; color: var(--muted); transition: transform .15s; }
+.t-card[open] > .t-head::before { transform: rotate(90deg); }
+.t-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.t-sum { margin-left: auto; white-space: nowrap; }
+.t-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px 12px; margin-bottom: 10px; }
+.t-fields label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+.t-fields .t-wide { grid-column: 1 / -1; }
+.t-fields textarea { width: 100%; resize: vertical; font: inherit; }
+.chip.t-toggle { cursor: pointer; flex: none; }
+.chip.t-toggle.ok { color: var(--ok); }
+.chip.t-toggle:hover { filter: brightness(1.25); border-color: var(--accent); }

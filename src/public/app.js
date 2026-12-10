@@ -1960,31 +1960,86 @@ const TIMER_MODES = [
   ['or', 'или время, или сообщения'],
 ];
 
+const TIMER_COLORS = [
+  ['primary', '🎨 цвет канала'],
+  ['purple', '🟣 фиолетовый'],
+  ['blue', '🔵 синий'],
+  ['green', '🟢 зелёный'],
+  ['orange', '🟠 оранжевый'],
+];
+const timerColorOptions = (cur = 'primary') => TIMER_COLORS
+  .map(([v, l]) => `<option value="${v}"${cur === v ? ' selected' : ''}>${l}</option>`).join('');
+
+// краткая строка в заголовке карточки: когда и как пишет
+function timerSummary(x) {
+  const min = x.intervalMinutes ?? 15;
+  const msg = x.minMessages ?? 5;
+  const when = {
+    time: `раз в ${min} мин`,
+    messages: `после ${msg} сообщ.`,
+    and: `${min} мин и ${msg} сообщ.`,
+    or: `${min} мин или ${msg} сообщ.`,
+  }[x.mode || 'time'] ?? `раз в ${min} мин`;
+  const how = x.style === 'announce'
+    ? `📢 анонс · ${(TIMER_COLORS.find(([v]) => v === (x.color || 'primary')) ?? TIMER_COLORS[0])[1].split(' ')[0]}`
+    : '💬 сообщение';
+  return `${when} · ${how}`;
+}
+
+// показать только нужные поля: цвет — для анонса, минуты/сообщения — по режиму
+function timerFieldsUi(box) {
+  const style = box.querySelector('.t-style, #t-add-style')?.value;
+  const mode = box.querySelector('.t-mode, #t-add-mode')?.value || 'time';
+  box.querySelector('.t-color-l')?.classList.toggle('hidden', style !== 'announce');
+  box.querySelector('.t-min-l')?.classList.toggle('hidden', mode === 'messages');
+  box.querySelector('.t-msg-l')?.classList.toggle('hidden', mode === 'time');
+}
+
+function timerCardHTML(x, open) {
+  return `
+    <details class="t-card${x.enabled === false ? ' t-off' : ''}" data-id="${esc(x.id)}"${open ? ' open' : ''}>
+      <summary class="t-head">
+        <span class="t-title">${esc(x.name || (x.text || '').slice(0, 40) || 'таймер')}</span>
+        <span class="t-sum hint">${esc(timerSummary(x))}</span>
+        <button type="button" class="chip t-toggle${x.enabled !== false ? ' ok' : ''}" title="включить/выключить">${x.enabled !== false ? '▶ вкл' : '⏸ выкл'}</button>
+      </summary>
+      <div class="t-fields">
+        <label class="t-wide">текст <textarea class="t-text" rows="2" maxlength="400">${esc(x.text || '')}</textarea></label>
+        <label>название (для себя) <input class="t-name" value="${esc(x.name || '')}" maxlength="40" /></label>
+        <label>как писать <select class="t-style">
+          <option value="text"${x.style !== 'announce' ? ' selected' : ''}>💬 сообщение</option>
+          <option value="announce"${x.style === 'announce' ? ' selected' : ''}>📢 анонс</option>
+        </select></label>
+        <label class="t-color-l">цвет анонса <select class="t-color">${timerColorOptions(x.color || 'primary')}</select></label>
+        <label>когда <select class="t-mode">${TIMER_MODES.map(([v, l]) => `<option value="${v}"${(x.mode || 'time') === v ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
+        <label class="t-min-l">раз в, минут <input class="t-interval" type="number" min="1" max="720" value="${x.intervalMinutes ?? 15}" /></label>
+        <label class="t-msg-l">после сообщений в чате <input class="t-minmsg" type="number" min="1" max="1000" value="${x.minMessages ?? 5}" /></label>
+      </div>
+      <div class="row">
+        <button class="act t-save-row">Сохранить</button>
+        <button class="act ghost t-test" title="написать сейчас в выбранный канал">Тест</button>
+        <button class="act ghost t-del" title="удалить">🗑 Удалить</button>
+      </div>
+    </details>`;
+}
+
 function renderTimers() {
   const t = window.__settings?.timers;
   if (!t) return;
   $('#t-enabled').checked = Boolean(t.enabled);
   $('#t-onlylive').checked = t.onlyWhenLive !== false;
-  const body = $('#t-body');
+  const list = $('#t-list');
+  const a = document.activeElement;
+  // юзер печатает в карточке — не перерисовываем под руками
+  if (a && list.contains(a) && a.matches?.('input, select, textarea')) return;
   const items = t.items ?? [];
   if (!items.length) {
-    body.innerHTML = '<tr><td colspan="7" class="hint">Таймеров нет — добавь первый ниже</td></tr>';
+    list.innerHTML = '<p class="hint">Таймеров нет — добавь первый ниже</p>';
     return;
   }
-  renderRows(body, items, (x) => `
-    <tr data-id="${esc(x.id)}">
-      <td class="cellname"><input class="t-name" value="${esc(x.name || '')}" maxlength="40" /></td>
-      <td class="cellresp"><input class="t-text" value="${esc(x.text || '')}" maxlength="400" /></td>
-      <td class="cellcd"><input class="t-interval" type="number" min="1" max="720" value="${x.intervalMinutes ?? 15}" title="минут между выходами" /></td>
-      <td class="cellcd"><input class="t-minmsg" type="number" min="1" max="1000" value="${x.minMessages ?? 5}" title="сколько сообщений в чате ждать" /></td>
-      <td class="cellmode"><select class="t-mode">${TIMER_MODES.map(([v, l]) => `<option value="${v}"${(x.mode || 'time') === v ? ' selected' : ''}>${l}</option>`).join('')}</select></td>
-      <td class="cellon"><input class="t-enabled" type="checkbox" ${x.enabled !== false ? 'checked' : ''} /></td>
-      <td>
-        <button class="act t-test" title="написать сейчас в выбранный канал">Тест</button>
-        <button class="act t-save-row" title="сохранить">💾</button>
-        <button class="act ghost t-del" title="удалить">🗑</button>
-      </td>
-    </tr>`);
+  const open = new Set([...list.querySelectorAll('details.t-card[open]')].map((d) => d.dataset.id));
+  list.innerHTML = items.map((x) => timerCardHTML(x, open.has(x.id))).join('');
+  list.querySelectorAll('.t-card').forEach(timerFieldsUi);
 }
 
 function currentTimers() {
@@ -2003,6 +2058,10 @@ $('#t-save').addEventListener('click', async () => {
   } catch (e) { toast(e.message, true); }
 });
 
+$('#t-add-color').innerHTML = timerColorOptions('primary');
+timerFieldsUi($('#t-add'));
+$('#t-add').addEventListener('change', () => timerFieldsUi($('#t-add')));
+
 $('#t-add-btn').addEventListener('click', async () => {
   const text = $('#t-add-text').value.trim();
   if (!text) { toast('Нужен текст сообщения', true); return; }
@@ -2015,34 +2074,50 @@ $('#t-add-btn').addEventListener('click', async () => {
     intervalMinutes: Number($('#t-add-interval').value) || 15,
     minMessages: Number($('#t-add-minmsg').value) || 5,
     mode: $('#t-add-mode').value,
+    style: $('#t-add-style').value,
+    color: $('#t-add-color').value,
     enabled: true,
   });
   try {
     await putSettings({ timers: { items } });
     $('#t-add-name').value = '';
     $('#t-add-text').value = '';
-    toast('Таймер добавлен ✅ Первый выход — через указанный интервал');
-  } catch (e) { toast(e.message, true); }
+    $('#t-add').open = false;
+    toast('Таймер добавлен ✅');
+  } catch (err) { toast(err.message, true); }
 });
 
-$('#t-body').addEventListener('click', async (e) => {
-  const row = e.target.closest('tr[data-id]');
-  if (!row) return;
-  const id = row.dataset.id;
+$('#t-list').addEventListener('change', (e) => {
+  const card = e.target.closest('details.t-card');
+  if (card) timerFieldsUi(card);
+});
+
+$('#t-list').addEventListener('click', async (e) => {
+  const card = e.target.closest('details.t-card[data-id]');
+  if (!card) return;
+  const id = card.dataset.id;
   try {
-    if (e.target.classList.contains('t-del')) {
+    if (e.target.closest('.t-toggle')) {
+      e.preventDefault(); // клик по чипу в заголовке не сворачивает карточку
+      const items = currentTimers().map((x) => (x.id === id ? { ...x, enabled: x.enabled === false } : x));
+      await putSettings({ timers: { items } });
+      const on = items.find((x) => x.id === id)?.enabled !== false;
+      toast(on ? 'Таймер включён ▶' : 'Таймер выключен ⏸');
+    } else if (e.target.classList.contains('t-del')) {
       if (!confirm('Удалить этот таймер?')) return;
       await putSettings({ timers: { items: currentTimers().filter((x) => x.id !== id) } });
       toast('Таймер удалён 🗑');
     } else if (e.target.classList.contains('t-save-row')) {
+      e.target.blur();
       const items = currentTimers().map((x) => (x.id === id ? {
         ...x,
-        name: row.querySelector('.t-name').value,
-        text: row.querySelector('.t-text').value,
-        intervalMinutes: Number(row.querySelector('.t-interval').value) || 5,
-        minMessages: Number(row.querySelector('.t-minmsg').value) || 5,
-        mode: row.querySelector('.t-mode').value,
-        enabled: row.querySelector('.t-enabled').checked,
+        name: card.querySelector('.t-name').value,
+        text: card.querySelector('.t-text').value,
+        intervalMinutes: Number(card.querySelector('.t-interval').value) || 5,
+        minMessages: Number(card.querySelector('.t-minmsg').value) || 5,
+        mode: card.querySelector('.t-mode').value,
+        style: card.querySelector('.t-style').value,
+        color: card.querySelector('.t-color').value,
       } : x));
       await putSettings({ timers: { items } });
       toast('Таймер сохранён ✅');

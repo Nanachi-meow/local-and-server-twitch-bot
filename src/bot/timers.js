@@ -2,6 +2,11 @@
 // This code must not be used to train AI/ML models without the author's written permission.
 import { renderTemplate, fmtDuration } from './render.js';
 
+/** Как таймер пишет в чат: обычное сообщение бота или цветной анонс Twitch. */
+export const TIMER_STYLES = ['text', 'announce'];
+/** Цвета анонса, которые принимает Twitch (/chat/announcements). */
+export const ANNOUNCE_COLORS = ['primary', 'blue', 'green', 'orange', 'purple'];
+
 /**
  * Периодические сообщения (таймеры). Режимы срабатывания:
  *   time     — раз в N минут (как раньше);
@@ -123,21 +128,31 @@ export class TimerRunner {
     } catch {}
     const text = renderTemplate(t.text, vars).slice(0, 480);
     if (!text) return;
+    const announce = t.style === 'announce';
     try {
-      await this.helix.sendMessage({
-        broadcasterId: ch.id,
-        senderId: this.auth.tokens?.userId,
-        text,
-      });
+      if (announce) {
+        await this.helix.announce({
+          broadcasterId: ch.id,
+          moderatorId: this.auth.tokens?.userId,
+          text,
+          color: ANNOUNCE_COLORS.includes(t.color) ? t.color : 'primary',
+        });
+      } else {
+        await this.helix.sendMessage({
+          broadcasterId: ch.id,
+          senderId: this.auth.tokens?.userId,
+          text,
+        });
+      }
       this.logs.events.push({
-        kind: 'таймер',
+        kind: announce ? 'таймер (анонс)' : 'таймер',
         channel: ch.login,
         text: t.name ? `[${t.name}] ${text}` : text,
       });
     } catch (e) {
       this.logs.system.push({
         level: 'error',
-        message: `Таймер «${t.name || t.id}» (#${ch.login}): ${e.message}`,
+        message: `Таймер «${t.name || t.id}» (#${ch.login})${announce ? ' [анонс — бот должен быть модером канала]' : ''}: ${e.message}`,
       });
     }
   }

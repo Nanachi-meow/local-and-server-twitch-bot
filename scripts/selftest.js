@@ -1448,6 +1448,41 @@ let timerTestThrew = false;
 try { await runner.test('nope', 'beta'); } catch { timerTestThrew = true; }
 ok('таймер: несуществующий id — ошибка', timerTestThrew);
 
+// ---------- таймеры: анонсом (цветная плашка) ----------
+{
+  const { TIMER_STYLES, ANNOUNCE_COLORS } = await import('../src/bot/timers.js');
+  const sentA = [];
+  const annA = [];
+  const helixA = {
+    sendMessage: async (b) => { sentA.push(b); return { message_id: 'm' }; },
+    announce: async (b) => { annA.push(b); return {}; },
+    getStreamByLogin: async () => null,
+  };
+  const stA = { timers: { enabled: true, onlyWhenLive: false, items: [
+    { id: 'a1', text: 'Порадуй стримера {channel}', intervalMinutes: 5, minMessages: 5, mode: 'time', style: 'announce', color: 'green', enabled: true },
+    { id: 'a2', text: 'обычный', intervalMinutes: 5, minMessages: 5, mode: 'time', enabled: true },
+    { id: 'a3', text: 'кривой цвет', intervalMinutes: 5, minMessages: 5, mode: 'time', style: 'announce', color: 'red', enabled: true },
+  ] } };
+  const rA = new TimerRunner({ helix: helixA, auth: fakeAuth, logs, settings: stA, channels: registry });
+  await rA.test('a1', 'beta');
+  ok('таймер-анонс: уходит в /chat/announcements с цветом, модератор — бот',
+    annA.length === 1 && annA[0].color === 'green' && annA[0].broadcasterId === '200' && annA[0].moderatorId === fakeAuth.tokens.userId
+    && annA[0].text === 'Порадуй стримера beta' && sentA.length === 0);
+  await rA.test('a2', 'beta');
+  ok('таймер без style — как раньше, обычным сообщением', sentA.length === 1 && annA.length === 1);
+  await rA.test('a3', 'beta');
+  ok('таймер-анонс: неизвестный цвет → primary', annA.at(-1).color === 'primary');
+  const idxT = fs.readFileSync(new URL('../src/index.js', import.meta.url), 'utf8');
+  ok('таймеры: PUT чистит style/color по белым спискам',
+    TIMER_STYLES.join() === 'text,announce' && ANNOUNCE_COLORS.includes('purple')
+    && idxT.includes("style: TIMER_STYLES.includes(t?.style) ? t.style : 'text'") && idxT.includes("color: ANNOUNCE_COLORS.includes(t?.color) ? t.color : 'primary'"));
+  const appT = fs.readFileSync(new URL('../src/public/app.js', import.meta.url), 'utf8');
+  const htmlT = fs.readFileSync(new URL('../src/public/index.html', import.meta.url), 'utf8');
+  ok('таймеры в панели: карточки со «как писать» и цветом, новый таймер — та же форма',
+    htmlT.includes('id="t-list"') && htmlT.includes('id="t-add-style"') && htmlT.includes('id="t-add-color"') && !htmlT.includes('id="t-body"')
+    && appT.includes('class="t-style"') && appT.includes('class="t-color"') && appT.includes("style: card.querySelector('.t-style').value"));
+}
+
 // ---------- таймеры: режимы «по времени / по сообщениям / и / или» ----------
 const sentModes = [];
 const fakeHelixModes = {

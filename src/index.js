@@ -6,7 +6,7 @@ import { Helix, HelixError, sanitizeChatColor } from './twitch/helix.js';
 import { EventSocket } from './twitch/eventsub.js';
 import { CommandEngine, isAccessRole, DEFAULT_OFF_BUILTINS, loadSettings, mergeTts, mergeEventList } from './bot/commands.js';
 import { EventProcessor } from './bot/events.js';
-import { TimerRunner } from './bot/timers.js';
+import { TimerRunner, TIMER_STYLES, ANNOUNCE_COLORS } from './bot/timers.js';
 import { ModuleManager, MODULE_TWITCH_EVENTS } from './bot/modules.js';
 import { QuotesManager } from './bot/quotes.js';
 import { ObsClient } from './bot/obs.js';
@@ -935,6 +935,8 @@ const app = {
             intervalMinutes: Math.max(1, Math.min(720, Number(t?.intervalMinutes) || 5)),
             minMessages: Math.max(1, Math.min(1000, Number(t?.minMessages) || 5)),
             mode: ['time', 'messages', 'and', 'or'].includes(t?.mode) ? t.mode : 'time',
+            style: TIMER_STYLES.includes(t?.style) ? t.style : 'text',
+            color: ANNOUNCE_COLORS.includes(t?.color) ? t.color : 'primary',
             enabled: t?.enabled !== false,
           }))
           .filter((t) => t.text);
