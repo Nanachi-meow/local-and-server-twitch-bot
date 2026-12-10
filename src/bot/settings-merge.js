@@ -558,10 +558,12 @@ export function mergeAgent(cur, a) {
   if (a.moderation !== undefined) cur.moderation = Boolean(a.moderation);
   if (a.users !== undefined && a.users !== null && typeof a.users === 'object') {
     const u = a.users;
-    cur.users ??= { streamer: true, mods: false, vips: false, all: false, list: [] };
+    cur.users ??= { streamer: true, mods: false, vips: false, subs: false, followers: false, all: false, list: [] };
     if (u.streamer !== undefined) cur.users.streamer = Boolean(u.streamer);
     if (u.mods !== undefined) cur.users.mods = Boolean(u.mods);
     if (u.vips !== undefined) cur.users.vips = Boolean(u.vips);
+    if (u.subs !== undefined) cur.users.subs = Boolean(u.subs);
+    if (u.followers !== undefined) cur.users.followers = Boolean(u.followers);
     if (u.all !== undefined) cur.users.all = Boolean(u.all);
     if (Array.isArray(u.list)) {
       cur.users.list = [...new Set(u.list
@@ -585,6 +587,8 @@ export function mergeAgent(cur, a) {
   if (a.dailyTokenCap !== undefined) cur.dailyTokenCap = Math.max(0, Math.min(100_000_000, Math.round(Number(a.dailyTokenCap) || 0)));
   if (a.userCooldownSec !== undefined) cur.userCooldownSec = Math.max(0, Math.min(3600, Math.round(Number(a.userCooldownSec) || 0)));
   if (a.viewerChannelTools !== undefined) cur.viewerChannelTools = Boolean(a.viewerChannelTools);
+  // доп. инструкции стримера в системный промпт: строка ≤1000, переводы строк → пробел
+  if (a.customPrompt !== undefined) cur.customPrompt = String(a.customPrompt ?? '').replace(/\s+/g, ' ').trim().slice(0, 1000);
   // MCP-вход для внешних клиентов: явный тумблер панели (не задан = как раньше, по токену)
   if (a.mcpEnabled !== undefined) cur.mcpEnabled = Boolean(a.mcpEnabled);
 }
@@ -614,10 +618,12 @@ export function mergeModuleWriter(cur, a, warnings = []) {
   }
   if (a.users !== undefined && a.users !== null && typeof a.users === 'object') {
     const u = a.users;
-    cur.users ??= { streamer: true, mods: false, vips: false, all: false, list: [] };
+    cur.users ??= { streamer: true, mods: false, vips: false, subs: false, followers: false, all: false, list: [] };
     if (u.streamer !== undefined) cur.users.streamer = Boolean(u.streamer);
     if (u.mods !== undefined) cur.users.mods = Boolean(u.mods);
     if (u.vips !== undefined) cur.users.vips = Boolean(u.vips);
+    if (u.subs !== undefined) cur.users.subs = Boolean(u.subs);
+    if (u.followers !== undefined) cur.users.followers = Boolean(u.followers);
     if (u.all !== undefined) cur.users.all = Boolean(u.all);
     if (Array.isArray(u.list)) {
       cur.users.list = [...new Set(u.list

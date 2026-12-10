@@ -6732,6 +6732,8 @@ async function loadAgentSettings() {
   hydrateChk('#agent-u-streamer', a.users?.streamer !== false); // дефолт сервера: стримеру можно
   hydrateChk('#agent-u-mods', a.users?.mods === true);
   hydrateChk('#agent-u-vips', a.users?.vips === true);
+  hydrateChk('#agent-u-subs', a.users?.subs === true);
+  hydrateChk('#agent-u-followers', a.users?.followers === true);
   hydrateChk('#agent-u-all', a.users?.all === true);
   hydrate('#agent-u-list', (Array.isArray(a.users?.list) ? a.users.list : []).join(', '));
   hydrateChk('#agent-moderation', a.moderation === true);
@@ -6741,6 +6743,7 @@ async function loadAgentSettings() {
   hydrate('#agent-request-budget', Number(a.requestBudget) || 0);
   hydrate('#agent-daily-cap', Number(a.dailyTokenCap ?? 200000) || 0);
   hydrateChk('#agent-viewer-channel', a.viewerChannelTools === true);
+  hydrate('#agent-custom-prompt', a.customPrompt ?? '');
   hydrate('#agent-mcp-token', a.mcpToken ?? '');
   // MCP-тумблер: явный выбор, иначе как раньше — включён, если токен есть
   hydrateChk('#agent-mcp-enabled', typeof a.mcpEnabled === 'boolean' ? a.mcpEnabled && Boolean(a.mcpToken) : Boolean(a.mcpToken));
@@ -6756,6 +6759,8 @@ async function loadAgentSettings() {
   hydrateChk('#mw-u-streamer', mw.users?.streamer !== false); // дефолт сервера: только стример
   hydrateChk('#mw-u-mods', mw.users?.mods === true);
   hydrateChk('#mw-u-vips', mw.users?.vips === true);
+  hydrateChk('#mw-u-subs', mw.users?.subs === true);
+  hydrateChk('#mw-u-followers', mw.users?.followers === true);
   hydrateChk('#mw-u-all', mw.users?.all === true);
   hydrate('#mw-u-list', (Array.isArray(mw.users?.list) ? mw.users.list : []).join(', '));
   hydrate('#mw-maxtokens', Number(mw.maxTokens) || 4096);
@@ -6806,6 +6811,8 @@ $('#agent-save').addEventListener('click', async () => {
         streamer: $('#agent-u-streamer').checked,
         mods: $('#agent-u-mods').checked,
         vips: $('#agent-u-vips').checked,
+        subs: $('#agent-u-subs').checked,
+        followers: $('#agent-u-followers').checked,
         all: $('#agent-u-all').checked,
         list: $('#agent-u-list').value.split(',').map((s) => s.trim().replace(/^@/, '').toLowerCase()).filter(Boolean),
       },
@@ -6815,6 +6822,7 @@ $('#agent-save').addEventListener('click', async () => {
       requestBudget: Math.max(0, Number($('#agent-request-budget').value) || 0),
       dailyTokenCap: Math.max(0, Number($('#agent-daily-cap').value) || 0),
       viewerChannelTools: $('#agent-viewer-channel').checked,
+      customPrompt: $('#agent-custom-prompt').value,
     },
   };
   const key = $('#agent-api-key').value.trim();
@@ -6861,6 +6869,8 @@ $('#mw-save').addEventListener('click', async () => {
           streamer: $('#mw-u-streamer').checked,
           mods: $('#mw-u-mods').checked,
           vips: $('#mw-u-vips').checked,
+          subs: $('#mw-u-subs').checked,
+          followers: $('#mw-u-followers').checked,
           all: $('#mw-u-all').checked,
           list: $('#mw-u-list').value.split(',').map((s) => s.trim().replace(/^@/, '').toLowerCase()).filter(Boolean),
         },

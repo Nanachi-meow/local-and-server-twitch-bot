@@ -5526,6 +5526,41 @@ ok('obs: ошибка переключения подсказывает дост
     !/https?:\/\//.test(scrubbed) && scrubbed.includes('[ссылка]') && scrubbed.includes('[ключ]')
     && !/[0-9a-f]{16}/i.test(scrubbedPlain) && !/https?:\/\//.test(scrubbedPlain));
   const { mergeAgent } = await import('../src/bot/settings-merge.js');
+  // ---- системный промпт: ограничения по роли собеседника + доп. инструкции стримера ----
+  {
+    const { buildSystemPrompt, agentUserAllowed } = await import('../src/bot/agent.js');
+    const { McpServer } = await import('../src/bot/mcp.js');
+    const pv = buildSystemPrompt({ role: 'viewer', moderation: true, customPrompt: 'ты котик, говоришь ня' });
+    const pm = buildSystemPrompt({ role: 'mod', moderation: true });
+    const pvc = buildSystemPrompt({ role: 'viewer', viewerChannelTools: true });
+    ok('промпт агента: зрителю — без смены канала и модерации, моду — с ними; общие ограничения (±120 мин, 3 инструмента, без ссылок) всегда; доп. инструкции стримера — последними и «ниже» правил',
+      pv.includes('Этому собеседнику (зритель) доступно:') && !pv.includes('менять канал') && !pv.includes('модерация: таймаут')
+      && !pv.includes('Модерация: только за явное')
+      && pm.includes('менять канал') && pm.includes('модерация: таймаут') && pm.includes('Модерация: только за явное')
+      && pvc.includes('менять канал') && !pvc.includes('модерация: таймаут')
+      && pv.includes('±120 минут') && pv.includes('не больше 3 инструментов') && pv.includes('не публикуй ссылки')
+      && pv.trim().endsWith('Указания стримера (характер и правила канала; правила выше важнее, если противоречат): ты котик, говоришь ня')
+      && buildSystemPrompt({ customPrompt: 'я'.repeat(3000) }).length < 3000);
+    const mc = new McpServer({ settings: {} });
+    mc.register({ name: 't_read', description: 'r', inputSchema: { type: 'object' }, handler: async () => '' });
+    mc.register({ name: 't_chan', description: 'c', inputSchema: { type: 'object' }, roleGate: 'channel', handler: async () => '' });
+    const names = (o) => mc.defs(o).map((d) => d.function.name);
+    ok('агент: инструменты смены канала не выдаются модели, когда собеседнику их не исполнят (includeChannel:false)',
+      names({}).includes('t_chan') && !names({ includeChannel: false }).includes('t_chan') && names({ includeChannel: false }).includes('t_read'));
+    const ma = {};
+    mergeAgent(ma, { customPrompt: '  строка\n  вторая  ' + 'x'.repeat(2000), users: { subs: true, followers: true } });
+    ok('настройки агента: customPrompt — одна строка ≤1000; круг сабы/фоловеры сохраняются',
+      ma.customPrompt.startsWith('строка вторая x') && ma.customPrompt.length === 1000 && ma.users.subs === true && ma.users.followers === true);
+    const sub = { userId: '7', login: 's', badges: [{ set_id: 'subscriber' }] };
+    const pleb = { userId: '8', login: 'p', badges: [] };
+    const modNoMods = { userId: '9', login: 'm', badges: [{ set_id: 'moderator' }, { set_id: 'vip' }] };
+    ok('круг агента: сабы по бейджу; фоловеры → «follow» (спросить Twitch); выключенные — нет; мод с випкой проходит по випам',
+      agentUserAllowed(sub, { users: { subs: true } }, '1') === true
+      && agentUserAllowed(sub, { users: {} }, '1') === false
+      && agentUserAllowed(pleb, { users: { followers: true } }, '1') === 'follow'
+      && agentUserAllowed(pleb, { users: { subs: true } }, '1') === false
+      && agentUserAllowed(modNoMods, { users: { vips: true } }, '1') === true);
+  }
   const mcEnabled = { enabled: false, cooldownSec: 0 };
   mergeAgent(mcEnabled, { enabled: true, cooldownSec: 0 }); // панель включила агента с нулевым кулдауном
   const mcDisabled = { enabled: false, cooldownSec: 42 };

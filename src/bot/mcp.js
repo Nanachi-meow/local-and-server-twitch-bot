@@ -140,10 +140,11 @@ export class McpServer {
 
   /** OpenAI-совместимые defs (function calling) для чат-пайплайна агента.
    *  Опасные (dangerous) попадают в список только при включённом moderation. */
-  defs({ includeDangerous = false } = {}) {
+  defs({ includeDangerous = false, includeChannel = true } = {}) {
     const out = [];
     for (const t of this.tools.values()) {
       if (t.danger === 'dangerous' && !includeDangerous) continue;
+      if (t.roleGate === 'channel' && !includeChannel) continue; // зрителю не показываем то, что ему не исполнят
       out.push({
         type: 'function',
         function: { name: t.name, description: t.description, parameters: t.inputSchema },

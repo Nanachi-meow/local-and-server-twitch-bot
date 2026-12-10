@@ -299,6 +299,7 @@ const agent = new ChatAgent({
   helix, helixBc, broadcasterAuth: broadcaster,
   auth, live, channels, obs,
   modules, // undo генератора модулей чистит флаг «выключен при установке» (№10)
+  isFollower: (b, u, l) => commands.isFollower(b, u, l), // круг «фоловеры» — общий кэш с командами
   log: (m, l) => logSystem(m, l),
 });
 
@@ -310,6 +311,7 @@ const agent = new ChatAgent({
 const moduleWriter = new ModuleWriter({
   settings, logs, journal: agentJournal,
   helix, auth, channels, modules, // менеджер — авто-выключение установленного (№10)
+  isFollower: (b, u, l) => commands.isFollower(b, u, l), // круг «фоловеры»
   log: (m, l) => logSystem(m, l),
 });
 

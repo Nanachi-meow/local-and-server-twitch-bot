@@ -68,7 +68,7 @@ export const MODULE_WRITER_DEFAULTS = Object.freeze({
   apiKey: '',           // '' → ключ агента; пусто и там → фича мертва
   baseUrl: '',          // '' → база пресета/агента; провайдеру custom нужен явный (№9)
   triggerWord: 'модуль', // другой префикс, та же механика ядра (список через запятую)
-  users: Object.freeze({ streamer: true, mods: false, vips: false, all: false, list: Object.freeze([]) }),
+  users: Object.freeze({ streamer: true, mods: false, vips: false, subs: false, followers: false, all: false, list: Object.freeze([]) }),
   maxTokens: 4096,      // потолок ответа модели (длинный код)
   maxModuleKb: 32,      // потолок размера сгенерированного файла
 });
@@ -195,8 +195,9 @@ export class ModuleWriter {
     settings, logs, journal,
     helix = null, auth = null, channels = null, modules = null,
     dir = MODULES_DIR, tempDir = os.tmpdir(), pendingDir = MODULE_PENDING_DIR,
-    log = null, fetcher = null, spawner = null,
+    log = null, fetcher = null, spawner = null, isFollower = null,
   } = {}) {
+    this.isFollower = isFollower; // круг «фоловеры»: проверка через Twitch (кэш у движка команд)
     this.settings = settings;
     this.logs = logs;
     this.journal = journal;   // AgentJournal — общий с чат-агентом (undo-кнопка панели)
@@ -279,12 +280,15 @@ export class ModuleWriter {
       if ((this.auth?.tokens?.userId && senderId === String(this.auth.tokens.userId))
         || (this.auth?.tokens?.login && senderLogin === String(this.auth.tokens.login).toLowerCase())) return;
       const broadcasterId = String(event?.broadcaster_user_id ?? '');
-      const inCircle = agentUserAllowed(
+      let inCircle = agentUserAllowed(
         { userId: event?.chatter_user_id, login: event?.chatter_user_login, badges: event?.badges ?? [] },
         cfg,
         broadcasterId,
       );
-      if (!inCircle) return; // вне круга — тишина
+      if (inCircle === 'follow') {
+        inCircle = this.isFollower ? await Promise.resolve(this.isFollower(broadcasterId, senderId, senderLogin)).catch(() => false) : false;
+      }
+      if (inCircle !== true) return; // вне круга — тишина
       // Окно подтверждения (№3): приоритетнее генерации — живое намерение нельзя
       // ни молча затереть новым, ни просмотреть хвостом. Сообщение с триггером:
       //   • «да» (+ «пж»/«спасибо»-хвосты, №12) от автора/стримера → установка
