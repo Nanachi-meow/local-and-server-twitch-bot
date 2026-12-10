@@ -271,6 +271,49 @@ ok('доступ: после отката мод снова может', soModBa
   engine.setBroadcaster(null, null);
 }
 
+// ---------- 📰 «Что нового»: CHANGELOG.md → /api/changelog → окно в панели ----------
+{
+  const { parseChangelog, loadChangelog } = await import('../src/bot/changelog.js');
+  const parsed = parseChangelog([
+    '# Шапка', 'текст шапки', '- не пункт версии',
+    '## 2.0.0 — 2026-01-02', '### ✨ Новое', '- раз `код`', '  продолжение', '- два', '### 🐛 Исправлено',
+    '## v1.9.0 - 2025-12-31', '- без раздела', '### Пустой',
+    '## Не версия', '- мимо',
+  ].join('\n'));
+  ok('changelog: версии, даты, разделы и продолжение пункта',
+    parsed.length === 2 && parsed[0].version === '2.0.0' && parsed[0].date === '2026-01-02'
+    && parsed[0].sections.length === 1 && parsed[0].sections[0].items.join('|') === 'раз `код` продолжение|два');
+  ok('changelog: v-префикс, пункт без раздела, пустые разделы выброшены, чужой ## закрывает версию',
+    parsed[1].version === '1.9.0' && parsed[1].sections.length === 1 && parsed[1].sections[0].items[0] === 'без раздела'
+    && !JSON.stringify(parsed).includes('мимо'));
+  ok('changelog: нет файла — пустой список', loadChangelog(path.join(os.tmpdir(), 'нет-такого-CHANGELOG.md')).length === 0);
+
+  const real = loadChangelog();
+  const pkgVer = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
+  const cur = real.find((e) => e.version === pkgVer);
+  ok(`changelog: в CHANGELOG.md есть версия из package.json (${pkgVer}) с датой релиза`,
+    !!cur && /^\d{4}-\d{2}-\d{2}$/.test(cur.date) && cur.sections.length > 0);
+  ok('changelog: версии в файле идут от новых к старым', real.every((e, i) => i === 0
+    || e.version.split('.').map(Number).reduce((acc, n, k) => acc ?? (n === real[i - 1].version.split('.').map(Number)[k] ? null : n < real[i - 1].version.split('.').map(Number)[k]), null) === true));
+
+  const appWn = fs.readFileSync(new URL('../src/public/app.js', import.meta.url), 'utf8');
+  const fnSrc = (name) => appWn.match(new RegExp(`function ${name}\\([^]*?\\n}\\n`))[0];
+  const wnPickFresh = new Function(`${fnSrc('wnCmp')}\n${fnSrc('wnPickFresh')}\nreturn wnPickFresh;`)();
+  const ents = ['1.23.0', '1.22.0', '1.21.0', '1.20.0'].map((version) => ({ version, sections: [] }));
+  const v = (r) => r.fresh.map((e) => e.version).join(',') + '/' + r.older.map((e) => e.version).join(',');
+  ok('что нового: пропущенные версии — все свежие, будущая (dev) скрыта', v(wnPickFresh(ents, '1.22.0', '1.20.0')) === '1.22.0,1.21.0/1.20.0');
+  ok('что нового: первый раз — только текущая', v(wnPickFresh(ents, '1.22.0', null)) === '1.22.0/1.21.0,1.20.0');
+  ok('что нового: даунгрейд или мусор в памяти — только текущая',
+    v(wnPickFresh(ents, '1.21.0', '1.22.0')) === '1.21.0/1.20.0' && v(wnPickFresh(ents, '1.21.0', 'abc')) === '1.21.0/1.20.0');
+  ok('что нового: уже видела — свежих нет', wnPickFresh(ents, '1.22.0', '1.22.0').fresh.length === 0);
+  const html = fs.readFileSync(new URL('../src/public/index.html', import.meta.url), 'utf8');
+  const srv = fs.readFileSync(new URL('../src/server.js', import.meta.url), 'utf8');
+  ok('что нового: окно в разметке, клик по версии, запоминание в localStorage, роут /api/changelog',
+    html.includes('id="wn-modal"') && appWn.includes("$('#chip-version').addEventListener('click'")
+    && appWn.includes("localStorage.setItem(WN_SEEN_KEY") && appWn.includes('wnMaybeShow(st.version)')
+    && srv.includes("route === '/api/changelog'"));
+}
+
 // ---------- встроенные !опрос / !ставка (токен стримера, выключены по умолчанию) ----------
 {
   const pv = parseVoteArgs(['2м', 'Что', 'играем?', '|', 'Хоррор', '|', 'Инди'], POLL_LIMITS);

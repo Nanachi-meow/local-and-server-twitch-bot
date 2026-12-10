@@ -13,6 +13,7 @@ import { isValidTtsAudioId, TTS_AUDIO_TYPES } from './bot/tts-silero.js';
 import { diagLog } from './bot/diag.js';
 // 🎯 свои виджеты сбора (/goal/w/…, read-only /goal/wapi/…, /api/goal-widgets/…) и инструкция /docs/goal-widget
 import { handleGoalWidgetHttp } from './bot/goal-widgets.js';
+import { loadChangelog } from './bot/changelog.js';
 
 const STATIC = {
   '/': { file: 'index.html', type: 'text/html; charset=utf-8' },
@@ -565,6 +566,12 @@ export function createHttpServer({ app }) {
     // ---------- API ----------
     if (route === '/api/state' && req.method === 'GET') {
       sendJson(res, 200, app.apiState());
+      return;
+    }
+
+    // ---------- 📰 «Что нового»: CHANGELOG.md разобранный по версиям ----------
+    if (route === '/api/changelog' && req.method === 'GET') {
+      sendJson(res, 200, { entries: loadChangelog() });
       return;
     }
 

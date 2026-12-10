@@ -16,7 +16,7 @@
       <span class="chip" id="chip-conn">чат</span>
       <span class="chip err hidden" id="chip-panel" title="нет ответа сервера — панель сама переподключится"></span>
       <span class="chip upd hidden" id="chip-update" title="есть новая версия — обновись через update.bat вручную (автоскачивания в боте нет)"></span>
-      <span class="chip dim" id="chip-version"></span>
+      <span class="chip dim" id="chip-version" title="что нового — список изменений по версиям"></span>
     </div>
   </header>
 
@@ -1795,6 +1795,21 @@
 
   <div id="toast" class="toast hidden"></div>
   <div id="apicker-menu" class="apicker-menu hidden"></div>
+
+  <!-- 📰 «Что нового»: сама всплывает после обновления, по клику на версию — всегда -->
+  <div id="wn-modal" class="modal-wrap hidden" role="dialog" aria-modal="true" aria-labelledby="wn-title">
+    <div class="modal wn">
+      <div class="modal-head">
+        <h3 id="wn-title">📰 Что нового</h3>
+        <button class="act ghost" id="wn-close" title="закрыть">✕</button>
+      </div>
+      <div id="wn-body" class="wn-body"></div>
+      <div class="modal-foot">
+        <button class="act" id="wn-ok">Понятно</button>
+        <span class="hint" id="wn-hint"></span>
+      </div>
+    </div>
+  </div>
 
   <!-- модалка настройки алерта события -->
   <div id="alert-modal" class="modal-wrap hidden">

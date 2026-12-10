@@ -216,6 +216,25 @@ nav {
 .am-sound-row { display: flex; gap: 8px; align-items: center; }
 .am-sound-row select { flex: 1; min-width: 0; }
 
+/* 📰 окно «Что нового» */
+#chip-version { cursor: pointer; }
+#chip-version:hover { color: var(--text); border-color: var(--accent); }
+.modal.wn { width: min(680px, 94vw); }
+.wn-body { display: flex; flex-direction: column; gap: 14px; }
+.wn-ver { border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; background: var(--card2); }
+.wn-ver.fresh { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); box-shadow: 0 0 24px color-mix(in srgb, var(--accent) 18%, transparent); }
+.wn-ver-head { display: flex; align-items: baseline; gap: 10px; font-weight: 700; font-size: 16px; }
+.wn-ver-head .wn-date { font-weight: 400; font-size: 13px; color: var(--muted); }
+.wn-sec { margin-top: 8px; }
+.wn-sec-title { font-size: 13px; font-weight: 600; color: var(--muted); margin-bottom: 4px; }
+.wn-sec ul { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 3px; line-height: 1.4; }
+.wn-sec code { background: rgba(255, 255, 255, .07); padding: 0 5px; border-radius: 5px; font-size: .92em; }
+.wn-history > summary { cursor: pointer; color: var(--muted); font-size: 14px; padding: 4px 0; }
+.wn-history[open] > summary { margin-bottom: 8px; }
+.wn-history .wn-list { display: flex; flex-direction: column; gap: 10px; }
+.wn-history .wn-ver { padding: 8px 12px; }
+.wn-history .wn-ver-head { font-size: 14px; }
+
 .version-badge {
   position: fixed; left: 12px; bottom: 8px;
   font-size: 12px; color: var(--muted); opacity: .55;

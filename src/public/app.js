@@ -296,6 +296,7 @@ function renderState(st) {
   $('#chip-version').textContent = `v${st.version}`;
   const badge = $('#version-badge');
   if (badge) badge.textContent = `v${st.version}`;
+  wnMaybeShow(st.version); // 📰 «Что нового» — один раз после обновления
 
   // 📣 обновления: постоянный бейдж, пока hasUpdate; тост — строго один за сессию
   const up = st.updates ?? {};
@@ -9822,3 +9823,104 @@ $('#tts-embed-copy').addEventListener('click', async () => {
   try { await navigator.clipboard.writeText($('#tts-embed-url').value); toast('Скопировано ✅'); }
   catch { $('#tts-embed-url').select(); toast('Выделила поле — Ctrl+C', true); }
 });
+
+
+// ---------- 📰 «Что нового»: окно со списком изменений (CHANGELOG.md → /api/changelog) ----------
+// Всплывает само один раз после обновления: версия, для которой окно закрыли, хранится в
+// localStorage (это вид панели, не настройки бота). Закрыла — до следующей версии не появится.
+// Клик по чипу версии в шапке открывает полный список в любой момент.
+const WN_SEEN_KEY = 'panel:whatsNewSeen';
+const wnModal = $('#wn-modal');
+let __wnChecked = false;
+let __wnVersion = '';
+
+/** semver: 1 (a>b), -1 (a<b), 0, null (мусор). */
+function wnCmp(a, b) {
+  const pa = /^v?(\d+)\.(\d+)\.(\d+)$/.exec(String(a ?? '').trim());
+  const pb = /^v?(\d+)\.(\d+)\.(\d+)$/.exec(String(b ?? '').trim());
+  if (!pa || !pb) return null;
+  for (let i = 1; i <= 3; i++) {
+    if (Number(pa[i]) !== Number(pb[i])) return Number(pa[i]) > Number(pb[i]) ? 1 : -1;
+  }
+  return 0;
+}
+
+/** Какие версии показать «свежими»: всё новее просмотренной и не новее текущей.
+ *  Первый запуск (ничего не смотрели) или мусор/даунгрейд — только текущая. */
+function wnPickFresh(entries, current, seen) {
+  const upToCurrent = entries.filter((e) => (wnCmp(e.version, current) ?? 1) <= 0);
+  const c = seen ? wnCmp(seen, current) : null;
+  const fresh = c === 0 ? [] // эту версию уже видела
+    : c === -1 ? upToCurrent.filter((e) => wnCmp(e.version, seen) === 1)
+      : upToCurrent.filter((e) => wnCmp(e.version, current) === 0);
+  return { fresh, older: upToCurrent.filter((e) => !fresh.includes(e)) };
+}
+
+/** Пункт: текст экранируется, `код` → <code>. */
+function wnItemHTML(text) {
+  return esc(text).replace(/`([^`]+)`/g, '<code>$1</code>');
+}
+
+function wnEntryHTML(e, fresh) {
+  const date = e.date ? `<span class="wn-date">${esc(e.date)}</span>` : '';
+  const secs = e.sections.map((s) => `
+    <div class="wn-sec">
+      ${s.title ? `<div class="wn-sec-title">${esc(s.title)}</div>` : ''}
+      <ul>${s.items.map((it) => `<li>${wnItemHTML(it)}</li>`).join('')}</ul>
+    </div>`).join('');
+  return `<div class="wn-ver${fresh ? ' fresh' : ''}"><div class="wn-ver-head">v${esc(e.version)} ${date}</div>${secs}</div>`;
+}
+
+async function wnOpen({ auto = false } = {}) {
+  let entries = [];
+  try {
+    entries = (await api('/api/changelog'))?.entries ?? [];
+  } catch (err) {
+    if (auto) return; // сама всплывать с ошибкой не будет — попробует при следующем открытии панели
+    toast(`Список изменений не загрузился: ${err.message}`, true);
+    return;
+  }
+  const current = __wnVersion;
+  let seen = null;
+  try { seen = localStorage.getItem(WN_SEEN_KEY); } catch {}
+  let { fresh, older } = wnPickFresh(entries, current, auto ? seen : null);
+  if (auto && !fresh.length) { wnMarkSeen(); return; } // про эту версию нечего сказать — молча
+  if (!auto && !fresh.length && older.length) { fresh = [older[0]]; older = older.slice(1); }
+  $('#wn-title').textContent = auto ? `📰 Что нового в v${current}` : '📰 Список изменений';
+  $('#wn-hint').textContent = auto ? 'Это окно появляется один раз после обновления. Полный список — клик по версии в шапке.' : '';
+  $('#wn-body').innerHTML = fresh.map((e) => wnEntryHTML(e, true)).join('')
+    + (older.length ? `<details class="wn-history"><summary>История версий (${older.length})</summary>
+        <div class="wn-list">${older.map((e) => wnEntryHTML(e, false)).join('')}</div></details>` : '')
+    || '<div class="hint">Список изменений пуст 🤷</div>';
+  wnModal.classList.remove('hidden');
+  $('#wn-ok').focus();
+}
+
+function wnMarkSeen() {
+  if (!__wnVersion) return;
+  try { localStorage.setItem(WN_SEEN_KEY, __wnVersion); } catch {}
+}
+
+function wnClose() {
+  if (wnModal.classList.contains('hidden')) return;
+  wnModal.classList.add('hidden');
+  wnMarkSeen();
+}
+
+/** Из renderState: при первом же известном номере версии решаем, всплывать ли. */
+function wnMaybeShow(version) {
+  if (!version) return;
+  __wnVersion = String(version);
+  if (__wnChecked) return;
+  __wnChecked = true;
+  let seen = null;
+  try { seen = localStorage.getItem(WN_SEEN_KEY); } catch {}
+  if (seen === __wnVersion) return;
+  wnOpen({ auto: true });
+}
+
+$('#chip-version').addEventListener('click', () => { if (__wnVersion) wnOpen(); });
+$('#wn-close').addEventListener('click', wnClose);
+$('#wn-ok').addEventListener('click', wnClose);
+wnModal.addEventListener('click', (e) => { if (e.target === wnModal) wnClose(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') wnClose(); });
