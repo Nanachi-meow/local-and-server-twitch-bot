@@ -7478,6 +7478,29 @@ ${fence}`;
   const lo = await step('TTS выход', rt.logout());
   ok('TTS выход: LogOut в Telegram, соединение закрыто, data/tts-silero.json удалён',
     lo.ok === true && FakeClient.last.loggedOut === true && FakeClient.last.destroyed === true && !fs.existsSync(secretsFile) && rt.status().sessionSaved === false);
+
+  // удаление GramJS: отключение, npm uninstall с аргументами-константой, одна операция за раз
+  {
+    const delCalls = [];
+    rt.spawnFn = (cmd, args, opts) => {
+      delCalls.push({ cmd, args, opts });
+      const p = new EventEmitter();
+      p.stdout = new EventEmitter();
+      p.stderr = new EventEmitter();
+      setTimeout(() => { fs.rmSync(path.join(ttsRoot, 'node_modules', 'telegram'), { recursive: true, force: true }); p.emit('close', 0); }, 20);
+      return p;
+    };
+    const d1 = await rt.startUninstall();
+    const d2 = await rt.startUninstall();
+    ok('TTS удаление: одна операция за раз, npm uninstall в корне бота, аргументы — константа, статус «удаляю»',
+      d1.ok === true && d2.ok === false && delCalls.length === 1 && delCalls[0].opts.cwd === ttsRoot
+      && JSON.stringify(delCalls[0].args) === JSON.stringify([...tts.TTS_NPM_UNINSTALL_ARGS]) && rt.status().installKind === 'uninstall'
+      && rt.connected === false);
+    await step('TTS удаление: ждём close', new Promise((r) => setTimeout(r, 80)));
+    ok('TTS удаление: после успеха — не установлен, ошибки нет', rt.status().installed === false && rt.status().installing === false && rt.status().installError === null);
+    const d3 = await rt.startUninstall();
+    ok('TTS удаление: уже удалён — честный отказ без npm', d3.ok === false && /не установлен/.test(d3.error) && delCalls.length === 1);
+  }
   await rt.stop();
 
   // проводка: index.js / server.js / панель / страница /tts / package.json
@@ -7491,7 +7514,7 @@ ${fence}`;
   const srvT = fs.readFileSync(new URL('../src/server.js', import.meta.url), 'utf8');
   ok('TTS проводка server.js: /tts в STATIC + эндпоинты установки/входа/выхода/теста',
     srvT.includes("'/tts': { file: 'tts.html'")
-    && ['/api/tts/status', '/api/tts/install', '/api/tts/login/start', '/api/tts/login/code', '/api/tts/login/password', '/api/tts/logout', '/api/tts/test'].every((r) => srvT.includes(`'${r}'`)));
+    && ['/api/tts/status', '/api/tts/install', '/api/tts/uninstall', '/api/tts/login/start', '/api/tts/login/code', '/api/tts/login/password', '/api/tts/logout', '/api/tts/test'].every((r) => srvT.includes(`'${r}'`)));
   const htmlT = fs.readFileSync(new URL('../src/public/index.html', import.meta.url), 'utf8');
   ok('TTS панель: подвкладка «🗣 TTS» в Настройках и её блок',
     htmlT.includes('data-subtab="settings-tts">🗣 TTS</button>') && htmlT.includes('id="sub-settings-tts" class="hidden"'));
@@ -7510,7 +7533,7 @@ ${fence}`;
     htmlT.includes('Лучше НЕ использовать свой основной аккаунт Telegram') && htmlT.includes('активная подписка')
     && htmlT.includes('Все риски — на тебе') && htmlT.includes('автоматизацию пользовательского аккаунта Telegram'));
   ok('TTS панель: установка, вход (код/2FA), настройки, «▶ Тест», ссылка /tts',
-    ['tts-install', 'tts-login-start', 'tts-code-send', 'tts-password-send', 'tts-logout', 'tss-save', 'tss-test', 'tts-embed-url', 'tts-embed-copy',
+    ['tts-install', 'tts-uninstall', 'tts-login-start', 'tts-code-send', 'tts-password-send', 'tts-logout', 'tss-save', 'tss-test', 'tts-embed-url', 'tts-embed-copy',
       'tts-trigger', 'tts-access', 'tts-cooldown', 'tts-voice-cmds', 'tts-voice-access', 'tts-source', 'tts-reward-name', 'tts-read-en'].every((id) => htmlT.includes(`id="${id}"`)));
   ok('TTS проводка index.js: награда озвучки с возвратом баллов',
     idxT.includes('await onTtsRedemption(event)') && idxT.includes('ttsSilero.handleRedemption(event)'));

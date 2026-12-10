@@ -662,6 +662,11 @@ export function createHttpServer({ app }) {
       sendJson(res, r.ok ? 200 : 409, { ...r, status: app.ttsSilero.status() });
       return;
     }
+    if (route === '/api/tts/uninstall' && req.method === 'POST') {
+      const r = await app.ttsSilero.startUninstall(); // команда npm — константа
+      sendJson(res, r.ok ? 200 : 409, { ...r, status: app.ttsSilero.status() });
+      return;
+    }
     if (route === '/api/tts/login/start' && req.method === 'POST') {
       const body = await readJsonBody(req, 4_000);
       const r = await app.ttsSilero.loginStart({ apiId: body?.apiId, apiHash: body?.apiHash, phone: body?.phone });

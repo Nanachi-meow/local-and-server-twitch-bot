@@ -9723,10 +9723,13 @@ function renderTtsStatus(st) {
   if (!st) return;
   const inst = $('#tts-install-status');
   const btn = $('#tts-install');
+  const del = $('#tts-uninstall');
   if (st.installing) {
-    inst.textContent = '⏳ ставлю GramJS… (до 5 минут)';
+    inst.textContent = st.installKind === 'uninstall' ? '⏳ удаляю GramJS…' : '⏳ ставлю GramJS… (до 5 минут)';
     btn.disabled = true;
+    if (del) del.disabled = true;
   } else {
+    if (del) { del.disabled = false; del.classList.toggle('hidden', !st.installed); }
     btn.disabled = false;
     inst.textContent = st.installed
       ? `✅ установлен (telegram@${st.version})${st.version !== st.wantVersion ? ` — ожидается ${st.wantVersion}, можно переустановить` : ''}`
@@ -9798,6 +9801,15 @@ $('#tts-install').addEventListener('click', async () => {
     const r = await api('/api/tts/install', { method: 'POST', body: '{}' });
     renderTtsStatus(r.status);
     toast('Установка GramJS запущена — до 5 минут ⏳');
+  } catch (e) { toast(e.message, true); }
+});
+
+$('#tts-uninstall').addEventListener('click', async () => {
+  if (!confirm('Удалить GramJS?\n\nОзвучка чата перестанет работать, бот отключится от Telegram. Сессия входа останется: после повторной установки входить заново не нужно.')) return;
+  try {
+    const r = await api('/api/tts/uninstall', { method: 'POST', body: '{}' });
+    renderTtsStatus(r.status);
+    toast('Удаляю GramJS… 🗑');
   } catch (e) { toast(e.message, true); }
 });
 

@@ -41,6 +41,12 @@ export const TTS_NPM_ARGS = Object.freeze([
   '--no-save', '--no-package-lock', '--ignore-scripts', '--omit=dev',
 ]);
 
+/** Аргументы удаления — тоже КОНСТАНТА. У бота нет своих зависимостей, поэтому npm заодно
+ *  чистит и зависимости GramJS (всё в node_modules ставилось только кнопкой «Установить»). */
+export const TTS_NPM_UNINSTALL_ARGS = Object.freeze([
+  'uninstall', 'telegram', '--no-save', '--no-package-lock', '--ignore-scripts',
+]);
+
 export const TTS_INSTALL_TIMEOUT_MS = 5 * 60_000;
 export const TTS_LOGIN_STEP_TIMEOUT_MS = 5 * 60_000; // сколько ждём код/пароль от панели
 export const TTS_QUEUE_MAX = 30;                      // больше — новые сообщения отбрасываются
@@ -473,9 +479,9 @@ export function pickTtsCacheEvictions(files, { maxFiles = TTS_CACHE_MAX_FILES, m
 // ---------------------------------------------------------------------------
 
 /** Команда установки GramJS: на Windows npm.cmd + shell:true (иначе Node не запустит .cmd). */
-export function npmInstallSpec(platform = process.platform) {
+export function npmInstallSpec(platform = process.platform, args = TTS_NPM_ARGS) {
   const win = platform === 'win32';
-  return { cmd: win ? 'npm.cmd' : 'npm', args: [...TTS_NPM_ARGS], shell: win };
+  return { cmd: win ? 'npm.cmd' : 'npm', args: [...args], shell: win };
 }
 
 /** Строка из вывода npm без личного: домашняя папка → ~, длинные токены → ***. */
@@ -696,6 +702,7 @@ export class TtsSilero {
       version,
       wantVersion: TTS_GRAMJS_VERSION,
       installing: this.install.running,
+      installKind: this.install.running ? (this.install.kind || 'install') : null,
       installError: this.install.lastError,
       sessionSaved: this.secrets.hasSession,
       connected: this.connected,
@@ -713,11 +720,34 @@ export class TtsSilero {
 
   /** npm install telegram@pin в корне бота. Одна установка за раз, таймаут 5 мин. */
   startInstall() {
-    if (this.install.running) return { ok: false, error: 'Установка уже идёт' };
-    const spec = npmInstallSpec();
+    return this._runNpm('install');
+  }
+
+  /**
+   * Удалить GramJS (npm uninstall в корне бота). Сначала отключаемся от Telegram.
+   * Сессия в data/tts-silero.json НЕ стирается — после повторной установки вход не нужен
+   * (стереть её — кнопка «Выйти из Telegram»).
+   */
+  async startUninstall() {
+    if (this.install.running) return { ok: false, error: 'npm уже работает — дождись окончания' };
+    if (!installedGramVersion(this.root)) return { ok: false, error: 'GramJS и так не установлен' };
+    this.install.running = true; // занять до отключения, чтобы не стартовала установка
+    try { await this.stop(); } catch {}
+    this.install.running = false;
+    return this._runNpm('uninstall');
+  }
+
+  /** Запуск npm (kind: install | uninstall). Одна операция за раз, таймаут 5 мин. */
+  _runNpm(kind) {
+    if (this.install.running) return { ok: false, error: kind === 'install' ? 'Установка уже идёт' : 'npm уже работает — дождись окончания' };
+    const uninstall = kind === 'uninstall';
+    const spec = npmInstallSpec(process.platform, uninstall ? TTS_NPM_UNINSTALL_ARGS : TTS_NPM_ARGS);
     this.install.running = true;
+    this.install.kind = kind;
     this.install.lastError = null;
-    this.log(`🗣 TTS: ставлю GramJS (telegram@${TTS_GRAMJS_VERSION}) — npm install, до 5 минут`, 'info');
+    this.log(uninstall
+      ? '🗣 TTS: удаляю GramJS — npm uninstall, до 5 минут'
+      : `🗣 TTS: ставлю GramJS (telegram@${TTS_GRAMJS_VERSION}) — npm install, до 5 минут`, 'info');
     let out = '';
     const grab = (b) => { out = (out + String(b)).slice(-4000); };
     let proc;
@@ -738,14 +768,18 @@ export class TtsSilero {
       this.install.running = false;
       this.install.proc = null;
       const version = installedGramVersion(this.root);
-      if (code === 0 && version) {
+      const ok = uninstall ? (code === 0 && !version) : (code === 0 && version);
+      if (ok) {
         this.install.lastOk = Date.now();
-        this.log(`🗣 TTS: GramJS установлен (telegram@${version})`, 'info');
-        this.apply();
+        if (uninstall) this.log('🗣 TTS: GramJS удалён', 'info');
+        else {
+          this.log(`🗣 TTS: GramJS установлен (telegram@${version})`, 'info');
+          this.apply();
+        }
       } else {
         const tail = sanitizeInstallOutput(errText || out);
         this.install.lastError = `npm завершился с кодом ${code ?? '—'}${tail ? `: ${tail.slice(-240)}` : ''}`;
-        this.log(`🗣 TTS: установка GramJS не удалась — ${this.install.lastError}`, 'error');
+        this.log(`🗣 TTS: ${uninstall ? 'удаление' : 'установка'} GramJS не удалась — ${this.install.lastError}`, 'error');
       }
     };
     const timer = setTimeout(() => {
