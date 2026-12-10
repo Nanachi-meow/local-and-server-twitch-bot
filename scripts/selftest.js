@@ -392,6 +392,17 @@ ok('доступ: после отката мод снова может', soModBa
 
 // ---------- 📰 «Что нового»: CHANGELOG.md → /api/changelog → окно в панели ----------
 {
+  // форматирование пунктов окна: функция из app.js целиком, на настоящем esc() панели
+  const appW = fs.readFileSync(new URL('../src/public/app.js', import.meta.url), 'utf8');
+  const grab = (name) => appW.slice(appW.indexOf(`function ${name}(`), appW.indexOf('\n}\n', appW.indexOf(`function ${name}(`)) + 2);
+  const wnItem = new Function(`${grab('esc')}\n${grab('wnItemHTML')}\nreturn wnItemHTML;`)();
+  ok('«Что нового»: **жирный** → <b>, `код` → <code>, звёздочек и HTML в тексте не остаётся',
+    wnItem('**Голос Silero** в `/mp3` <i>') === '<b>Голос Silero</b> в <code>/mp3</code> &lt;i&gt;');
+  const chW = fs.readFileSync(new URL('../CHANGELOG.md', import.meta.url), 'utf8');
+  ok('CHANGELOG: в пунктах нет разметки, которую окно не понимает (*курсив*, [ссылки](...))',
+    !/^- .*(?<!\*)\*[^*\s][^*]*\*(?!\*)/m.test(chW) && !/^- .*\]\(/m.test(chW));
+}
+{
   const { parseChangelog, loadChangelog } = await import('../src/bot/changelog.js');
   const parsed = parseChangelog([
     '# Шапка', 'текст шапки', '- не пункт версии',

@@ -10111,9 +10111,12 @@ function wnPickFresh(entries, current, seen) {
   return { fresh, older: upToCurrent.filter((e) => !fresh.includes(e)) };
 }
 
-/** Пункт: текст экранируется, `код` → <code>. */
+/** Пункт: текст экранируется, `код` → <code>, **жирный** → <b>. */
 function wnItemHTML(text) {
-  return esc(text).replace(/`([^`]+)`/g, '<code>$1</code>');
+  // `код` и **жирный** — то, что реально встречается в CHANGELOG.md; остальное — как есть (экранировано)
+  return esc(text)
+    .replace(/`([^`]+)`/g, '<code>$1</code>')
+    .replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>');
 }
 
 function wnEntryHTML(e, fresh) {
