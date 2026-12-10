@@ -9887,7 +9887,6 @@ async function wnOpen({ auto = false } = {}) {
   if (auto && !fresh.length) { wnMarkSeen(); return; } // про эту версию нечего сказать — молча
   if (!auto && !fresh.length && older.length) { fresh = [older[0]]; older = older.slice(1); }
   $('#wn-title').textContent = auto ? `📰 Что нового в v${current}` : '📰 Список изменений';
-  $('#wn-hint').textContent = auto ? 'Это окно появляется один раз после обновления. Полный список — клик по версии в шапке.' : '';
   $('#wn-body').innerHTML = fresh.map((e) => wnEntryHTML(e, true)).join('')
     + (older.length ? `<details class="wn-history"><summary>История версий (${older.length})</summary>
         <div class="wn-list">${older.map((e) => wnEntryHTML(e, false)).join('')}</div></details>` : '')
