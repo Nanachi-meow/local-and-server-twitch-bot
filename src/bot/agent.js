@@ -1145,6 +1145,22 @@ const cut = (s, n) => String(s ?? '').slice(0, n);
  *         commands, processor, donaTimer, quotes, logs, settings, state, persist }
  * persist() — сейв настроек на диск (после прямых мутаций, как делает панель).
  */
+/** Для сравнения названий категорий: регистр, пунктуация и пробелы не важны. */
+export const normCategory = (x) => String(x ?? '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+
+/**
+ * Выбор категории из результатов /search/categories: совпадение без учёта регистра/знаков
+ * → берём; единственный результат → берём; иначе — до 5 вариантов на выбор модели.
+ */
+export function pickCategory(query, results) {
+  const list = (Array.isArray(results) ? results : []).filter((g) => g?.id && g?.name);
+  const q = normCategory(query);
+  const same = list.find((g) => normCategory(g.name) === q);
+  if (same) return { game: same, options: [] };
+  if (list.length === 1) return { game: list[0], options: [] };
+  return { game: null, options: list.slice(0, 5) };
+}
+
 export function buildAgentTools(deps = {}) {
   const d = deps;
 
@@ -1249,12 +1265,17 @@ export function buildAgentTools(deps = {}) {
     // ═══ Twitch: стрим ═══
     {
       name: 'set_category',
-      description: 'Сменить категорию (игру) канала Twitch на точное название. Требуется «Вход как стример».',
+      description: 'Сменить категорию (игру) канала Twitch. Передай ОФИЦИАЛЬНОЕ английское название категории, как на Twitch: '
+        + 'сокращения, сленг и русскую транслитерацию переведи сам (валорант → VALORANT, пабг → PUBG: BATTLEGROUNDS, раст → Rust, '
+        + 'ззз / зенлес → Zenless Zone Zero, хант → Hunt: Showdown 1896, колда модерн варфейр → Call of Duty: Modern Warfare III, '
+        + 'кс → Counter-Strike, просто общение → Just Chatting). Если точного совпадения нет, инструмент ищет по словам; '
+        + 'при нескольких похожих вернёт варианты — выбери подходящий (или уточни у пользователя) и вызови снова с точным названием. '
+        + 'Требуется «Вход как стример».',
       danger: 'moderate',
       roleGate: 'channel', // меняет канал: в чате — только стример/моды (или viewerChannelTools)
       inputSchema: {
         type: 'object',
-        properties: { name: { type: 'string', description: 'точное название категории, например «VALORANT»' } },
+        properties: { name: { type: 'string', description: 'официальное название категории на Twitch, например «VALORANT», «Zenless Zone Zero»' } },
         required: ['name'],
       },
       async handler(args, ctx) {
@@ -1266,8 +1287,19 @@ export function buildAgentTools(deps = {}) {
         const old = await channelInfo(broadcasterId);
         const r = await botCall('GET', '/games', { query: { name: name.slice(0, 100) } });
         if (r.error) return { ok: false, text: `Twitch не отдал список категорий: ${r.error}` };
-        const game = r.json?.data?.[0] ?? null;
-        if (!game?.id) return { ok: false, text: `категория «${cut(name, 80)}» на Twitch не найдена` };
+        let game = r.json?.data?.[0] ?? null;
+        if (!game?.id) {
+          // точного названия нет — поиск категорий Twitch по словам
+          const s = await botCall('GET', '/search/categories', { query: { query: name.slice(0, 100), first: '10' } });
+          if (s.error) return { ok: false, text: `категория «${cut(name, 80)}» не найдена, поиск Twitch не ответил: ${s.error}` };
+          const pick = pickCategory(name, s.json?.data ?? []);
+          if (pick.game) game = pick.game;
+          else if (pick.options.length) {
+            return { ok: false, text: `точной категории «${cut(name, 80)}» нет, похожие: ${pick.options.map((g) => `«${g.name}»`).join(', ')} — вызови set_category снова с точным названием одной из них` };
+          } else {
+            return { ok: false, text: `категория «${cut(name, 80)}» на Twitch не найдена — попробуй официальное английское название` };
+          }
+        }
         const patch = await bcCall('PATCH', '/channels', {
           query: { broadcaster_id: broadcasterId },
           body: { game_id: String(game.id) },

@@ -5320,7 +5320,7 @@ ok('obs: ошибка переключения подсказывает дост
 // ---------- 🤖 ИИ-агент чата + MCP (этап 1: гейты, провайдер, реестр; БЕЗ сети) ----------
 {
   const {
-    ChatAgent, AgentJournal, buildAgentTools,
+    ChatAgent, AgentJournal, buildAgentTools, pickCategory,
     AGENT_PROVIDERS, AGENT_JOURNAL_MAX, AGENT_MAX_TOOL_LOOPS,
     AGENT_MAX_CALLS_PER_REPLY, AGENT_MAX_DANGEROUS,
     parseTriggerWords, parseAgentTrigger, agentUserAllowed,
@@ -5646,6 +5646,40 @@ ok('obs: ошибка переключения подсказывает дост
     && rCat.undo.possible === true && rCat.undo.type === 'category'
     && rCat.undo.data.oldGameId === '51812' && rCat.undo.data.oldGameName === 'Just Chatting');
 
+  // нечёткий поиск категории: точного нет → /search/categories
+  {
+    const searchQ = [];
+    const fzHelix = {
+      async call(method, p, opts = {}) {
+        if (method === 'GET' && p === '/games') return { data: [] }; // точного нет
+        if (method === 'GET' && p === '/search/categories') {
+          searchQ.push(opts.query.query);
+          if (opts.query.query === 'hunt showdown 1896') return { data: [{ id: '1', name: 'Hunt: Showdown 1896' }, { id: '2', name: 'Hunt: Showdown' }] };
+          if (opts.query.query === 'Modern Warfare') return { data: [{ id: '3', name: 'Call of Duty: Modern Warfare' }, { id: '4', name: 'Call of Duty: Modern Warfare II' }, { id: '5', name: 'Call of Duty: Modern Warfare III' }] };
+          if (opts.query.query === 'zenless') return { data: [{ id: '6', name: 'Zenless Zone Zero' }] };
+          return { data: [] };
+        }
+        throw new Error(`неожида${'емый'} путь: ${method} ${p}`);
+      },
+    };
+    const fzMcp = new McpServer({ settings: catSettings, journal: new AgentJournal({ file: path.join(process.env.BOT_DATA_DIR, 'agent-journal-fz.json') }), getContext: () => ({ broadcasterId: '100', channel: 'mychannel' }) })
+      .registerAll(buildAgentTools({ ...catDeps, helix: fzHelix }));
+    const call = (name) => fzMcp.callTool({ name: 'set_category', args: { name }, via: 'chat', user: 'modguy', ctx: { broadcasterId: '100', role: 'mod' } });
+    const before = patchCalls.length;
+    const r1 = await call('hunt showdown 1896');
+    ok('агент: категория — нет точной, поиск: совпадение без регистра/знаков берётся', r1.ok === true && patchCalls.at(-1).body.game_id === '1' && searchQ.includes('hunt showdown 1896'));
+    const r2 = await call('zenless');
+    ok('агент: категория — единственный результат поиска берётся', r2.ok === true && patchCalls.at(-1).body.game_id === '6');
+    const n = patchCalls.length;
+    const r3 = await call('Modern Warfare');
+    ok('агент: категория — несколько похожих: НЕ меняем, отдаём варианты модели', r3.ok === false && patchCalls.length === n && /Modern Warfare III/.test(r3.text) && /вызови set_category снова/.test(r3.text));
+    const r4 = await call('ыыыы');
+    ok('агент: категория — ничего не нашлось: честный отказ', r4.ok === false && /не найдена/.test(r4.text) && patchCalls.length === n && patchCalls.length - before === 2);
+    ok('агент: pickCategory — пустой/кривой ввод безопасен', pickCategory('x', null).game === null && pickCategory('x', [{ id: '', name: 'X' }]).options.length === 0);
+    const desc = buildAgentTools(catDeps).find((t) => t.name === 'set_category').description;
+    ok('агент: set_category учит модель переводить сленг в официальные названия', /валорант → VALORANT/.test(desc) && /Zenless Zone Zero/.test(desc) && /пабг/.test(desc));
+  }
+
   const noBcMcp = new McpServer({ settings: catSettings, journal: new AgentJournal({ file: path.join(process.env.BOT_DATA_DIR, 'agent-journal-nobc.json') }), getContext: () => ({}) })
     .registerAll(buildAgentTools({
       helix: catHelix, helixBc: null, broadcasterAuth: { tokens: null },
@@ -5653,9 +5687,10 @@ ok('obs: ошибка переключения подсказывает дост
       channels: { list: () => [{ id: '100', login: 'mychannel' }], loginOf: () => 'mychannel' },
       settings: {},
     }));
+  const patchBeforeNoBc = patchCalls.length;
   const rNoBc = await noBcMcp.callTool({ name: 'set_category', args: { name: 'Tricky Towers' }, via: 'chat', user: 'modguy', ctx: { broadcasterId: '100', role: 'mod' } });
   ok('агент: set_category без «Входа как стример» — отказ текстом, категория НЕ менялась',
-    rNoBc.ok === false && /Вход как стример/.test(rNoBc.text) && patchCalls.length === 1);
+    rNoBc.ok === false && /Вход как стример/.test(rNoBc.text) && patchCalls.length === patchBeforeNoBc);
 
   const rClip = await catMcp.callTool({ name: 'create_clip', args: {}, via: 'chat', user: 'modguy', ctx: { broadcasterId: '100', role: 'mod' } });
   ok('агент: клип — POST /clips broadcaster-клиентом (clips:edit)',
