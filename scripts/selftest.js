@@ -1414,6 +1414,15 @@ const fakeHelixApi = {
 const fakeBcHelix = {
   call: async (method, p, opts = {}) => {
     helixApiCalls.push({ method, path: `bc:${p}`, query: opts?.query });
+    // VIP-список/снятие VIP — только токеном стримера (владелец канала 200)
+    if (method === 'GET' && p === '/users' && !opts?.query?.login) return { data: [{ id: '200', login: 'beta' }] };
+    if (method === 'GET' && p === '/channels/vips') {
+      return { data: [
+        { user_id: '55', user_login: 'sleepy', user_name: 'Sleepy' },
+        { user_id: '66', user_login: 'active', user_name: 'Active' },
+      ] };
+    }
+    if (method === 'DELETE' && p === '/channels/vips') return { data: [] };
     return { via: 'broadcaster' };
   },
 };
@@ -1512,8 +1521,9 @@ ovBus.clients.clear();
 const ovVip = [];
 ovBus.clients.add({ write: (s) => ovVip.push(String(s)) });
 await mm2._fire('tick', { now: Date.now() });
-ok('vip-activity: снимает VIP у неактивного',
-  helixApiCalls.some((c) => c.method === 'DELETE' && c.path === '/channels/vips' && c.query?.user_id === '55'));
+ok('vip-activity: снимает VIP у неактивного — токеном СТРИМЕРА (Twitch не даёт менять VIP токеном бота)',
+  helixApiCalls.some((c) => c.method === 'DELETE' && c.path === 'bc:/channels/vips' && c.query?.user_id === '55' && c.query?.broadcaster_id === '200')
+  && !helixApiCalls.some((c) => c.path === '/channels/vips'));
 ok('vip-activity: активного не трогает', !helixApiCalls.some((c) => c.method === 'DELETE' && c.query?.user_id === '66'));
 ok('модули: overlay.push кидает алерт из модуля в шину', ovVip.some((s) => s.includes('"kind":"meme"') && s.includes('потерял VIP')));
 ovBus.clients.clear();
@@ -8472,7 +8482,8 @@ ${fence}`;
   }
   ok('скоупы стримера: clips:edit (не «clip:edit») и channel:manage:clips для клипов из записи',
     BROADCASTER_SCOPES.includes('clips:edit') && BROADCASTER_SCOPES.includes('channel:manage:clips')
-    && !BROADCASTER_SCOPES.includes('clip:edit'));
+    && !BROADCASTER_SCOPES.includes('clip:edit')
+    && BROADCASTER_SCOPES.includes('channel:read:vips') && BROADCASTER_SCOPES.includes('channel:manage:vips'));
 }
 
 // ---- selfcheck watchdog-а (№8): лёгкий — читаем свой исходник, 20 минут не ждём ----

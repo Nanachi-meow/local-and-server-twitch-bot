@@ -40,18 +40,21 @@
  *    Примеры:
  *    const user = await api.helix.get('/users', {login: 'ник'})                    // найти юзера
  *    const stream = await api.helix.get('/streams', {user_login: 'канал'})        // инфо о стриме
- *    const vips = await api.helix.get('/channels/vips', {broadcaster_id: id})      // список VIP
+ *    const vips = await api.broadcaster.helix.get('/channels/vips', {broadcaster_id: id}) // список VIP (токен стримера)
  *    const mods = await api.helix.get('/moderation/moderators', {broadcaster_id: id}) // список модов
- *    const chatters = await api.helix.get('/chat/chatters', {broadcaster_id: id, first: 100}) // кто в чате
+ *    const fol = await api.helix.get('/channels/followers', {broadcaster_id: id, first: 1}) // fol.total — число фоловеров
+ *    const botId = (await api.helix.get('/users', {})).data[0].id                  // id самого бота
  *
- * 🔹 api.helix.post(path, body)
- *    Создать что-то новое (таймауты, шёпоты, объявления)
- *    await api.helix.post('/moderation/bans', {data: [{user_id: uid, reason: 'спам', duration: 600}]}) // таймаут 10 мин
+ * 🔹 api.helix.post(path, body, query)
+ *    Создать что-то новое (таймауты, шёпоты, объявления); query — параметры в адресе
+ *    await api.helix.post('/moderation/bans', {data: {user_id: uid, reason: 'спам', duration: 600}},
+ *      {broadcaster_id: id, moderator_id: botId}) // таймаут 10 мин (бот — модератор)
  *
  * 🔹 api.helix.del(path, query)
  *    Удалить/снять что-то
- *    await api.helix.del('/channels/vips', {broadcaster_id: id, user_id: uid}) // снять VIP
- *    await api.helix.del('/moderation/bans', {broadcaster_id: id, user_id: uid}) // разбан
+ *    await api.helix.del('/moderation/bans', {broadcaster_id: id, moderator_id: botId, user_id: uid}) // разбан
+ *    // снять VIP Twitch разрешает только токеном стримера:
+ *    await api.broadcaster.helix.del('/channels/vips', {broadcaster_id: id, user_id: uid})
  *
  * 🔹 api.broadcaster.helix.get/post/del(...)
  *    Те же методы, но с токеном СТРИМЕРА («Вход как стример» в панели —
@@ -212,38 +215,46 @@ export default {
       const days = Number(api.settings.inactiveDays) || 7; // порог неактивности
       const cutoff = Date.now() - days * 86_400_000; // всё, что раньше = неактивен
 
-      // api.channels() — все каналы, где бот работает: [{id, login, displayName}]
-      for (const ch of api.channels()) {
-        try {
-          // прямой Helix-запрос: GET /channels/vips (нужны скоупы channel:*:vips
-          // и повторный вход бота, если токен старый)
-          const vips = await api.helix.get('/channels/vips', { broadcaster_id: ch.id, first: 100 });
-          for (const v of vips?.data ?? []) {
-            // когда этот VIP последний раз писал в чат? (0 = никогда)
-            const last = api.store.get(`last:${v.user_id}`, 0);
-            if (last < cutoff) {
-              const name = v.user_name || v.user_login;
-              if (api.settings.dryRun) {
-                // сухой режим: ничего не делаем, только предупреждаем в лог панели
-                api.log(`⚠️ ${name} неактивен ${days}+ дней (dryRun — не снимаю)`);
-              } else {
-                // боевой режим: снимаем VIP + алерт в оверлей + отметка в лог
-                await api.helix.del('/channels/vips', { broadcaster_id: ch.id, user_id: v.user_id });
-                api.overlay.push({ kind: 'meme', text: `💔 ${name} потерял VIP: неактивен ${days}+ дней` });
-                api.log(`VIP снят: ${name}`);
-              }
+      // VIP-списки Twitch отдаёт и меняет ТОЛЬКО токеном стримера (broadcaster_id = владелец токена),
+      // поэтому работаем через «Вход как стример» и только на его канале
+      const me = await api.broadcaster.helix.get('/users', {});
+      if (me?.error || !me?.data?.[0]?.id) {
+        if (!_scopeWarned) {
+          _scopeWarned = true;
+          api.log('VIP-проверка ждёт «Вход как стример» в панели (Twitch даёт VIP-список только владельцу канала).');
+        }
+        return;
+      }
+      const ch = api.channels().find((c) => String(c.id) === String(me.data[0].id));
+      if (!ch) return; // бот не сидит на канале стримера
+      try {
+        const vips = await api.broadcaster.helix.get('/channels/vips', { broadcaster_id: ch.id, first: 100 });
+        if (vips?.error) throw new Error(vips.error);
+        for (const v of vips?.data ?? []) {
+          // когда этот VIP последний раз писал в чат? (0 = никогда)
+          const last = api.store.get(`last:${v.user_id}`, 0);
+          if (last < cutoff) {
+            const name = v.user_name || v.user_login;
+            if (api.settings.dryRun) {
+              // сухой режим: ничего не делаем, только предупреждаем в лог панели
+              api.log(`⚠️ ${name} неактивен ${days}+ дней (dryRun — не снимаю)`);
+            } else {
+              // боевой режим: снимаем VIP + алерт в оверлей + отметка в лог
+              await api.broadcaster.helix.del('/channels/vips', { broadcaster_id: ch.id, user_id: v.user_id });
+              api.overlay.push({ kind: 'meme', text: `💔 ${name} потерял VIP: неактивен ${days}+ дней` });
+              api.log(`VIP снят: ${name}`);
             }
           }
-        } catch (e) {
-          // scope-ошибку спамим только ОДИН раз (нет перевхода — нет скоупа, и это ок)
-          if (String(e.message).includes('scope')) {
-            if (!_scopeWarned) {
-              _scopeWarned = true;
-              api.log('VIP-проверка пока недоступна (нет скоупа vips). Когда-нибудь перезайдёшь ботом — заработает само.');
-            }
-          } else {
-            api.log(`vip-activity: ${e.message}`);
+        }
+      } catch (e) {
+        // scope-ошибку пишем только ОДИН раз: нужен повторный «Вход как стример»
+        if (/scope|401|403/i.test(String(e.message))) {
+          if (!_scopeWarned) {
+            _scopeWarned = true;
+            api.log('VIP-проверка: нет прав на VIP — перезайди «как стример» в панели (скоупы channel:read:vips, channel:manage:vips).');
           }
+        } else {
+          api.log(`vip-activity: ${e.message}`);
         }
       }
     },

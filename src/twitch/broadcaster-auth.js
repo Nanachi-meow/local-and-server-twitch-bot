@@ -21,6 +21,8 @@ export const BROADCASTER_SCOPES = [
   'clips:edit',
   'channel:manage:clips', // клип из записи (POST /videos/clips) — модуль 🎬 clip
   'channel:manage:broadcast',
+  'channel:read:vips', // модуль vip-activity: список VIP (только токеном стримера)
+  'channel:manage:vips', // модуль vip-activity: снятие VIP
 ];
 
 const ID_URL = 'https://id.twitch.tv';
