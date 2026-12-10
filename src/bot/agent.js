@@ -50,6 +50,16 @@ export const AGENT_DEFAULTS = Object.freeze({
   requestBudget: 0,      // суммарный бюджет на одно обращение (все круги tool_calls); 0 = авто: 6 × maxTokens
   dailyTokenCap: 200000, // потолок токенов за сутки (агент + генератор модулей); 0 = без потолка
   customPrompt: '',      // доп. инструкции стримера (характер, правила канала) — в системный промпт ПОСЛЕ правил безопасности
+  // свои названия категорий: стартовый набор — настоящий текст (правится/стирается в панели)
+  categoryAliases: [
+    'Rust = раст, растик',
+    'Zenless Zone Zero = ззз, зенлес, зензон',
+    'Hunt: Showdown 1896 = хант, хантик',
+    'Call of Duty: Modern Warfare III = колда, мв3',
+    'VALORANT = валорант, валик',
+    'PUBG: BATTLEGROUNDS = пабг, пубг',
+    'Just Chatting = общение, болталка',
+  ].join('\n'),
   viewerChannelTools: false, // зрителям (не модам) — инструменты, меняющие канал (название/OBS/музыка…); выкл = только стример и моды
   tokensTotal: 0,        // счётчик токенов за всё время
   tokensStream: 0,       // счётчик токенов текущего эфира (сброс на stream.online)

@@ -1110,9 +1110,11 @@
           <p class="hint" style="color:var(--warn)">⚠️ ИИ может ошибиться с ником или поводом. Просить модерацию могут только стример и модераторы; бан навсегда ждёт «агент да» от стримера или ДРУГОГО модератора. ВЫКЛ = агент этих инструментов не видит.</p>
           <label class="hint">📝 доп. инструкции для ИИ (характер, правила канала; до 1000 символов) — дописываются в системный промпт ПОСЛЕ встроенных правил безопасности и ограничений, обойти их нельзя
             <textarea id="agent-custom-prompt" maxlength="1000" rows="3" class="wide" placeholder="например: ты — котик-ассистент канала, отвечаешь с «ня»; не спойлери сюжет игры"></textarea>
+            <span class="hint agent-autosave" data-for="agent-custom-prompt"></span>
           </label>
           <label class="hint">🎮 свои названия категорий — по строке: <b>официальное название на Twitch = как говорят в чате</b>, через запятую. ИИ сопоставляет по смыслу и опечаткам («смени на растик» → Rust), бот подстрахует точные совпадения сам
-            <textarea id="agent-category-aliases" maxlength="4000" rows="4" class="wide" spellcheck="false" placeholder="Rust = раст, растик&#10;Zenless Zone Zero = ззз, зенлес, зензон&#10;Hunt: Showdown 1896 = хант, хантик&#10;Call of Duty: Modern Warfare III = колда, мв3"></textarea>
+            <textarea id="agent-category-aliases" maxlength="4000" rows="5" class="wide" spellcheck="false" placeholder="Rust = раст, растик"></textarea>
+            <span class="hint agent-autosave" data-for="agent-category-aliases"></span>
           </label>
           <label><input type="checkbox" id="agent-viewer-channel" /> зрителям из круга можно менять канал <span class="hint">— название, категория, анонсы, шатауты, OBS, музыка, таймер донатона, команды; ВЫКЛ (по умолчанию) = только стример и моды</span></label>
           <div class="rp-row">

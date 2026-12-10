@@ -6978,6 +6978,34 @@ const AGENT_PROVIDER_KEYS = Object.keys(AGENT_PROVIDERS_PANEL);
 
 let agentHydrated = false; // форма заполнена с сервера — сейвить пустую нельзя (как vodHydrated)
 
+
+// ✍ автосохранение текстовых полей агента: пауза в печати 0.8 с → PUT только этого поля
+const AGENT_AUTOSAVE = { 'agent-custom-prompt': 'customPrompt', 'agent-category-aliases': 'categoryAliases' };
+for (const [id, field] of Object.entries(AGENT_AUTOSAVE)) {
+  const el = document.getElementById(id);
+  const msg = document.querySelector(`.agent-autosave[data-for="${id}"]`);
+  if (!el) continue;
+  let t = null;
+  let seq = 0;
+  const save = async () => {
+    if (!agentHydrated) return; // форма ещё не заполнена с сервера — не затираем сохранённое пустым
+    const my = ++seq;
+    if (msg) msg.textContent = '💾 сохраняю…';
+    try {
+      await putSettings({ agent: { [field]: el.value } });
+      if (my === seq && msg) msg.textContent = '✓ сохранено';
+    } catch (e) {
+      if (my === seq && msg) msg.textContent = `⚠ не сохранилось: ${e.message}`;
+    }
+  };
+  el.addEventListener('input', () => {
+    clearTimeout(t);
+    if (msg) msg.textContent = '…';
+    t = setTimeout(save, 800);
+  });
+  el.addEventListener('blur', () => { if (t) { clearTimeout(t); t = null; save(); } });
+}
+
 /** Гидрация полей с фокус-гардами: активное поле юзера не трогаем. */
 async function loadAgentSettings() {
   const a = (await api('/api/settings')).agent ?? {};

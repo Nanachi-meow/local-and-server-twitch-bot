@@ -5696,6 +5696,12 @@ ok('obs: ошибка переключения подсказывает дост
     const htmlAl = fs.readFileSync(new URL('../src/public/index.html', import.meta.url), 'utf8');
     const appAl = fs.readFileSync(new URL('../src/public/app.js', import.meta.url), 'utf8');
     ok('панель агента: поле своих названий категорий читается и сохраняется', htmlAl.includes('id="agent-category-aliases"') && appAl.includes("categoryAliases: $('#agent-category-aliases').value"));
+    const { AGENT_DEFAULTS: ADal } = await import('../src/bot/agent.js');
+    ok('агент: свои названия категорий из коробки — настоящий текст (не подсказка), разбирается; промпт — пустой',
+      parseCategoryAliases(ADal.categoryAliases).some((e) => e.name === 'Rust') && ADal.customPrompt === '' && /placeholder="например: ты — котик/.test(htmlAl));
+    ok('панель агента: доп. инструкции и свои названия сохраняются сами (пауза 0.8 с / уход с поля, только после гидрации)',
+      appAl.includes("'agent-custom-prompt': 'customPrompt', 'agent-category-aliases': 'categoryAliases'") && appAl.includes('if (!agentHydrated) return;')
+      && htmlAl.includes('data-for="agent-custom-prompt"') && htmlAl.includes('data-for="agent-category-aliases"'));
     const desc = buildAgentTools(catDeps).find((t) => t.name === 'set_category').description;
     ok('агент: set_category учит модель переводить сленг в официальные названия', /валорант → VALORANT/.test(desc) && /Zenless Zone Zero/.test(desc) && /пабг/.test(desc));
   }
