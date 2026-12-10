@@ -7005,6 +7005,7 @@ async function loadAgentSettings() {
   hydrate('#agent-daily-cap', Number(a.dailyTokenCap ?? 200000) || 0);
   hydrateChk('#agent-viewer-channel', a.viewerChannelTools === true);
   hydrate('#agent-custom-prompt', a.customPrompt ?? '');
+  hydrate('#agent-category-aliases', a.categoryAliases ?? '');
   hydrate('#agent-mcp-token', a.mcpToken ?? '');
   // MCP-тумблер: явный выбор, иначе как раньше — включён, если токен есть
   hydrateChk('#agent-mcp-enabled', typeof a.mcpEnabled === 'boolean' ? a.mcpEnabled && Boolean(a.mcpToken) : Boolean(a.mcpToken));
@@ -7084,6 +7085,7 @@ $('#agent-save').addEventListener('click', async () => {
       dailyTokenCap: Math.max(0, Number($('#agent-daily-cap').value) || 0),
       viewerChannelTools: $('#agent-viewer-channel').checked,
       customPrompt: $('#agent-custom-prompt').value,
+      categoryAliases: $('#agent-category-aliases').value,
     },
   };
   const key = $('#agent-api-key').value.trim();

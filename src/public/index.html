@@ -1111,6 +1111,9 @@
           <label class="hint">📝 доп. инструкции для ИИ (характер, правила канала; до 1000 символов) — дописываются в системный промпт ПОСЛЕ встроенных правил безопасности и ограничений, обойти их нельзя
             <textarea id="agent-custom-prompt" maxlength="1000" rows="3" class="wide" placeholder="например: ты — котик-ассистент канала, отвечаешь с «ня»; не спойлери сюжет игры"></textarea>
           </label>
+          <label class="hint">🎮 свои названия категорий — по строке: <b>официальное название на Twitch = как говорят в чате</b>, через запятую. ИИ сопоставляет по смыслу и опечаткам («смени на растик» → Rust), бот подстрахует точные совпадения сам
+            <textarea id="agent-category-aliases" maxlength="4000" rows="4" class="wide" spellcheck="false" placeholder="Rust = раст, растик&#10;Zenless Zone Zero = ззз, зенлес, зензон&#10;Hunt: Showdown 1896 = хант, хантик&#10;Call of Duty: Modern Warfare III = колда, мв3"></textarea>
+          </label>
           <label><input type="checkbox" id="agent-viewer-channel" /> зрителям из круга можно менять канал <span class="hint">— название, категория, анонсы, шатауты, OBS, музыка, таймер донатона, команды; ВЫКЛ (по умолчанию) = только стример и моды</span></label>
           <div class="rp-row">
             <label class="hint">кулдаун, сек (между обращениями к ИИ) <input type="number" id="agent-cooldown" min="0" max="3600" style="width:90px" /></label>

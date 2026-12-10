@@ -647,6 +647,11 @@ export function mergeAgent(cur, a) {
   if (a.customPrompt !== undefined) cur.customPrompt = String(a.customPrompt ?? '').replace(/\s+/g, ' ').trim().slice(0, 1000);
   // MCP-вход для внешних клиентов: явный тумблер панели (не задан = как раньше, по токену)
   if (a.mcpEnabled !== undefined) cur.mcpEnabled = Boolean(a.mcpEnabled);
+  // свои названия категорий: «Rust = раст, растик» по строке (≤60 строк, ≤4000 символов)
+  if (a.categoryAliases !== undefined) {
+    cur.categoryAliases = String(a.categoryAliases ?? '').replace(/\r/g, '').split('\n')
+      .map((l) => l.trim()).filter(Boolean).slice(0, 60).join('\n').slice(0, 4000);
+  }
 }
 
 /** 🧬 Генератор модулей (settings.agent.moduleWriter): свой провайдер НЕ обязателен —

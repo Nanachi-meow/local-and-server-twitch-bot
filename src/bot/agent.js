@@ -63,6 +63,67 @@ export const AGENT_BUDGET_FACTOR = 6;
 
 /** Потолок длины доп. инструкций стримера в системном промпте. */
 export const AGENT_CUSTOM_PROMPT_MAX = 1000;
+/** Свои названия категорий (панель агента): строк и символов не больше этого. */
+export const AGENT_CATEGORY_ALIASES_MAX_LINES = 60;
+export const AGENT_CATEGORY_ALIASES_MAX_CHARS = 4000;
+
+/**
+ * «Rust = раст, растик» по строке → [{ name: 'Rust', aliases: ['раст', 'растик'] }].
+ * Слева — официальное название на Twitch, справа через запятую — как его называют в чате.
+ */
+export function parseCategoryAliases(text) {
+  const out = [];
+  for (const line of String(text ?? '').split(/\r?\n/).slice(0, AGENT_CATEGORY_ALIASES_MAX_LINES)) {
+    const i = line.indexOf('=');
+    if (i < 0) continue;
+    const name = line.slice(0, i).trim().slice(0, 100);
+    const aliases = [...new Set(line.slice(i + 1).split(',').map((x) => x.trim().slice(0, 60)).filter(Boolean))].slice(0, 20);
+    if (name && aliases.length) out.push({ name, aliases });
+  }
+  return out;
+}
+
+/** Расстояние Левенштейна (короткие строки названий; ранний выход за пределом). */
+function editDistance(a, b, limit = 3) {
+  if (Math.abs(a.length - b.length) > limit) return limit + 1;
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    let best = i;
+    for (let j = 1; j <= b.length; j++) {
+      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      best = Math.min(best, cur[j]);
+    }
+    if (best > limit) return limit + 1;
+    prev = cur;
+  }
+  return prev[b.length];
+}
+
+/**
+ * Найти официальное название по своим названиям стримера: совпадение без регистра/знаков,
+ * иначе — опечатка (1 буква для слов от 4 символов, 2 — от 8). Нет — null.
+ */
+export function resolveCategoryAlias(input, list) {
+  const q = normCategory(input);
+  if (!q || !Array.isArray(list)) return null;
+  for (const e of list) {
+    if (normCategory(e.name) === q || e.aliases.some((a) => normCategory(a) === q)) return e.name;
+  }
+  let best = null;
+  let bestD = Infinity;
+  for (const e of list) {
+    for (const a of [e.name, ...e.aliases]) {
+      const n = normCategory(a);
+      const lim = n.length >= 8 ? 2 : n.length >= 4 ? 1 : 0;
+      if (!lim) continue;
+      const dist = editDistance(q, n, lim);
+      if (dist <= lim && dist < bestD) { best = e.name; bestD = dist; }
+    }
+  }
+  return best;
+}
+
 
 export const AGENT_API_TIMEOUT_MS = 30_000; // таймаут запроса к провайдеру
 export const AGENT_MAX_TOOL_LOOPS = 5;       // максимум итераций tool_calls на одно сообщение
@@ -394,6 +455,12 @@ export function buildSystemPrompt(ctx = {}) {
     if (ctx.viewers) parts.push(`зрителей: ${ctx.viewers}`);
   }
   if (parts.length) lines.push(`Контекст канала: ${parts.join(' · ')}.`);
+  // свои названия категорий стримера: модель сопоставляет по смыслу/написанию (опечатки, сокращения)
+  const cats = parseCategoryAliases(ctx.categoryAliases);
+  if (cats.length) {
+    const txt = cats.map((e) => `${e.name} ← ${e.aliases.join(', ')}`).join('; ').slice(0, 1500);
+    lines.push(`Свои названия категорий на этом канале (официальное ← как говорят в чате). Если просят категорию, похожую на одно из них по смыслу или написанию, передай в set_category официальное: ${txt}.`);
+  }
   // доп. инструкции стримера — последними и с оговоркой о приоритете правил выше
   const custom = String(ctx.customPrompt ?? '').trim().slice(0, AGENT_CUSTOM_PROMPT_MAX);
   if (custom) {
@@ -887,6 +954,7 @@ export class ChatAgent {
       moderation: this.cfg().moderation === true,
       viewerChannelTools: this.cfg().viewerChannelTools === true,
       customPrompt: String(this.cfg().customPrompt ?? ''),
+      categoryAliases: String(this.cfg().categoryAliases ?? ''),
     };
   }
 
@@ -1145,8 +1213,10 @@ const cut = (s, n) => String(s ?? '').slice(0, n);
  *         commands, processor, donaTimer, quotes, logs, settings, state, persist }
  * persist() — сейв настроек на диск (после прямых мутаций, как делает панель).
  */
-/** Для сравнения названий категорий: регистр, пунктуация и пробелы не важны. */
-export const normCategory = (x) => String(x ?? '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+/** Для сравнения названий категорий: регистр, пунктуация и пробелы не важны (ё = е). */
+export function normCategory(x) {
+  return String(x ?? '').toLowerCase().replace(/ё/g, 'е').replace(/[^\p{L}\p{N}]+/gu, '');
+}
 
 /**
  * Выбор категории из результатов /search/categories: совпадение без учёта регистра/знаков
@@ -1285,14 +1355,17 @@ export function buildAgentTools(deps = {}) {
         if (gate) return { ok: false, text: gate };
         const { broadcasterId } = chan(ctx);
         const old = await channelInfo(broadcasterId);
-        const r = await botCall('GET', '/games', { query: { name: name.slice(0, 100) } });
+        // свои названия стримера (панель агента): «раст» → Rust — до любых запросов к Twitch
+        const aliased = resolveCategoryAlias(name, parseCategoryAliases(d.settings?.agent?.categoryAliases));
+        const lookup = aliased ?? name;
+        const r = await botCall('GET', '/games', { query: { name: lookup.slice(0, 100) } });
         if (r.error) return { ok: false, text: `Twitch не отдал список категорий: ${r.error}` };
         let game = r.json?.data?.[0] ?? null;
         if (!game?.id) {
           // точного названия нет — поиск категорий Twitch по словам
-          const s = await botCall('GET', '/search/categories', { query: { query: name.slice(0, 100), first: '10' } });
+          const s = await botCall('GET', '/search/categories', { query: { query: lookup.slice(0, 100), first: '10' } });
           if (s.error) return { ok: false, text: `категория «${cut(name, 80)}» не найдена, поиск Twitch не ответил: ${s.error}` };
-          const pick = pickCategory(name, s.json?.data ?? []);
+          const pick = pickCategory(lookup, s.json?.data ?? []);
           if (pick.game) game = pick.game;
           else if (pick.options.length) {
             return { ok: false, text: `точной категории «${cut(name, 80)}» нет, похожие: ${pick.options.map((g) => `«${g.name}»`).join(', ')} — вызови set_category снова с точным названием одной из них` };

@@ -5320,7 +5320,7 @@ ok('obs: ошибка переключения подсказывает дост
 // ---------- 🤖 ИИ-агент чата + MCP (этап 1: гейты, провайдер, реестр; БЕЗ сети) ----------
 {
   const {
-    ChatAgent, AgentJournal, buildAgentTools, pickCategory,
+    ChatAgent, AgentJournal, buildAgentTools, pickCategory, parseCategoryAliases, resolveCategoryAlias,
     AGENT_PROVIDERS, AGENT_JOURNAL_MAX, AGENT_MAX_TOOL_LOOPS,
     AGENT_MAX_CALLS_PER_REPLY, AGENT_MAX_DANGEROUS,
     parseTriggerWords, parseAgentTrigger, agentUserAllowed,
@@ -5656,7 +5656,7 @@ ok('obs: ошибка переключения подсказывает дост
           searchQ.push(opts.query.query);
           if (opts.query.query === 'hunt showdown 1896') return { data: [{ id: '1', name: 'Hunt: Showdown 1896' }, { id: '2', name: 'Hunt: Showdown' }] };
           if (opts.query.query === 'Modern Warfare') return { data: [{ id: '3', name: 'Call of Duty: Modern Warfare' }, { id: '4', name: 'Call of Duty: Modern Warfare II' }, { id: '5', name: 'Call of Duty: Modern Warfare III' }] };
-          if (opts.query.query === 'zenless') return { data: [{ id: '6', name: 'Zenless Zone Zero' }] };
+          if (opts.query.query === 'zenless' || opts.query.query === 'Zenless Zone Zero') return { data: [{ id: '6', name: 'Zenless Zone Zero' }] };
           return { data: [] };
         }
         throw new Error(`неожида${'емый'} путь: ${method} ${p}`);
@@ -5676,6 +5676,26 @@ ok('obs: ошибка переключения подсказывает дост
     const r4 = await call('ыыыы');
     ok('агент: категория — ничего не нашлось: честный отказ', r4.ok === false && /не найдена/.test(r4.text) && patchCalls.length === n && patchCalls.length - before === 2);
     ok('агент: pickCategory — пустой/кривой ввод безопасен', pickCategory('x', null).game === null && pickCategory('x', [{ id: '', name: 'X' }]).options.length === 0);
+    // свои названия категорий стримера
+    const al = parseCategoryAliases('Rust = раст, растик\nкривая строка без равно\n = пусто\nZenless Zone Zero = ззз, зенлес\nCall of Duty: Modern Warfare III = колда, мв3');
+    ok('агент: свои названия — разбор «Официальное = как в чате, …», мусор пропущен',
+      al.length === 3 && al[0].name === 'Rust' && al[0].aliases.join() === 'раст,растик' && al[2].aliases.includes('мв3'));
+    ok('агент: свои названия — точное, регистр/знаки, опечатка; чужое — null',
+      resolveCategoryAlias('РАСТ', al) === 'Rust' && resolveCategoryAlias('растек', al) === 'Rust' && resolveCategoryAlias('зенлесс', al) === 'Zenless Zone Zero'
+      && resolveCategoryAlias('rust', al) === 'Rust' && resolveCategoryAlias('valorant', al) === null && resolveCategoryAlias('мв', al) === null);
+    const alMcp = new McpServer({ settings: catSettings, journal: new AgentJournal({ file: path.join(process.env.BOT_DATA_DIR, 'agent-journal-al.json') }), getContext: () => ({ broadcasterId: '100', channel: 'mychannel' }) })
+      .registerAll(buildAgentTools({ ...catDeps, helix: fzHelix, settings: { agent: { categoryAliases: 'Zenless Zone Zero = ззз, зенлес' } } }));
+    const r5 = await alMcp.callTool({ name: 'set_category', args: { name: 'ззз' }, via: 'chat', user: 'modguy', ctx: { broadcasterId: '100', role: 'mod' } });
+    ok('агент: set_category — своё название «ззз» → ищет Zenless Zone Zero', r5.ok === true && searchQ.at(-1) === 'Zenless Zone Zero' && patchCalls.at(-1).body.game_id === '6');
+    const { buildSystemPrompt: bspAl } = await import('../src/bot/agent.js');
+    const { mergeAgent: mergeAgentAl } = await import('../src/bot/settings-merge.js');
+    ok('агент: свои названия категорий — в системном промпте', /Rust ← раст, растик/.test(bspAl({ categoryAliases: 'Rust = раст, растик' })) && !/Свои названия/.test(bspAl({})));
+    const curAl = {};
+    mergeAgentAl(curAl, { categoryAliases: 'Rust = раст\r\n\n  \n' + 'x = y\n'.repeat(100) });
+    ok('агент: настройка своих названий — чистится (пустые строки), ≤60 строк', curAl.categoryAliases.startsWith('Rust = раст\nx = y') && curAl.categoryAliases.split('\n').length === 60);
+    const htmlAl = fs.readFileSync(new URL('../src/public/index.html', import.meta.url), 'utf8');
+    const appAl = fs.readFileSync(new URL('../src/public/app.js', import.meta.url), 'utf8');
+    ok('панель агента: поле своих названий категорий читается и сохраняется', htmlAl.includes('id="agent-category-aliases"') && appAl.includes("categoryAliases: $('#agent-category-aliases').value"));
     const desc = buildAgentTools(catDeps).find((t) => t.name === 'set_category').description;
     ok('агент: set_category учит модель переводить сленг в официальные названия', /валорант → VALORANT/.test(desc) && /Zenless Zone Zero/.test(desc) && /пабг/.test(desc));
   }
