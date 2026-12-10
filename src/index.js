@@ -626,7 +626,7 @@ async function startRuntime() {
 
 async function stopRuntime() {
   state.running = false;
-  live.stop(); // ссвечка эфира гаснет вместе с рантаймом
+  live.stop(); // свечка эфира гаснет вместе с рантаймом
   chatWidget.stopSevenTv(); // 7TV-обновления привязаны к рантайму
   await broadcasterSocket?.stop(); // сокет стримера гасим первым
   await socket.stop();
@@ -748,7 +748,7 @@ const app = {
       live: live.snapshot(),
       donaTimer: donaTimer.state(),
       // 🤖 ИИ-агент чата: лёгкий срез для панели. mcpToken сюда НЕ входит —
-      // секрет только через GET /api/settings (локальная паноль, этап 2 покажет).
+      // секрет только через GET /api/settings (локальная панель, этап 2 покажет).
       agent: { ...agent.state(), moduleWriter: moduleWriter.state() }, // 🧬 срез генератора: {enabled:false} из коробки
       // 💾 VOD-модуль: тумблер, подключение YouTube, журнал (хвост 10), следующая проверка, бинарники
       vod: vod.state(),
@@ -1119,7 +1119,7 @@ const app = {
     if (patch.songs && typeof patch.songs === 'object') {
       mergeSongs(settings.songs, patch.songs,
         { builtins: commands.builtins, customNames: commands.list().map((c) => c.name), defaultPrefix: commands.px }, warnings);
-      // громкость/шаблон применяем к плееру в OBS сразу — SSE-событие доехает до /music
+      // громкость/шаблон применяем к плееру в OBS сразу — SSE-событие доедет до /music
       try { songs?._emit?.('update'); } catch {}
     }
     // прокси (для запросов к YouTube и подобным)
@@ -1655,7 +1655,7 @@ const server = createHttpServer({ app });
 server.listen(port, '127.0.0.1', () => {
   logSystem(`Панель: http://localhost:${port} (только локально)`, 'info');
   if (!isConfigured(config)) {
-    logSystem('Конфиг не заполнен — открой панель и пройди мастера настройки', 'warn');
+    logSystem('Конфиг не заполнен — открой панель и пройди мастер настройки', 'warn');
   }
 });
 

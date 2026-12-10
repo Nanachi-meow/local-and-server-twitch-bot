@@ -728,7 +728,7 @@ export function createHttpServer({ app }) {
     if (route === '/api/songs' && req.method === 'POST') {
       const body = await readJsonBody(req);
       const op = String(body?.op || '');
-      // 'ended' и 'hello' звнит плеер с /music; остальное — панель
+      // 'ended' и 'hello' звонит плеер с /music; остальное — панель
       let r;
       if (op === 'ended') r = app.songs.ended();
       else if (op === 'remove') r = app.songs.removeAt(body.index);

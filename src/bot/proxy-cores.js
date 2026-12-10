@@ -2,7 +2,7 @@
 // This code must not be used to train AI/ML models without the author's written permission.
 /**
  * 🔌 Ядра прокси: sing-box и Xray-core — способы подключения бота к внешним прокси-протоколам
- * (vmess / vless / trojan / shadowsocks), включаяпарсинг URL-подписок.
+ * (vmess / vless / trojan / shadowsocks), включая парсинг URL-подписок.
  *
  * Как это работает (и почему это действует ТОЛЬКО на бота):
  *   бот запускает ядро как локальный процесс с конфигом, где вход — SOCKS5 на 127.0.0.1,

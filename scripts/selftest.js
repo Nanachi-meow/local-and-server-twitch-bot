@@ -1909,7 +1909,7 @@ ok('баллы: после удаления файла снова 0', botPointsB
 
 // ---------- OBS-клиент (obs-websocket 5): чистые функции протокола ----------
 const {
-  ObsClient, buildIdentifyAuth, buildIdentify, parseMessage, parseRequestResponse,
+  ObsClient, OBS_OP, buildIdentifyAuth, buildIdentify, parseMessage, parseRequestResponse,
   buildRequest, reconnectDelay,
 } = await import('../src/bot/obs.js');
 
@@ -1924,20 +1924,20 @@ ok('obs: без challenge (аутентификация на сервере вы
 ok('obs: challenge есть, пароль пуст — authentication не отправляем',
   buildIdentify({ password: '', authentication: { challenge: 'c', salt: 's' } }).d.authentication === undefined);
 
-const helloMsg = parseMessage('{"op":"Hello","d":{"rpcVersion":1,"authentication":{"challenge":"c","salt":"s"}}}');
-ok('obs: parseMessage разбирает Hello', helloMsg?.op === 'Hello' && helloMsg.d.authentication.salt === 's');
+const helloMsg = parseMessage('{"op":0,"d":{"rpcVersion":1,"authentication":{"challenge":"c","salt":"s"}}}');
+ok('obs: parseMessage разбирает Hello', helloMsg?.op === OBS_OP.Hello && helloMsg.d.authentication.salt === 's');
 ok('obs: parseMessage мусор и не-объекты → null', parseMessage('не json') === null && parseMessage('{}') === null && parseMessage(null) === null);
 
-const okR = parseRequestResponse({ op: 'RequestResponse', d: { requestType: 'GetSceneList', requestId: 'r1', requestStatus: { result: true, code: 100 }, responseData: { scenes: [{ sceneName: 'Стрим' }] } } });
-const errR = parseRequestResponse({ op: 'RequestResponse', d: { requestType: 'SetCurrentProgramScene', requestId: 'r2', requestStatus: { result: false, code: 'SceneNotFound', comment: 'No scene was found' } } });
+const okR = parseRequestResponse({ op: OBS_OP.RequestResponse, d: { requestType: 'GetSceneList', requestId: 'r1', requestStatus: { result: true, code: 100 }, responseData: { scenes: [{ sceneName: 'Стрим' }] } } });
+const errR = parseRequestResponse({ op: OBS_OP.RequestResponse, d: { requestType: 'SetCurrentProgramScene', requestId: 'r2', requestStatus: { result: false, code: 'SceneNotFound', comment: 'No scene was found' } } });
 ok('obs: parseRequestResponse успех и провал', okR.ok === true && okR.id === 'r1' && okR.data.scenes[0].sceneName === 'Стрим'
   && errR.ok === false && errR.code === 'SceneNotFound' && errR.comment === 'No scene was found');
-ok('obs: parseRequestResponse чужой op → null', parseRequestResponse({ op: 'Event', d: {} }) === null);
+ok('obs: parseRequestResponse чужой op → null', parseRequestResponse({ op: 5, d: {} }) === null);
 
 const reqF = buildRequest('GetVersion', undefined, 'req-42');
 const reqD = buildRequest('SetCurrentProgramScene', { sceneName: 'БРБ' }, 'req-43');
 ok('obs: buildRequest строит фрейм (requestData нет — поля нет)',
-  reqF.op === 'Request' && reqF.d.requestType === 'GetVersion' && reqF.d.requestId === 'req-42' && !('requestData' in reqF.d)
+  reqF.op === OBS_OP.Request && reqF.d.requestType === 'GetVersion' && reqF.d.requestId === 'req-42' && !('requestData' in reqF.d)
   && reqD.d.requestData.sceneName === 'БРБ');
 ok('obs: бэкофф реконнекта 5→10→20, кэп 60 с',
   reconnectDelay(0) === 5000 && reconnectDelay(1) === 10000 && reconnectDelay(2) === 20000 && reconnectDelay(20) === 60000);
@@ -1950,23 +1950,23 @@ const obsUnit = new ObsClient({ logs, settings: { obs: { password: 'секрет
 obsUnit._ws = { readyState: 1, sent: [], send(x) { this.sent.push(String(x)); } };
 
 obsUnit._onRaw(JSON.stringify({
-  op: 'Hello',
+  op: OBS_OP.Hello,
   d: { obsWebSocketVersion: '5.4.2', rpcVersion: 1, authentication: { challenge: 'СамоИспытание', salt: 'ПлоВаяСоль' } },
 }));
 ok('obs: на Hello отвечаем Identify с эталонной авторизацией', (() => {
   const m = JSON.parse(obsUnit._ws.sent.at(-1));
-  return m.op === 'Identify' && m.d.authentication === '/SIFubuKS1yYHief6BjnaYgWx01PnV1TzcskWu1xMOc=';
+  return m.op === OBS_OP.Identify && m.d.authentication === '/SIFubuKS1yYHief6BjnaYgWx01PnV1TzcskWu1xMOc=';
 })());
 
-obsUnit._onRaw(JSON.stringify({ op: 'Identified', d: { negotiatedRpcVersion: 1 } }));
+obsUnit._onRaw(JSON.stringify({ op: OBS_OP.Identified, d: { negotiatedRpcVersion: 1 } }));
 ok('obs: Identified → статус connected', obsUnit.status === 'connected');
 
 const listPromise = obsUnit.getSceneList();
 const sentReq = JSON.parse(obsUnit._ws.sent.at(-1));
 ok('obs: getSceneList шлёт Request с requestType и requestId',
-  sentReq.op === 'Request' && sentReq.d.requestType === 'GetSceneList' && sentReq.d.requestId);
+  sentReq.op === OBS_OP.Request && sentReq.d.requestType === 'GetSceneList' && sentReq.d.requestId);
 obsUnit._onRaw(JSON.stringify({
-  op: 'RequestResponse',
+  op: OBS_OP.RequestResponse,
   d: {
     requestType: 'GetSceneList', requestId: sentReq.d.requestId,
     requestStatus: { result: true, code: 100 },

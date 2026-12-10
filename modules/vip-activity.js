@@ -239,7 +239,7 @@ export default {
           if (String(e.message).includes('scope')) {
             if (!_scopeWarned) {
               _scopeWarned = true;
-              api.log('VIP-проверка пока недоступна (нет скоупа vips). Когда-нибудь переёдешь ботом — заработает само.');
+              api.log('VIP-проверка пока недоступна (нет скоупа vips). Когда-нибудь перезайдёшь ботом — заработает само.');
             }
           } else {
             api.log(`vip-activity: ${e.message}`);

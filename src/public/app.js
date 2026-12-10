@@ -4938,7 +4938,7 @@ for (const s of DN_SOURCES) {
 }
 
 /** 💰 статус OAuth DonationAlerts — из st.donaTimer.daOAuth (/api/state): тонкий срез
- *  без секретов. «Подключено как <логин>» daёт кнопке «Проверить» живой смысл. */
+ *  без секретов. «Подключено как <логин>» даёт кнопке «Проверить» живой смысл. */
 function renderDaOAuthState(st) {
   const el = $('#dn-da-oauth-status');
   const da = st?.donaTimer?.daOAuth;
@@ -6729,7 +6729,7 @@ async function loadAgentSettings() {
   hydrateChk('#agent-enabled', a.enabled === true);
   hydrate('#agent-provider', AGENT_PROVIDER_KEYS.includes(a.provider) ? a.provider : 'deepseek');
   applyAgentProviderUI($('#agent-provider').value);
-  hydrate('#agent-api-key', a.apiKey ?? ''); // как token-поля донатов: сервер возвращает, панель показываетmasked
+  hydrate('#agent-api-key', a.apiKey ?? ''); // как token-поля донатов: сервер возвращает, панель показывает masked
   hydrate('#agent-model', a.model ?? '');
   hydrate('#agent-baseurl', a.baseUrl ?? '');
   hydrate('#agent-trigger', a.triggerWord ?? '');

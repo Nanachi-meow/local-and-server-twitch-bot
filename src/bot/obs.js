@@ -5,6 +5,9 @@ import { createHash } from 'node:crypto';
 /** Версия протокола obs-websocket 5, которую мы говорим (rpcVersion 1 — базовая, OBS 30.x+). */
 export const OBS_RPC_VERSION = 1;
 
+/** WebSocketOpCode протокола v5: op на проводе — ЧИСЛО (docs/generated/protocol.md). */
+export const OBS_OP = { Hello: 0, Identify: 1, Identified: 2, Request: 6, RequestResponse: 7 };
+
 /** Дефолты секции settings.obs (зеркалятся в loadSettings движка команд). */
 export const OBS_SETTINGS_DEFAULTS = { enabled: false, host: '127.0.0.1', port: 4455, password: '' };
 
@@ -39,14 +42,14 @@ export function buildIdentify({ password = '', authentication = null, rpcVersion
     d.authentication = buildIdentifyAuth(password, authentication.salt, authentication.challenge);
   }
   d.eventSubscriptions = eventSubscriptions;
-  return { op: 'Identify', d };
+  return { op: OBS_OP.Identify, d };
 }
 
 /** Разбор входящего сообщения. Не-JSON / не объект / без op → null. */
 export function parseMessage(raw) {
   try {
     const msg = JSON.parse(typeof raw === 'string' ? raw : String(raw));
-    return (msg && typeof msg === 'object' && typeof msg.op === 'string') ? msg : null;
+    return (msg && typeof msg === 'object' && typeof msg.op === 'number') ? msg : null;
   } catch {
     return null;
   }
@@ -54,7 +57,7 @@ export function parseMessage(raw) {
 
 /** Разбор RequestResponse → { id, type, ok, code, comment, data }. Чужой op → null. */
 export function parseRequestResponse(msg) {
-  if (!msg || msg.op !== 'RequestResponse' || !msg.d) return null;
+  if (!msg || msg.op !== OBS_OP.RequestResponse || !msg.d) return null;
   const d = msg.d;
   return {
     id: String(d.requestId ?? ''),
@@ -78,7 +81,7 @@ export function nextRequestId() {
 export function buildRequest(requestType, requestData = undefined, requestId = nextRequestId()) {
   const d = { requestType, requestId };
   if (requestData !== undefined) d.requestData = requestData;
-  return { op: 'Request', d };
+  return { op: OBS_OP.Request, d };
 }
 
 /** Задержка переподключения: 5с · 10с · 20с · 40с · 60с (потом по 60с). */
@@ -197,13 +200,13 @@ export class ObsClient {
     const msg = parseMessage(data);
     if (!msg) return;
     switch (msg.op) {
-      case 'Hello': {
+      case OBS_OP.Hello: {
         const identify = buildIdentify({ password: this.cfg.password ?? '', authentication: msg.d?.authentication ?? null });
         this.status = 'identifying';
         this._send(identify);
         break;
       }
-      case 'Identified': {
+      case OBS_OP.Identified: {
         this.status = 'connected';
         this._attempt = 0;
         this.log('OBS подключён (obs-websocket 5) ✅', 'info');
@@ -211,7 +214,7 @@ export class ObsClient {
         this._startKeepalive();
         break;
       }
-      case 'RequestResponse': {
+      case OBS_OP.RequestResponse: {
         const r = parseRequestResponse(msg);
         if (!r) return;
         const p = this._pending.get(r.id);

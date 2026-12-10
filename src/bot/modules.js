@@ -490,7 +490,7 @@ export class ModuleManager {
         if (!ch || !who) return;
         const user = await self.helix.getUserByLogin(who);
         if (!user) return;
-        await self.helix.shoutout({ fromId: ch.id, toUserId: user.id });
+        await self.helix.shoutout({ fromId: ch.id, toUserId: user.id, moderatorId: self.auth.tokens?.userId });
       },
 
       // ---------- Twitch Helix (токен бота) ----------

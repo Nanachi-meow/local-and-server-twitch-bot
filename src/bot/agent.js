@@ -406,7 +406,7 @@ export function buildSystemPrompt(ctx = {}) {
 //
 // data/agent-journal.json: { entries: [...≤300], summary: { requests } }.
 // Каждый вызов инструмента (успех/отказ, chat или mcp) оставляет запись
-// с undo-данными для откката категорий/названий/сцен.
+// с undo-данными для отката категорий/названий/сцен.
 // Диск пишется дебаунсом (2с) из add/noteRequest; save() — немедленный flush
 // (пайплайн в finally, undo-кнопки, exit-хук ниже). Не теряем журнал и не
 // долбим диск на каждый инструмент.
@@ -973,7 +973,7 @@ export class ChatAgent {
    * Адресный откат КОНКРЕТНОЙ записи журнала (кнопка «↩ Откатить» в панели).
    * seq — позиция записи с конца кольца (0 = новейшая), expect {at, tool} —
    * отпечаток записи на момент рендера: журнал мог сдвинуться новыми записями
-   * между рендером и кликом — тогда честный отказ вместо «не того» откката.
+   * между рендером и кликом — тогда честный отказ вместо «не того» отката.
    */
   async undoAt(seq = 0, expect = null) {
     const entries = this.journal?._load?.()?.entries;
@@ -1931,7 +1931,7 @@ export function buildAgentTools(deps = {}) {
         try {
           await d.obs.setSceneItemEnabled(scene, source, args.enabled);
         } catch (e) {
-          return { ok: false, text: `источник не переключилось: ${e?.message ?? e}` };
+          return { ok: false, text: `источник не переключился: ${e?.message ?? e}` };
         }
         return {
           ok: true,
