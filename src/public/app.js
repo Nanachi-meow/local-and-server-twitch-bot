@@ -2213,6 +2213,7 @@ function refreshOverlayWidgets() {
   set('dt-hide-overlay', st.donaTimer?.hideOnOverlay === true);
   set('aso-widget-enabled', st.shoutoutOverlay?.enabled !== false);
   set('da-enabled', st.donateAlerts?.enabled !== false);
+  set('da-norepeat', st.donateAlerts?.noRepeat === true);
   if (typeof sgHydrated !== 'undefined' && sgHydrated) set('sg-enabled', st.songs?.enabled === true);
 }
 
@@ -7326,10 +7327,21 @@ poll();
 setInterval(poll, 2000);
 
 // ---------------- 💰 Донаты: алерты (подвкладка «События → Донаты») ----------------
-// Модель в settings.donateAlerts = { alerts, presets } (сервер: src/bot/donatealerts.js).
-// Матчинг/рандом/валидация — на сервере; панель только собирает/сохраняет.
+// Модель в settings.donateAlerts = { alerts, presets, noRepeat } (сервер: src/bot/donatealerts.js).
+// Матчинг/рандом/валидация — на сервере; панель собирает/сохраняет, а шансы, «Вид»,
+// стиль текста и превью анимаций считает тем же общим модулем /da-render.js
+// (app.js — классический скрипт, поэтому динамический import, как у /goal-render.js).
 
-const DA_OP_OK = ['any', 'from', 'to', 'range', 'eq'];
+const DA_OP_OK = ['any', 'from', 'to', 'range', 'eq', 'random'];
+let DAR = null; // модуль /da-render.js
+const darReady = import('/da-render.js').then((m) => {
+  DAR = m;
+  try {
+    daRender();
+    if (daEditorOpen()) { daEngine.renderOnly(); daRefreshTabs(); daProbUpdate(); }
+  } catch { /* панель живёт и без модуля: прежняя сцена/список */ }
+  return m;
+}).catch(() => null);
 const DA_IMG_EXT = ['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg', 'apng'];
 const DA_VID_EXT = ['mp4', 'webm', 'mov', 'm4v', 'ogv'];
 const DA_SND_EXT = ['mp3', 'wav', 'ogg', 'm4a', 'flac'];
@@ -7338,12 +7350,16 @@ const daAlerts = () => window.__settings?.donateAlerts?.alerts ?? [];
 const daPresets = () => window.__settings?.donateAlerts?.presets ?? [];
 const daNewId = () => `da-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
-/** Токены превью редактора: mock-значения, как в оверлее при тесте. */
-function daFill(text) {
+/** Токены превью редактора: mock-значения (поля теста наверху), как в оверлее при тесте. */
+function daFill(text, o = null) {
+  const user = String($('#da-test-name')?.value || '').trim() || 'ТестовыйЗритель';
+  let msg = String($('#da-test-msg')?.value || '') || 'спасибо за стрим!';
+  if (DAR && Number(o?.maxLength) > 0) msg = DAR.daClipMessage(msg, o.maxLength);
   return String(text ?? '')
-    .replace(/\{user\}/g, 'ТестовыйЗритель')
+    .replace(/\{user\}/g, user)
+    .replace(/\{username\}/g, user)
     .replace(/\{amount\}/g, String($('#da-test-amount')?.value || '100'))
-    .replace(/\{message\}/g, 'спасибо за стрим!');
+    .replace(/\{message\}/g, msg);
 }
 
 /** Человекочитаемое правило суммы для карточки. */
@@ -7352,7 +7368,40 @@ function daRuleText(m = {}) {
   if (m.op === 'to') return `до ${m.to ?? '∞'}₽`;
   if (m.op === 'range') return `${m.from ?? 0}–${m.to ?? '∞'}₽`;
   if (m.op === 'eq') return `ровно ${m.eq}₽`;
+  if (m.op === 'random') return 'случайно';
   return 'любая сумма';
+}
+
+/** Вес/частота словами: 1 → «редко», 3 → «средне», 6 → «часто», иначе «вес N». */
+function daWeightText(w) {
+  const n = DAR ? DAR.daWeight(w) : (Number(w) > 0 ? Number(w) : 3);
+  if (n === 1) return 'редко';
+  if (n === 3) return 'средне';
+  if (n === 6) return 'часто';
+  return `вес ${n}`;
+}
+
+const DA_TTS_DEFAULT = () => ({ enabled: false, engine: 'browser', template: '{username} пишет: {message}', voice: '', rate: 1, volume: 100 });
+
+/** Черновик нового алерта: новые поля — с дефолтами «как было» (вес «средне», текст сразу и до конца, без озвучки). */
+function daNewAlertDraft(name, layout) {
+  return {
+    id: daNewId(),
+    name,
+    enabled: true,
+    match: { op: 'any', from: null, to: null, eq: null },
+    layout,
+    durationSec: 8,
+    fadeSec: 0.6,
+    chatEnabled: false,
+    chatTemplate: '💸 {user} — {amount}₽',
+    group: '',
+    weight: 3,
+    textDelaySec: 0,
+    textDurationSec: 0,
+    tts: DA_TTS_DEFAULT(),
+    compose: { kind: '', box: null },
+  };
 }
 
 /** Дефолтная раскладка нового алерта: тёплая плашка по центру сцены 1920×1080. */
@@ -7360,8 +7409,8 @@ function daDefaultLayout() {
   const t = Date.now();
   return [
     { id: `backdrop-${t}`, type: 'backdrop', x: 410, y: 360, w: 1100, h: 360, opacity: 94, z: 1, rotate: 0, radius: 28, borderColor: '#ffb454', borderWidth: 3, visible: true, color: '#1a0f0a', image: '' },
-    { id: `text-${t + 1}`, type: 'text', x: 480, y: 420, w: 960, h: 110, opacity: 100, z: 4, rotate: 0, radius: 0, borderColor: '', borderWidth: 0, visible: true, text: '💸 {user} — {amount}₽', color: '#ffd9a0', fontSize: 62, fontFamily: '' },
-    { id: `text-${t + 2}`, type: 'text', x: 560, y: 570, w: 800, h: 80, opacity: 85, z: 3, rotate: 0, radius: 0, borderColor: '', borderWidth: 0, visible: true, text: '{message}', color: '#fff5eb', fontSize: 30, fontFamily: '' },
+    { id: `text-${t + 1}`, type: 'text', role: 'title', align: 'center', x: 480, y: 420, w: 960, h: 110, opacity: 100, z: 4, rotate: 0, radius: 0, borderColor: '', borderWidth: 0, visible: true, text: '💸 {username} — {amount}₽', color: '#ffd9a0', fontSize: 62, fontFamily: '' },
+    { id: `text-${t + 2}`, type: 'text', role: 'message', align: 'center', x: 560, y: 570, w: 800, h: 80, opacity: 85, z: 3, rotate: 0, radius: 0, borderColor: '', borderWidth: 0, visible: true, text: '{message}', color: '#fff5eb', fontSize: 30, fontFamily: '' },
   ];
 }
 
@@ -7404,26 +7453,63 @@ function daDownloadJson(data, filename) {
 
 // ---------- список алертов + заготовки ----------
 
-function daRender() {
-  const alerts = daAlerts();
-  $('#da-list').innerHTML = alerts.length ? alerts.map((a) => `
+/** Свёрнутые группы списка (только вид панели — в localStorage). */
+function daCollapsed() {
+  try { return new Set(JSON.parse(localStorage.getItem('da:groups-collapsed') || '[]')); } catch { return new Set(); }
+}
+
+function daItemHtml(a) {
+  const w = daWeightText(a.weight);
+  const freq = a.match?.op === 'random' ? ` · ${w}` : (w !== 'средне' ? ` · ${w}` : '');
+  return `
     <div class="evcard da-item" data-id="${esc(a.id)}">
       <div class="da-item-head">
         <label title="алерт включён/выключен"><input type="checkbox" class="da-toggle"${a.enabled !== false ? ' checked' : ''} /> вкл</label>
         <b>${esc(a.name)}</b>
-        <span class="chip da-rule" title="правило суммы: точные (ровно/диапазон) бьют «от/до»; среди равных — случайный">${esc(daRuleText(a.match))}${a.chatEnabled ? ' · 🗨 чат' : ''}</span>
+        <span class="chip da-rule" title="правило суммы: точные (ровно/диапазон) бьют «от/до»; среди равных — случайный по весу; «случайно» соревнуется с подошедшими своей частотой">${esc(daRuleText(a.match))}${esc(freq)}${a.chatEnabled ? ' · 🗨 чат' : ''}${a.tts?.enabled ? ' · 🗣' : ''}</span>
       </div>
       <div class="row da-item-actions">
         <input type="number" class="da-tst-amount" value="100" min="1" step="0.01" title="сумма теста, ₽" style="width:86px" />
-        <button class="act ghost da-test" title="показать на оверлее (страница /overlay) с этой суммой">🧪 Тест</button>
+        <button class="act ghost da-test" title="показать на оверлее (страница /overlay) с этой суммой; ник и сообщение — из полей теста наверху">🧪 Тест</button>
         <button class="act ghost da-edit">✏️ Редактор</button>
         <button class="act ghost da-dup" title="копия алерта с той же раскладкой">⧉</button>
         <button class="act ghost da-preset" title="снять раскладку в заготовку">🗂 в заготовку</button>
         <button class="act ghost da-export-one" title="скачать .json этого алерта">⬇</button>
         <button class="act ghost da-del" title="удалить алерт">🗑</button>
       </div>
-    </div>`).join('')
-    : '<p class="hint">Алертов нет — донаты проходят тихо, таймер донатона работает как раньше. Создай первый: «＋ Новый алерт».</p>';
+    </div>`;
+}
+
+function daRender() {
+  const alerts = daAlerts();
+  // группы: только порядок в списке (на выбор алерта не влияют). Ни у кого нет группы —
+  // список как раньше, без заголовков
+  const groups = new Map();
+  for (const a of alerts) {
+    const g = String(a.group || '');
+    if (!groups.has(g)) groups.set(g, []);
+    groups.get(g).push(a);
+  }
+  const named = [...groups.keys()].some(Boolean);
+  const collapsed = daCollapsed();
+  let html = '';
+  if (!alerts.length) {
+    html = '<p class="hint">Алертов нет — донаты проходят тихо, таймер донатона работает как раньше. Создай первый: «＋ Новый алерт».</p>';
+  } else if (!named) {
+    html = alerts.map(daItemHtml).join('');
+  } else {
+    const keys = [...groups.keys()].sort((x, y) => (x === '') - (y === '') || x.localeCompare(y, 'ru'));
+    for (const g of keys) {
+      const list = groups.get(g);
+      const shut = collapsed.has(g);
+      html += `<div class="da-group-head" data-group="${esc(g)}"><button class="act ghost da-group-toggle" title="свернуть/развернуть группу">${shut ? '▸' : '▾'}</button> <b>${g ? esc(g) : 'Без группы'}</b> <span class="chip">${list.length}</span></div>`;
+      if (!shut) html += list.map(daItemHtml).join('');
+    }
+  }
+  $('#da-list').innerHTML = html;
+  const dl = $('#da-group-list');
+  if (dl) dl.innerHTML = [...groups.keys()].filter(Boolean).map((g) => `<option value="${esc(g)}"></option>`).join('');
+  daProbGlobal();
 
   const presets = daPresets();
   $('#da-presets').innerHTML = presets.length ? presets.map((p) => `
@@ -7456,6 +7542,15 @@ function daRenderImportElementsSource() {
 }
 
 $('#da-list').addEventListener('click', async (e) => {
+  const gt = e.target.closest('.da-group-toggle');
+  if (gt) {
+    const g = gt.closest('.da-group-head')?.dataset.group ?? '';
+    const c = daCollapsed();
+    if (c.has(g)) c.delete(g); else c.add(g);
+    try { localStorage.setItem('da:groups-collapsed', JSON.stringify([...c])); } catch {}
+    daRender();
+    return;
+  }
   const item = e.target.closest('.da-item[data-id]');
   if (!item) return;
   const id = item.dataset.id;
@@ -7479,7 +7574,7 @@ $('#da-list').addEventListener('click', async (e) => {
       toast('Заготовка сохранена 🗂');
     } else if (e.target.classList.contains('da-test')) {
       const amount = Number(String(item.querySelector('.da-tst-amount')?.value || '').replace(',', '.')) || 100;
-      const r = await api('/api/actions/donatealerttest', { method: 'POST', body: JSON.stringify({ id, amount }) });
+      const r = await api('/api/actions/donatealerttest', { method: 'POST', body: JSON.stringify({ id, amount, ...daTestWho() }) });
       toast(`Алерт «${r.tested || alert.name}» ушёл в оверлей (${amount}₽) 🧪`);
     } else if (e.target.classList.contains('da-edit')) {
       daOpenEditor(id);
@@ -7523,17 +7618,7 @@ $('#da-presets').addEventListener('click', async (e) => {
       await putSettings({ donateAlerts: { presets: daPresets().filter((p) => p.id !== pid) } });
       toast('Заготовка удалена 🗑');
     } else if (e.target.classList.contains('da-apply')) {
-      daOpenEditor(null, {
-        id: daNewId(),
-        name: preset.name,
-        enabled: true,
-        match: { op: 'any', from: null, to: null, eq: null },
-        layout: JSON.parse(JSON.stringify(preset.layout)),
-        durationSec: 8,
-        fadeSec: 0.6,
-        chatEnabled: false,
-        chatTemplate: '💸 {user} — {amount}₽',
-      });
+      daOpenEditor(null, daNewAlertDraft(preset.name, JSON.parse(JSON.stringify(preset.layout))));
     }
   } catch (err) { toast(err.message, true); }
 });
@@ -7561,23 +7646,35 @@ function daOpenEditor(id, draft = null) {
   $('#da-from').value = m.from ?? '';
   $('#da-to').value = m.to ?? '';
   $('#da-eq').value = m.eq ?? '';
+  $('#da-group').value = alert.group ?? '';
+  $('#da-on').checked = alert.enabled !== false;
+  daSetWeight(alert.weight);
   daShowOpFields();
-  $('#da-duration').value = alert.durationSec ?? 8;
-  $('#da-fade').value = alert.fadeSec ?? 0.6;
+  daSetPair('#da-duration', alert.durationSec ?? 8);
+  daSetPair('#da-fade', alert.fadeSec ?? 0.6);
+  daSetPair('#da-tdelay', alert.textDelaySec ?? 0);
+  daSetPair('#da-tdur', alert.textDurationSec ?? 0);
+  $('#da-prob-amount').value = $('#da-test-amount').value || 100;
   $('#da-chat-on').checked = alert.chatEnabled === true;
   $('#da-chat-template').value = alert.chatTemplate ?? '💸 {user} — {amount}₽';
+  daTtsFill(alert.tts);
+  daCompose = { kind: String(alert.compose?.kind || ''), box: alert.compose?.box ?? null };
   daObj.objects.length = 0;
   daObj.objects.push(...JSON.parse(JSON.stringify(alert.layout ?? [])));
+  daStylerClose();
   $('#da-editor-card').classList.remove('hidden');
   requestAnimationFrame(() => {
     daEngine.rerender();
     if (daObj.objects.length) daEngine.select(0);
+    daShowTab(daTab);
+    daProbUpdate();
   });
   $('#da-editor-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
 function daCloseEditor() {
   daEditingId = null;
+  daStylerClose();
   $('#da-editor-card')?.classList.add('hidden');
 }
 
@@ -7586,21 +7683,12 @@ function daShowOpFields() {
   $('#da-field-from').classList.toggle('hidden', !(op === 'from' || op === 'range'));
   $('#da-field-to').classList.toggle('hidden', !(op === 'to' || op === 'range'));
   $('#da-field-eq').classList.toggle('hidden', op !== 'eq');
+  $('#da-weight-label').textContent = op === 'random' ? 'частота' : 'вес среди совпавших';
 }
-$('#da-op').addEventListener('change', daShowOpFields);
+$('#da-op').addEventListener('change', () => { daShowOpFields(); daProbUpdate(); });
 
 // кнопка «+ Новый» открывает черновик с дефолтной раскладкой
-$('#da-new').addEventListener('click', () => daOpenEditor(null, {
-  id: daNewId(),
-  name: 'Новый алерт',
-  enabled: true,
-  match: { op: 'any', from: null, to: null, eq: null },
-  layout: daDefaultLayout(),
-  durationSec: 8,
-  fadeSec: 0.6,
-  chatEnabled: false,
-  chatTemplate: '💸 {user} — {amount}₽',
-}));
+$('#da-new').addEventListener('click', () => daOpenEditor(null, daNewAlertDraft('Новый алерт', daDefaultLayout())));
 
 function daCollectAlert() {
   const op = DA_OP_OK.includes($('#da-op').value) ? $('#da-op').value : 'any';
@@ -7608,7 +7696,7 @@ function daCollectAlert() {
   return {
     id: daEditingId,
     name: $('#da-name').value.trim().slice(0, 60) || 'Алерт',
-    enabled: daAlerts().find((a) => a.id === daEditingId)?.enabled ?? true,
+    enabled: $('#da-on').checked,
     match: {
       op,
       from: op === 'from' || op === 'range' ? num($('#da-from').value) : null,
@@ -7620,6 +7708,12 @@ function daCollectAlert() {
     fadeSec: Math.max(0.1, Math.min(5, Number(String($('#da-fade').value).replace(',', '.')) || 0.6)),
     chatEnabled: $('#da-chat-on').checked,
     chatTemplate: $('#da-chat-template').value.slice(0, 200) || '💸 {user} — {amount}₽',
+    group: $('#da-group').value.trim().slice(0, 40),
+    weight: daGetWeight(),
+    textDelaySec: Math.max(0, Math.min(30, Number(String($('#da-tdelay').value).replace(',', '.')) || 0)),
+    textDurationSec: Math.max(0, Math.min(30, Number(String($('#da-tdur').value).replace(',', '.')) || 0)),
+    tts: daTtsCollect(),
+    compose: { kind: daCompose.kind, box: daCompose.box },
   };
 }
 
@@ -7647,8 +7741,9 @@ $('#da-test').addEventListener('click', async () => {
   const saved = daAlerts().find((a) => a.id === daEditingId);
   if (!saved) { toast('Сначала сохрани алерт — потом тестируй', true); return; }
   const amount = Number(String($('#da-test-amount').value).replace(',', '.')) || 100;
+  if (editorDirty.has('da')) toast('В редакторе есть несохранённые правки — на оверлей уйдёт сохранённая версия', true);
   try {
-    const r = await api('/api/actions/donatealerttest', { method: 'POST', body: JSON.stringify({ id: daEditingId, amount }) });
+    const r = await api('/api/actions/donatealerttest', { method: 'POST', body: JSON.stringify({ id: daEditingId, amount, ...daTestWho() }) });
     toast(`Алерт «${r.tested}» ушёл в оверлей (${amount}₽) 🧪`);
   } catch (e) { toast(e.message, true); }
 });
@@ -7656,8 +7751,9 @@ $('#da-test').addEventListener('click', async () => {
 $('#da-close').addEventListener('click', daCloseEditor);
 
 // поле «сумма теста» в шапке: мок-тексты сцены живут от него; только превью, без пересборки props
-$('#da-test-amount').addEventListener('input', () => { if (daEditorOpen()) daEngine.renderOnly(); });
+$('#da-test-amount').addEventListener('input', () => { if (daEditorOpen()) daEngine.renderOnly(); daProbGlobal(); });
 $('#da-test-amount').addEventListener('change', () => { if (daEditorOpen()) daEngine.renderOnly(); });
+for (const id of ['#da-test-name', '#da-test-msg']) $(id).addEventListener('input', () => { if (daEditorOpen()) daEngine.renderOnly(); });
 
 // ---------- типы элементов сцены (общие свойства ставит движок) ----------
 
@@ -7669,7 +7765,7 @@ function daAddElement(o) {
 }
 $('#da-add-text').addEventListener('click', () => daAddElement({
   id: `text-${Date.now()}`, type: 'text', x: 560, y: 460, w: 800, h: 120, opacity: 100, z: daTopZ(), rotate: 0, radius: 0, borderColor: '', borderWidth: 0, visible: true,
-  text: '{user} — {amount}₽', color: '#ffffff', fontSize: 52, fontFamily: '',
+  text: '{username} — {amount}₽', color: '#ffffff', fontSize: 52, fontFamily: '', align: 'center',
 }));
 $('#da-add-backdrop').addEventListener('click', () => daAddElement({
   id: `backdrop-${Date.now()}`, type: 'backdrop', x: 460, y: 390, w: 1000, h: 300, opacity: 90, z: 0, rotate: 0, radius: 24, borderColor: '#ffb454', borderWidth: 0, visible: true, color: '#1a0f0a', image: '',
@@ -7738,7 +7834,7 @@ const daEngine = EditorEngine.create({
   props: $('#da-props'),
   objects: daObj.objects,
   k: daK,
-  onChange: () => editorDirtyOn('da'), // №16: жест движка (двигание, undo, удаление) — черновик «грязный»
+  onChange: () => { editorDirtyOn('da'); daRefreshTabsSoon(); }, // №16: жест движка (двигание, undo, удаление) — черновик «грязный»; вкладки — следом
   hotkeyGate: daEditorOpen,
   pasteScheduler: deferEditorInternalPaste,
   propsHint: '<p class="hint">Токены текста: {user} — ник, {amount} — сумма ₽, {message} — сообщение доната.</p>',
@@ -7749,10 +7845,27 @@ const daEngine = EditorEngine.create({
       render: (o, div, api) => {
         div.classList.add('da-mock-text');
         div.style.fontSize = `${(Number(o.fontSize) || 48) * api.k()}px`;
-        div.style.color = o.color || '#ffffff';
         if (o.fontFamily) div.style.fontFamily = o.fontFamily;
         div.style.borderRadius = `${(Number(o.radius) || 0) * api.k()}px`;
-        div.textContent = daFill(o.text || '{user} — {amount}₽');
+        const txt = daFill(o.text || '{user} — {amount}₽', o);
+        if (DAR) {
+          // тот же стиль, что у оверлея (daTextCss): без выравнивания оверлей ставит текст
+          // влево — сцена показывает правду, а не центр
+          const css = DAR.daTextCss(o, api.k());
+          Object.assign(div.style, css.box);
+          if (!css.box.justifyContent) div.style.justifyContent = 'flex-start';
+          const span = document.createElement('span');
+          span.className = 'da-txt';
+          Object.assign(span.style, css.text);
+          if (!css.text.textAlign) span.style.textAlign = 'left';
+          span.textContent = txt;
+          div.appendChild(span);
+          if (o.autoFit === true) setTimeout(() => daFitEditorText(div, span, o, api.k()), 0);
+        } else {
+          div.style.color = o.color || '#ffffff';
+          div.textContent = txt;
+        }
+        if (o.autoFit === true) return; // подгон шрифта: коробка фиксированная
         setTimeout(() => { // высота — по содержимому (перенос строк), для рамки и магнитов
           const r = div.getBoundingClientRect();
           if (r.height && api.k() > 0) {
@@ -7763,6 +7876,7 @@ const daEngine = EditorEngine.create({
       },
       props: (o) => `
         <label>текст <textarea id="dap-text" rows="2" maxlength="400" style="width:100%;resize:vertical">${esc(o.text ?? '')}</textarea></label>
+        <div class="am-sound-row"><button class="act ghost" id="dap-style" title="шрифт, жирность, градиент, обводка, тень, свечение, выравнивание">🎨 стилизовать шрифт</button></div>
         <label>шрифт, px
           <div class="am-sound-row"><input type="number" id="dap-fs" min="8" max="200" value="${Number(o.fontSize) || 48}" style="width:70px" /></div>
         </label>
@@ -7779,6 +7893,7 @@ const daEngine = EditorEngine.create({
           <div class="am-sound-row"><span class="hint">цвет</span><input type="color" id="dap-bcolor" value="${esc(o.borderColor || '#ffb454')}" /><span class="hint">толщ</span><input type="range" id="dap-bw" min="0" max="12" value="${o.borderWidth ?? 0}" style="width:90px" /><span class="hint" id="dap-bw-val">${o.borderWidth ?? 0}px</span></div>
         </label>`,
       bind: (o, api) => {
+        $('#dap-style')?.addEventListener('click', () => daStylerOpen(o.id));
         $('#dap-text')?.addEventListener('input', () => { api.pushThrottled(); o.text = $('#dap-text').value; api.renderOnly(); });
         $('#dap-text')?.addEventListener('change', () => api.rerender());
         daBindNum(api, '#dap-fs', (el) => { o.fontSize = Math.max(8, Math.min(200, Number(el.value) || 8)); });
@@ -7947,6 +8062,711 @@ const daEngine = EditorEngine.create({
   daEngine.pushThrottled = () => { editorDirtyOn('da'); pushThrRaw(); };
 }
 
+// ---------- вкладки вариации (Основные / Вид / Изображение / Звук / Текст / Анимация / Озвучка / Дополнительно) ----------
+// Правят тот же алерт: поля алерта (имя, условие, тайминги, озвучка, чат) читаются при
+// «💾 Сохранить», а картинка/звук/тексты/анимации/фоны — это объекты сцены ниже
+// (каждая правка — снимок истории движка: ctrl+z откатывает и их).
+
+let daTab = 'main';
+let daCompose = { kind: '', box: null }; // последняя композиция «Вида» (рамка — чтобы повтор не «уползал»)
+const DA_OBJ_TABS = ['image', 'sound', 'text', 'anim', 'extra'];
+
+function daShowTab(name) {
+  daTab = name || 'main';
+  $$('#da-editor-card .da-tab').forEach((b) => b.classList.toggle('active', b.dataset.datab === daTab));
+  $$('#da-editor-card .da-tabpane').forEach((p) => p.classList.toggle('hidden', p.dataset.datab !== daTab));
+  if (DA_OBJ_TABS.includes(daTab)) daRenderTab(daTab);
+  if (daTab === 'view') daMarkLayout();
+  if (daTab === 'tts') daTtsRefresh();
+  if (daTab === 'main') daProbUpdate();
+}
+$('#da-editor-card .da-tabs').addEventListener('click', (e) => {
+  const b = e.target.closest('.da-tab');
+  if (b) daShowTab(b.dataset.datab);
+});
+
+/** Перерисовать открытую вкладку объектов (после жеста на сцене/undo); фокус в поле вкладки — не трогаем. */
+function daRefreshTabs() {
+  if (!daEditorOpen() || !DA_OBJ_TABS.includes(daTab)) return;
+  const pane = $(`#da-tab-${daTab}`);
+  if (pane && pane.contains(document.activeElement) && document.activeElement.matches('input, textarea, select')) return;
+  daRenderTab(daTab);
+}
+let daRefreshT = 0;
+function daRefreshTabsSoon() {
+  clearTimeout(daRefreshT);
+  daRefreshT = setTimeout(daRefreshTabs, 60);
+}
+
+function daRenderTab(name) {
+  try {
+    if (name === 'image') daRenderImageTab();
+    else if (name === 'sound') daRenderSoundTab();
+    else if (name === 'text') daRenderTextTab();
+    else if (name === 'anim') daRenderAnimTab();
+    else if (name === 'extra') daRenderExtraTab();
+  } catch (e) { console.warn('[da] вкладка', name, e); }
+}
+
+/** Роли сцены: медиа / заголовок / сообщение / подложка (индексы, -1 — нет). */
+function daRoles() {
+  if (DAR) return DAR.daComposeRoles(daObj.objects);
+  const list = daObj.objects;
+  const media = list.findIndex((o) => (o.type === 'image' || o.type === 'video') && o.visible !== false);
+  const message = list.findIndex((o) => o.type === 'text' && (o.role === 'message' || /\{message\}/.test(String(o.text ?? ''))));
+  const title = list.findIndex((o, i) => o.type === 'text' && i !== message);
+  return { media, title, message, backdrop: list.findIndex((o) => o.type === 'backdrop') };
+}
+
+/** Пара «ползунок + число» (как у DA): связать и выставить значение. */
+function daSetPair(numSel, v) {
+  const n = $(numSel);
+  const r = $(`${numSel}-r`);
+  if (n) n.value = v;
+  if (r) r.value = v;
+}
+function daPair(numSel, onChange) {
+  const n = $(numSel);
+  const r = $(`${numSel}-r`);
+  r?.addEventListener('input', () => { n.value = r.value; onChange?.(); });
+  n?.addEventListener('input', () => { if (n.value !== '') r.value = n.value; onChange?.(); });
+}
+for (const id of ['#da-duration', '#da-fade', '#da-tdelay', '#da-tdur']) daPair(id, () => editorDirtyOn('da'));
+
+// ---------- Основные: вес/частота + шансы ----------
+
+function daSetWeight(w) {
+  const n = DAR ? DAR.daWeight(w) : (Number(w) > 0 ? Number(w) : 3);
+  const name = n === 1 ? 'rare' : n === 3 ? 'mid' : n === 6 ? 'often' : 'custom';
+  $('#da-weight').value = name;
+  $('#da-weight-num').value = n;
+  $('#da-weight-num').classList.toggle('hidden', name !== 'custom');
+}
+function daGetWeight() {
+  const v = $('#da-weight').value;
+  if (v === 'rare') return 1;
+  if (v === 'often') return 6;
+  if (v === 'custom') {
+    const n = Number(String($('#da-weight-num').value).replace(',', '.'));
+    return Number.isFinite(n) && n > 0 ? Math.max(0.1, Math.min(100, n)) : 3;
+  }
+  return 3;
+}
+$('#da-weight').addEventListener('change', () => {
+  $('#da-weight-num').classList.toggle('hidden', $('#da-weight').value !== 'custom');
+  editorDirtyOn('da');
+  daProbUpdate();
+});
+for (const id of ['#da-weight-num', '#da-from', '#da-to', '#da-eq', '#da-prob-amount']) $(id).addEventListener('input', daProbUpdate);
+$('#da-on').addEventListener('change', daProbUpdate);
+for (const id of ['#da-name', '#da-group', '#da-chat-template']) $(id).addEventListener('input', () => editorDirtyOn('da'));
+$('#da-chat-on').addEventListener('change', () => editorDirtyOn('da'));
+
+/** «при 500 ₽: A 30% · B 50%» — с черновиком редактора на месте сохранённого. */
+function daProbUpdate() {
+  const out = $('#da-prob');
+  if (!out || !daEditingId) return;
+  if (!DAR) { out.textContent = ''; return; }
+  const amount = Number(String($('#da-prob-amount').value || $('#da-test-amount').value).replace(',', '.')) || 0;
+  const draft = daCollectAlert();
+  const list = daAlerts().some((a) => a.id === draft.id)
+    ? daAlerts().map((a) => (a.id === draft.id ? { ...a, ...draft } : a))
+    : [...daAlerts(), draft];
+  const rows = DAR.daProbabilities(list, amount, {});
+  out.textContent = DAR.daProbText(rows, amount) + (rows.some((r) => r.id === draft.id) ? '' : ' (этот вариант не выпадает)');
+}
+
+/** Шансы по сохранённому списку для суммы теста (карточка сверху). */
+function daProbGlobal() {
+  const out = $('#da-prob-global');
+  if (!out) return;
+  if (!DAR || !daAlerts().length) { out.textContent = ''; return; }
+  const amount = Number(String($('#da-test-amount').value).replace(',', '.')) || 0;
+  out.textContent = `🎲 ${DAR.daProbText(DAR.daProbabilities(daAlerts(), amount, {}), amount)}${window.__settings?.donateAlerts?.noRepeat ? ' (без учёта «не повторять подряд»)' : ''}`;
+}
+
+// ---------- Вид: пять композиций ----------
+
+const DA_LAYOUT_NAMES = { top: 'картинка сверху, текст снизу', bottom: 'картинка снизу, текст сверху', left: 'картинка слева, текст справа', right: 'картинка справа, текст слева', back: 'картинка фоном, текст поверх' };
+
+function daMarkLayout() {
+  $$('#da-layouts .da-layout-card').forEach((b) => b.classList.toggle('active', b.dataset.kind === daCompose.kind));
+}
+
+/** Разложить сцену по композиции kind (подтверждение, если двигаются уже расставленные объекты). */
+function daApplyLayout(kind, { ask = true } = {}) {
+  if (!DAR) { toast('Модуль редактора ещё грузится — секунду', true); return false; }
+  const res = DAR.daComposeLayout(kind, daObj.objects, { savedBox: daCompose.box });
+  if (ask && res.moved && !confirm(`«${DA_LAYOUT_NAMES[kind]}»: картинка, тексты и подложка встанут по композиции — уже расставленные объекты сдвинутся. Разложить? (откат — ctrl+z)`)) return false;
+  daEngine.push();
+  daObj.objects.length = 0;
+  daObj.objects.push(...res.objects);
+  daCompose = { kind, box: res.box };
+  daEngine.rerender();
+  daMarkLayout();
+  daRefreshTabs();
+  return true;
+}
+$('#da-layouts').addEventListener('click', (e) => {
+  const b = e.target.closest('.da-layout-card');
+  if (b && daApplyLayout(b.dataset.kind)) toast(`Вид: ${DA_LAYOUT_NAMES[b.dataset.kind]} (ctrl+z — откатить)`);
+});
+
+// ---------- Изображение ----------
+
+function daMediaPreviewHtml(o) {
+  const file = o ? (o.type === 'video' ? o.video : o.image) : '';
+  if (!file) return '<div class="da-media-preview da-media-empty">нет картинки/видео</div>';
+  const src = `/media/${encodeURIComponent(file)}`;
+  return o.type === 'video'
+    ? `<div class="da-media-preview"><video src="${src}" muted autoplay loop playsinline></video></div>`
+    : `<div class="da-media-preview"><img src="${src}" alt="" /></div>`;
+}
+
+function daRenderImageTab() {
+  const r = daRoles();
+  const o = r.media >= 0 ? daObj.objects[r.media] : null;
+  const cur = o ? (o.type === 'video' ? o.video : o.image) : '';
+  const imgs = __mediaFiles.filter((f) => DA_IMG_EXT.includes(fileExt(f)));
+  const vids = __mediaFiles.filter((f) => DA_VID_EXT.includes(fileExt(f)));
+  const opt = (f) => `<option value="${esc(f)}"${f === cur ? ' selected' : ''}>${esc(f)}</option>`;
+  $('#da-tab-image').innerHTML = `
+    <div class="da-media-row">
+      ${daMediaPreviewHtml(o)}
+      <div>
+        <label>файл (картинка, гиф или webm/mp4)
+          <select id="da-img-file" style="max-width:320px">
+            <option value="">— без картинки —</option>
+            ${imgs.length ? `<optgroup label="Картинки и гифки">${imgs.map(opt).join('')}</optgroup>` : ''}
+            ${vids.length ? `<optgroup label="Видео">${vids.map(opt).join('')}</optgroup>` : ''}
+          </select>
+        </label>
+        <div class="am-sound-row">
+          <button class="act ghost" id="da-img-up" title="загрузить в overlay-media и поставить сюда">⬆ загрузить…</button>
+          <button class="act ghost" id="da-img-del" title="убрать картинку/видео со сцены (ctrl+z вернёт)"${o ? '' : ' disabled'}>🗑 удалить</button>
+        </div>
+        ${o?.type === 'video' ? `<label><input type="checkbox" id="da-img-vsnd"${o.videoSound === false ? '' : ' checked'} /> звук из видео</label>
+        <label class="hint">громкость видео <span class="da-slide"><input type="range" id="da-img-vol-r" min="0" max="100" value="${Number(o.volume ?? 85)}" /><input type="number" id="da-img-vol" min="0" max="100" value="${Number(o.volume ?? 85)}" style="width:60px" /></span></label>` : ''}
+        <p class="hint">Это главная картинка композиции «Вид» — первая видимая картинка/видео на сцене. Картинка/видео висит всю длительность алерта (задержка/длительность текста её не касаются). Остальные картинки правь прямо на сцене.</p>
+      </div>
+    </div>`;
+  $('#da-img-file').addEventListener('change', () => daSetMedia($('#da-img-file').value));
+  $('#da-img-up').addEventListener('click', () => daUploadFile('image/png,image/jpeg,image/webp,image/gif,image/svg+xml,video/mp4,video/webm', (name) => daSetMedia(name)));
+  $('#da-img-del').addEventListener('click', () => daSetMedia(''));
+  if (o?.type === 'video') {
+    $('#da-img-vsnd').addEventListener('change', () => { daEngine.push(); o.videoSound = $('#da-img-vsnd').checked; daEngine.rerender(); });
+    daPair('#da-img-vol', () => { daEngine.pushThrottled(); o.volume = Math.max(0, Math.min(100, Number($('#da-img-vol').value) || 0)); daEngine.renderOnly(); });
+  }
+}
+
+/** Поставить файл главной картинкой/видео (тип объекта меняется по файлу); '' — убрать объект. */
+function daSetMedia(name) {
+  const r = daRoles();
+  const isVid = DA_VID_EXT.includes(fileExt(name));
+  daEngine.push();
+  if (!name) {
+    if (r.media >= 0) daObj.objects.splice(r.media, 1);
+  } else if (r.media >= 0) {
+    const o = daObj.objects[r.media];
+    if (isVid) {
+      o.type = 'video'; o.video = name; delete o.image;
+      o.volume ??= 85; o.videoSound ??= true;
+    } else {
+      o.type = 'image'; o.image = name; delete o.video; delete o.volume; delete o.videoSound;
+    }
+  } else {
+    const base = { id: `${isVid ? 'video' : 'image'}-${Date.now()}`, x: 760, y: 150, w: isVid ? 480 : 400, h: isVid ? 270 : 300, opacity: 100, z: daTopZ(), rotate: 0, radius: 16, borderColor: '', borderWidth: 0, visible: true };
+    daObj.objects.push(isVid ? { ...base, type: 'video', video: name, volume: 85, videoSound: true } : { ...base, type: 'image', image: name });
+    // композиция уже выбрана — новая картинка встаёт в своё место (тексты подвинутся — спросим)
+    if (daCompose.kind && DAR) {
+      const res = DAR.daComposeLayout(daCompose.kind, daObj.objects, { savedBox: daCompose.box });
+      if (!res.moved || confirm(`Разложить заново по «${DA_LAYOUT_NAMES[daCompose.kind]}», чтобы картинка встала на своё место?`)) {
+        daObj.objects.length = 0;
+        daObj.objects.push(...res.objects);
+        daCompose.box = res.box;
+      }
+    }
+  }
+  editorDirtyOn('da');
+  daEngine.rerender();
+  daRenderImageTab();
+}
+
+// ---------- Звук ----------
+
+function daRenderSoundTab() {
+  const i = daObj.objects.findIndex((o) => o.type === 'sound');
+  const o = i >= 0 ? daObj.objects[i] : null;
+  const volv = Number(o?.volume ?? 80);
+  $('#da-tab-sound').innerHTML = `
+    <label>файл звука <select id="da-snd-file" style="max-width:320px">${daMediaOptions(o?.sound || '', DA_SND_EXT, '— без звука —')}</select></label>
+    <div class="am-sound-row">
+      <button class="act ghost" id="da-snd-up" title="загрузить звук">⬆ загрузить…</button>
+      <button class="act ghost" id="da-snd-play" title="послушать прямо в панели"${o?.sound ? '' : ' disabled'}>▶ послушать</button>
+      <button class="act ghost" id="da-snd-del" title="убрать звук (ctrl+z вернёт)"${o ? '' : ' disabled'}>🗑 удалить</button>
+    </div>
+    <label class="hint">громкость, % <span class="da-slide"><input type="range" id="da-snd-vol-r" min="0" max="100" value="${volv}"${o ? '' : ' disabled'} /><input type="number" id="da-snd-vol" min="0" max="100" value="${volv}" style="width:60px"${o ? '' : ' disabled'} /></span></label>
+    <p class="hint">Звук играет в оверлее со стартом алерта. Озвучка сообщения (вкладка «Озвучка») начинается, когда он доиграет. Второй и следующие звуки — объектами на сцене.</p>`;
+  $('#da-snd-file').addEventListener('change', () => daSetSound($('#da-snd-file').value));
+  $('#da-snd-up').addEventListener('click', () => daUploadFile('audio/mpeg,audio/ogg,audio/wav,audio/x-m4a,audio/flac', (name) => daSetSound(name)));
+  $('#da-snd-del').addEventListener('click', () => {
+    if (i < 0) return;
+    daEngine.push();
+    daObj.objects.splice(i, 1);
+    daEngine.rerender();
+    daRenderSoundTab();
+  });
+  $('#da-snd-play').addEventListener('click', () => {
+    if (!o?.sound) return;
+    try {
+      const a = new Audio(`/media/${encodeURIComponent(o.sound)}`);
+      a.volume = Math.max(0.001, Math.min(1, Number(o.volume ?? 80) / 100));
+      a.play().catch(() => toast('Браузер не дал проиграть — кликни по странице и ещё раз', true));
+    } catch { /* превью не критично */ }
+  });
+  if (o) daPair('#da-snd-vol', () => { daEngine.pushThrottled(); o.volume = Math.max(0, Math.min(100, Number($('#da-snd-vol').value) || 0)); daEngine.renderOnly(); });
+}
+
+function daSetSound(name) {
+  const i = daObj.objects.findIndex((o) => o.type === 'sound');
+  daEngine.push();
+  if (i >= 0) {
+    if (name) daObj.objects[i].sound = name;
+    else daObj.objects.splice(i, 1);
+  } else if (name) {
+    daObj.objects.push({ id: `sound-${Date.now()}`, type: 'sound', x: 40, y: 40, w: 210, h: 52, opacity: 100, z: daTopZ(), rotate: 0, radius: 12, borderColor: '', borderWidth: 0, visible: true, sound: name, volume: 80 });
+  }
+  editorDirtyOn('da');
+  daEngine.rerender();
+  daRenderSoundTab();
+}
+
+// ---------- Текст: заголовок + сообщение ----------
+
+/** Объект роли (создаётся, если его нет: снимок истории до создания). */
+function daEnsureText(role) {
+  const r = daRoles();
+  const idx = role === 'title' ? r.title : r.message;
+  if (idx >= 0) {
+    daObj.objects[idx].role = role; // эвристика стала явной ролью
+    return daObj.objects[idx];
+  }
+  daEngine.push();
+  const o = role === 'title'
+    ? { id: `text-${Date.now()}-t`, type: 'text', role: 'title', align: 'center', x: 480, y: 420, w: 960, h: 110, opacity: 100, z: daTopZ(), rotate: 0, radius: 0, borderColor: '', borderWidth: 0, visible: true, text: '{username} - {amount}!', color: '#ffd9a0', fontSize: 56, fontFamily: '' }
+    : { id: `text-${Date.now()}-m`, type: 'text', role: 'message', align: 'center', x: 560, y: 570, w: 800, h: 90, opacity: 90, z: daTopZ(), rotate: 0, radius: 0, borderColor: '', borderWidth: 0, visible: true, text: '{message}', color: '#fff5eb', fontSize: 30, fontFamily: '' };
+  daObj.objects.push(o);
+  daEngine.rerender();
+  return o;
+}
+
+function daRenderTextTab() {
+  const r = daRoles();
+  const t = r.title >= 0 ? daObj.objects[r.title] : null;
+  const m = r.message >= 0 ? daObj.objects[r.message] : null;
+  $('#da-tab-text').innerHTML = `
+    <label>заголовок <span class="am-sound-row"><input type="text" id="da-tt-title" class="wide" maxlength="400" value="${esc(t?.text ?? '')}" placeholder="{username} - {amount}!" /><button class="act ghost" id="da-tt-title-style" title="шрифт, градиент, обводка, тень, свечение">🎨 стилизовать шрифт</button></span></label>
+    <label>сообщение <span class="am-sound-row"><input type="text" id="da-tt-msg" class="wide" maxlength="400" value="${esc(m?.text ?? '')}" placeholder="{message}" /><button class="act ghost" id="da-tt-msg-style" title="шрифт, градиент, обводка, тень, свечение">🎨 стилизовать шрифт</button></span></label>
+    <div class="addrow">
+      <label><input type="checkbox" id="da-tt-wrap"${m?.wrap === false ? '' : ' checked'} /> переносить строки</label>
+      <label title="длинное сообщение уменьшает шрифт, пока не влезет в рамку (не меньше минимума)"><input type="checkbox" id="da-tt-fit"${m?.autoFit === true ? ' checked' : ''} /> уменьшать шрифт, чтобы влезло</label>
+      <label class="hint">мин. размер, px <input type="number" id="da-tt-min" min="8" max="200" value="${Number(m?.minFontSize ?? 14)}" style="width:64px" /></label>
+      <label class="hint" title="длиннее — обрезается с «…»; 0 — без лимита">макс. длина сообщения <input type="number" id="da-tt-max" min="0" max="1000" value="${Number(m?.maxLength ?? 0)}" style="width:70px" /></label>
+    </div>
+    <p class="hint">Теги: <code>{username}</code> (или <code>{user}</code>) — ник, <code>{amount}</code> — сумма ₽, <code>{message}</code> — сообщение доната. Нет объекта заголовка/сообщения — появится при вводе. Тексты подчиняются «задержке» и «длительности текста» (вкладка «Основные»).</p>`;
+  const bindTpl = (sel, role) => {
+    $(sel).addEventListener('input', () => {
+      const o = daEnsureText(role);
+      daEngine.pushThrottled();
+      o.text = $(sel).value;
+      daEngine.renderOnly();
+    });
+    $(sel).addEventListener('change', () => daEngine.rerender());
+  };
+  bindTpl('#da-tt-title', 'title');
+  bindTpl('#da-tt-msg', 'message');
+  $('#da-tt-title-style').addEventListener('click', () => daStylerOpen(daEnsureText('title').id));
+  $('#da-tt-msg-style').addEventListener('click', () => daStylerOpen(daEnsureText('message').id));
+  const msgSet = (fn) => { const o = daEnsureText('message'); daEngine.pushThrottled(); fn(o); daEngine.renderOnly(); };
+  $('#da-tt-wrap').addEventListener('change', () => msgSet((o) => { o.wrap = $('#da-tt-wrap').checked; }));
+  $('#da-tt-fit').addEventListener('change', () => msgSet((o) => { o.autoFit = $('#da-tt-fit').checked; }));
+  $('#da-tt-min').addEventListener('input', () => msgSet((o) => { o.minFontSize = Math.max(8, Math.min(200, Number($('#da-tt-min').value) || 14)); }));
+  $('#da-tt-max').addEventListener('input', () => msgSet((o) => { o.maxLength = Math.max(0, Math.min(1000, Math.round(Number($('#da-tt-max').value) || 0))); }));
+}
+
+/** Подгон шрифта на сцене редактора (как в оверлее: оценка + доводка измерением). */
+function daFitEditorText(div, span, o, k) {
+  if (!DAR || !div.isConnected) return;
+  const min = Math.max(4, (Number(o.minFontSize) || 14) * k);
+  let fs = DAR.daFitFontSize({
+    text: span.textContent, fontSize: Number(o.fontSize) || 32, minSize: Number(o.minFontSize) || 14,
+    w: Number(o.w) || 100, h: Number(o.h) || 100, lineHeight: Number(o.lineHeight) || 1.2, wrap: o.wrap !== false,
+  }) * k;
+  div.style.fontSize = `${fs}px`;
+  for (let i = 0; i < 80 && fs > min && (span.scrollHeight > div.clientHeight + 1 || span.scrollWidth > div.clientWidth + 1); i++) {
+    fs = Math.max(min, fs - Math.max(0.5, fs * 0.05));
+    div.style.fontSize = `${fs}px`;
+  }
+}
+
+// ---------- 🎨 стилизатор шрифта (поповер) ----------
+
+let daStylerId = null;
+const DA_WEIGHTS_FONT = [[300, 'тонкий 300'], [400, 'обычный 400'], [500, 'средний 500'], [600, 'полужирный 600'], [700, 'жирный 700'], [800, 'очень жирный 800'], [900, 'чёрный 900']];
+
+function daStylerClose() {
+  daStylerId = null;
+  $('#da-styler')?.classList.add('hidden');
+}
+
+function daStylerOpen(id) {
+  const o = daObj.objects.find((x) => x.id === id);
+  if (!o || o.type !== 'text') return;
+  daStylerId = id;
+  const pc = (v, d) => (DAR ? DAR.daParseColor(v, d) : { hex: d, alpha: 100 });
+  const sh = pc(o.shadowColor || 'rgba(0,0,0,.85)', '#000000');
+  const fontKnown = FONT_CHOICES.some(([v]) => v === (o.fontFamily || ''));
+  const num = (v, d) => (v === undefined || v === null || v === '' ? d : v);
+  const el = $('#da-styler');
+  el.innerHTML = `
+    <div class="da-styler-head"><b>🎨 Шрифт: ${esc(o.role === 'title' ? 'заголовок' : o.role === 'message' ? 'сообщение' : String(o.text || 'текст').slice(0, 24))}</b><button class="act ghost" id="dst-close" title="закрыть">✕</button></div>
+    <label>семейство <select id="dst-font">${fontOptions(fontKnown ? o.fontFamily : '')}<option value="__custom"${fontKnown ? '' : ' selected'}>свой шрифт…</option></select></label>
+    <input type="text" id="dst-font-custom" class="${fontKnown ? 'hidden' : ''}" maxlength="80" placeholder="имя шрифта, установленного в системе (например: Impact)" value="${fontKnown ? '' : esc(o.fontFamily || '')}" />
+    <div class="addrow">
+      <label class="hint">размер, px <input type="number" id="dst-size" min="8" max="200" value="${Number(o.fontSize) || 48}" style="width:64px" /></label>
+      <label class="hint">насыщенность <select id="dst-weight">${DA_WEIGHTS_FONT.map(([v, l]) => `<option value="${v}"${Number(num(o.fontWeight, 700)) === v ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
+      <label><input type="checkbox" id="dst-italic"${o.italic === true ? ' checked' : ''} /> курсив</label>
+    </div>
+    <div class="addrow">
+      <label class="hint">цвет <input type="color" id="dst-color" value="${esc(pc(o.color, '#ffffff').hex)}" /></label>
+      <label><input type="checkbox" id="dst-grad"${o.gradient === true ? ' checked' : ''} /> градиент →</label>
+      <input type="color" id="dst-color2" value="${esc(pc(o.color2 || '#ffb454', '#ffb454').hex)}" />
+      <label class="hint">угол <input type="number" id="dst-angle" min="0" max="360" value="${Number(num(o.gradientAngle, 90))}" style="width:60px" /></label>
+    </div>
+    <div class="addrow">
+      <label class="hint">межбуквенный, px <input type="number" id="dst-ls" min="-10" max="50" step="0.5" value="${Number(num(o.letterSpacing, 0))}" style="width:60px" /></label>
+      <label class="hint" title="0 — обычная">высота строки <input type="number" id="dst-lh" min="0" max="3" step="0.05" value="${Number(num(o.lineHeight, 0))}" style="width:60px" /></label>
+      <label class="hint">выравнивание <select id="dst-align">
+        <option value=""${!o.align ? ' selected' : ''}>как было (влево)</option>
+        <option value="left"${o.align === 'left' ? ' selected' : ''}>влево</option>
+        <option value="center"${o.align === 'center' ? ' selected' : ''}>по центру</option>
+        <option value="right"${o.align === 'right' ? ' selected' : ''}>вправо</option>
+      </select></label>
+    </div>
+    <div class="addrow">
+      <label class="hint">обводка, px <input type="number" id="dst-sw" min="0" max="20" step="0.5" value="${Number(num(o.strokeWidth, 0))}" style="width:60px" /></label>
+      <input type="color" id="dst-sc" value="${esc(pc(o.strokeColor || '#000000', '#000000').hex)}" />
+    </div>
+    <div class="addrow">
+      <label><input type="checkbox" id="dst-sh"${o.shadow === false ? '' : ' checked'} /> тень</label>
+      <label class="hint">x <input type="number" id="dst-sx" min="-50" max="50" value="${Number(num(o.shadowX, 0))}" style="width:52px" /></label>
+      <label class="hint">y <input type="number" id="dst-sy" min="-50" max="50" value="${Number(num(o.shadowY, 2))}" style="width:52px" /></label>
+      <label class="hint">размытие <input type="number" id="dst-sb" min="0" max="100" value="${Number(num(o.shadowBlur, 10))}" style="width:52px" /></label>
+      <input type="color" id="dst-shc" value="${esc(sh.hex)}" />
+      <label class="hint">прозр. <input type="range" id="dst-sha" min="0" max="100" value="${sh.alpha}" style="width:70px" /></label>
+    </div>
+    <div class="addrow">
+      <label class="hint">свечение, px <input type="number" id="dst-glow" min="0" max="60" value="${Number(num(o.glow, 0))}" style="width:60px" /></label>
+      <input type="color" id="dst-glowc" value="${esc(pc(o.glowColor || o.color || '#ffffff', '#ffffff').hex)}" />
+    </div>
+    <p class="hint">Шрифт должен быть установлен на ПК, где открыт OBS (загрузки своих шрифтов в боте нет).</p>`;
+  el.classList.remove('hidden');
+  const set = (fn, full = false) => {
+    const obj = daObj.objects.find((x) => x.id === daStylerId);
+    if (!obj) { daStylerClose(); return; }
+    daEngine.pushThrottled();
+    fn(obj);
+    if (full) daEngine.rerender(); else daEngine.renderOnly();
+  };
+  const v = (sel) => $(sel).value;
+  const n = (sel, min, max, d) => { const x = Number(String($(sel).value).replace(',', '.')); return Number.isFinite(x) ? Math.max(min, Math.min(max, x)) : d; };
+  $('#dst-close').addEventListener('click', daStylerClose);
+  $('#dst-font').addEventListener('change', () => {
+    const custom = v('#dst-font') === '__custom';
+    $('#dst-font-custom').classList.toggle('hidden', !custom);
+    set((x) => { x.fontFamily = custom ? v('#dst-font-custom').trim() : v('#dst-font'); }, true);
+  });
+  $('#dst-font-custom').addEventListener('input', () => set((x) => { x.fontFamily = v('#dst-font-custom').replace(/[;{}<>]/g, '').trim().slice(0, 80); }));
+  $('#dst-size').addEventListener('input', () => set((x) => { x.fontSize = Math.round(n('#dst-size', 8, 200, 48)); }));
+  $('#dst-weight').addEventListener('change', () => set((x) => { x.fontWeight = Number(v('#dst-weight')); }));
+  $('#dst-italic').addEventListener('change', () => set((x) => { x.italic = $('#dst-italic').checked; }));
+  $('#dst-color').addEventListener('input', () => set((x) => { x.color = v('#dst-color'); }));
+  $('#dst-grad').addEventListener('change', () => set((x) => { x.gradient = $('#dst-grad').checked; x.color2 = v('#dst-color2'); }));
+  $('#dst-color2').addEventListener('input', () => set((x) => { x.color2 = v('#dst-color2'); }));
+  $('#dst-angle').addEventListener('input', () => set((x) => { x.gradientAngle = Math.round(n('#dst-angle', 0, 360, 90)); }));
+  $('#dst-ls').addEventListener('input', () => set((x) => { x.letterSpacing = n('#dst-ls', -10, 50, 0); }));
+  $('#dst-lh').addEventListener('input', () => set((x) => { x.lineHeight = n('#dst-lh', 0, 3, 0); }));
+  $('#dst-align').addEventListener('change', () => set((x) => { x.align = v('#dst-align'); }));
+  $('#dst-sw').addEventListener('input', () => set((x) => { x.strokeWidth = n('#dst-sw', 0, 20, 0); x.strokeColor = v('#dst-sc'); }));
+  $('#dst-sc').addEventListener('input', () => set((x) => { x.strokeColor = v('#dst-sc'); }));
+  const shadowColor = () => (DAR ? DAR.daRgba(v('#dst-shc'), Number(v('#dst-sha'))) : v('#dst-shc'));
+  $('#dst-sh').addEventListener('change', () => set((x) => { x.shadow = $('#dst-sh').checked; }));
+  for (const [sel, key, min, max, d] of [['#dst-sx', 'shadowX', -50, 50, 0], ['#dst-sy', 'shadowY', -50, 50, 2], ['#dst-sb', 'shadowBlur', 0, 100, 10]]) {
+    $(sel).addEventListener('input', () => set((x) => { x[key] = Math.round(n(sel, min, max, d)); }));
+  }
+  $('#dst-shc').addEventListener('input', () => set((x) => { x.shadowColor = shadowColor(); }));
+  $('#dst-sha').addEventListener('input', () => set((x) => { x.shadowColor = shadowColor(); }));
+  $('#dst-glow').addEventListener('input', () => set((x) => { x.glow = Math.round(n('#dst-glow', 0, 60, 0)); x.glowColor = v('#dst-glowc'); }));
+  $('#dst-glowc').addEventListener('input', () => set((x) => { x.glowColor = v('#dst-glowc'); }));
+}
+
+// ---------- Анимация ----------
+
+const DA_ANIM_LABELS = { none: 'нет', fade: 'проявление', slide: 'выезд', 'zoom-in': 'увеличение', 'zoom-out': 'уменьшение', bounce: 'прыжок', shake: 'тряска', flip: 'переворот' };
+const DA_DIR_LABELS = { left: 'слева', right: 'справа', top: 'сверху', bottom: 'снизу' };
+let daAnimSel = null; // id выбранного объекта на вкладке «Анимация»
+
+function daObjLabel(o) {
+  if (o.type === 'text') return `📝 ${o.role === 'title' ? 'заголовок' : o.role === 'message' ? 'сообщение' : 'текст'}: ${String(o.text || '').slice(0, 28)}`;
+  return { image: '🖼 картинка', video: '🎬 видео', backdrop: '🟫 подложка' }[o.type] || o.type;
+}
+
+function daAnimRowHtml(phase, a) {
+  const s = DAR ? DAR.daAnimSpec(a) : { type: 'none', dir: 'left', dur: 0.6, delay: 0 };
+  return `<div class="addrow">
+      <b class="hint">${phase === 'in' ? 'Вход' : 'Выход'}:</b>
+      <select id="da-an-${phase}-type">${Object.entries(DA_ANIM_LABELS).map(([k, l]) => `<option value="${k}"${s.type === k ? ' selected' : ''}>${l}</option>`).join('')}</select>
+      <select id="da-an-${phase}-dir" class="${s.type === 'slide' ? '' : 'hidden'}">${Object.entries(DA_DIR_LABELS).map(([k, l]) => `<option value="${k}"${s.dir === k ? ' selected' : ''}>${l}</option>`).join('')}</select>
+      <label class="hint">длит., сек <input type="number" id="da-an-${phase}-dur" min="0.1" max="5" step="0.1" value="${s.dur}" style="width:60px" /></label>
+      <label class="hint" title="${phase === 'in' ? 'после появления объекта' : 'уйти раньше конца на столько секунд'}">задержка, сек <input type="number" id="da-an-${phase}-delay" min="0" max="30" step="0.1" value="${s.delay}" style="width:60px" /></label>
+    </div>`;
+}
+
+function daRenderAnimTab() {
+  const list = daObj.objects.filter((o) => o.type !== 'sound');
+  const pane = $('#da-tab-anim');
+  if (!list.length) { pane.innerHTML = '<p class="hint">На сцене нет объектов для анимации.</p>'; return; }
+  const selObj = daEngine.selected();
+  if (!list.some((o) => o.id === daAnimSel)) daAnimSel = (selObj && selObj.type !== 'sound' ? selObj.id : null) ?? list[0].id;
+  const o = list.find((x) => x.id === daAnimSel);
+  pane.innerHTML = `
+    <label>объект <select id="da-an-obj">${list.map((x) => `<option value="${esc(x.id)}"${x.id === daAnimSel ? ' selected' : ''}>${esc(daObjLabel(x))}</option>`).join('')}</select></label>
+    ${daAnimRowHtml('in', o.anim?.in)}
+    ${daAnimRowHtml('out', o.anim?.out)}
+    <div class="am-sound-row">
+      <button class="act ghost" id="da-an-play" title="вход → пауза → выход на сцене редактора">▶ превью анимации</button>
+      <button class="act ghost" id="da-an-play-all" title="все объекты: вход с задержкой текста, потом выход">▶ превью всего алерта</button>
+    </div>
+    <p class="hint">Тексты появляются после «задержки текста» (вкладка «Основные»), вход играет поверх неё. Выход заканчивается к концу показа объекта (у текста — к концу «длительности текста», у остального — к концу алерта; общий fade алерта — после).</p>`;
+  $('#da-an-obj').addEventListener('change', () => { daAnimSel = $('#da-an-obj').value; daRenderAnimTab(); });
+  for (const phase of ['in', 'out']) {
+    const upd = () => {
+      const obj = daObj.objects.find((x) => x.id === daAnimSel);
+      if (!obj) return;
+      daEngine.pushThrottled();
+      obj.anim = { in: obj.anim?.in ?? { type: 'none' }, out: obj.anim?.out ?? { type: 'none' } };
+      obj.anim[phase] = {
+        type: $(`#da-an-${phase}-type`).value,
+        dir: $(`#da-an-${phase}-dir`).value,
+        dur: Number($(`#da-an-${phase}-dur`).value) || 0.6,
+        delay: Number($(`#da-an-${phase}-delay`).value) || 0,
+      };
+      if (DAR) obj.anim[phase] = DAR.daAnimSpec(obj.anim[phase]);
+      $(`#da-an-${phase}-dir`).classList.toggle('hidden', obj.anim[phase].type !== 'slide');
+      editorDirtyOn('da');
+    };
+    for (const f of ['type', 'dir', 'dur', 'delay']) $(`#da-an-${phase}-${f}`).addEventListener(f === 'type' || f === 'dir' ? 'change' : 'input', upd);
+  }
+  $('#da-an-play').addEventListener('click', () => daPreviewAnim([daAnimSel], false));
+  $('#da-an-play-all').addEventListener('click', () => daPreviewAnim(daObj.objects.filter((x) => x.type !== 'sound').map((x) => x.id), true));
+}
+
+/** Превью анимаций на сцене редактора (Web Animations; кадры — из общего модуля, как в оверлее). */
+function daPreviewAnim(ids, timeline) {
+  if (!DAR) { toast('Модуль редактора ещё грузится — секунду', true); return; }
+  const timing = { durationSec: 30, textDelaySec: timeline ? Number($('#da-tdelay').value) || 0 : 0, textDurationSec: 0 };
+  let any = false;
+  for (const id of ids) {
+    const i = daObj.objects.findIndex((x) => x.id === id);
+    const o = daObj.objects[i];
+    const div = $(`#da-stage .plp-obj[data-i="${i}"]`);
+    if (!o || !div || typeof div.animate !== 'function') continue;
+    const base = { rotate: o.rotate, opacity: o.opacity ?? 100 };
+    const show = DAR.daObjTimeline(o, timing).showMs;
+    const fin = DAR.daAnimFrames(o.anim?.in, 'in', base);
+    const tin = DAR.daAnimTiming(o.anim?.in, 'in');
+    const inEnd = show + (fin.length ? tin.delay + tin.duration : 0);
+    if (show > 0 || fin.length) {
+      any = true;
+      const frames = fin.length ? fin : [{ opacity: 0 }, { opacity: 0 }];
+      div.animate(frames, { ...tin, delay: show + (fin.length ? tin.delay : 0), duration: fin.length ? tin.duration : 1 });
+      if (!fin.length) div.animate([{ opacity: 0 }, { opacity: 0 }], { duration: show, fill: 'none' });
+    }
+    const fout = DAR.daAnimFrames(o.anim?.out, 'out', base);
+    if (fout.length) {
+      any = true;
+      const tout = DAR.daAnimTiming(o.anim?.out, 'out');
+      div.animate(fout, { ...tout, delay: inEnd + 900, fill: 'none' });
+    }
+  }
+  if (!any) toast('У выбранного нет анимаций (и задержки текста) — выбери тип входа/выхода', true);
+}
+
+// ---------- Дополнительно: фон заголовка/сообщения ----------
+
+function daBgRowHtml(role, o) {
+  const c = DAR ? DAR.daParseColor(o?.bg || '', '#000000') : { hex: '#000000', alpha: 0 };
+  const on = Boolean(o?.bg);
+  return `<div class="addrow">
+      <label><input type="checkbox" id="da-bg-${role}-on"${on ? ' checked' : ''}${o ? '' : ' disabled'} /> фон ${role === 'title' ? 'заголовка' : 'сообщения'}</label>
+      <input type="color" id="da-bg-${role}-c" value="${esc(c.hex)}"${o ? '' : ' disabled'} />
+      <label class="hint">непрозрачность <input type="range" id="da-bg-${role}-a" min="0" max="100" value="${on ? c.alpha : 60}" style="width:110px"${o ? '' : ' disabled'} /> <span id="da-bg-${role}-v">${on ? c.alpha : 60}%</span></label>
+      ${o ? '' : '<span class="hint">(объекта нет — создай на вкладке «Текст»)</span>'}
+    </div>`;
+}
+
+function daRenderExtraTab() {
+  const r = daRoles();
+  const t = r.title >= 0 ? daObj.objects[r.title] : null;
+  const m = r.message >= 0 ? daObj.objects[r.message] : null;
+  $('#da-tab-extra').innerHTML = `${daBgRowHtml('message', m)}${daBgRowHtml('title', t)}
+    <p class="hint">Фон — цвет с прозрачностью (rgba) под рамкой текста; скругление/обводка рамки — в свойствах объекта на сцене.</p>`;
+  for (const [role, o] of [['message', m], ['title', t]]) {
+    if (!o) continue;
+    const upd = () => {
+      daEngine.pushThrottled();
+      const a = Number($(`#da-bg-${role}-a`).value);
+      $(`#da-bg-${role}-v`).textContent = `${a}%`;
+      o.bg = $(`#da-bg-${role}-on`).checked && DAR ? DAR.daRgba($(`#da-bg-${role}-c`).value, a) : '';
+      daEngine.renderOnly();
+    };
+    $(`#da-bg-${role}-on`).addEventListener('change', upd);
+    $(`#da-bg-${role}-c`).addEventListener('input', upd);
+    $(`#da-bg-${role}-a`).addEventListener('input', upd);
+  }
+}
+
+// ---------- Озвучка ----------
+
+let daTtsSt = null; // последний /api/tts/status (Silero)
+
+function daTtsFill(t) {
+  const x = { ...DA_TTS_DEFAULT(), ...(t && typeof t === 'object' ? t : {}) };
+  $('#da-tts-on').checked = x.enabled === true;
+  $('#da-tts-engine').value = x.engine === 'silero' ? 'silero' : 'browser';
+  $('#da-tts-tpl').value = x.template || '';
+  daSetPair('#da-tts-rate', x.rate ?? 1);
+  daSetPair('#da-tts-vol', x.volume ?? 100);
+  daTtsVoices(x.voice || '');
+  daTtsHint();
+}
+
+function daTtsCollect() {
+  return {
+    enabled: $('#da-tts-on').checked,
+    engine: $('#da-tts-engine').value === 'silero' ? 'silero' : 'browser',
+    template: $('#da-tts-tpl').value.slice(0, 200) || '{username} пишет: {message}',
+    voice: $('#da-tts-voice').value || '',
+    rate: Math.max(0.5, Math.min(2, Number($('#da-tts-rate').value) || 1)),
+    volume: Math.max(0, Math.min(100, Math.round(Number($('#da-tts-vol').value) || 0))),
+  };
+}
+
+/** Голоса: браузер — из браузера панели (в OBS набор может отличаться), Silero — из настроек TTS. */
+function daTtsVoices(want = $('#da-tts-voice')?.value || '') {
+  const sel = $('#da-tts-voice');
+  if (!sel) return;
+  const silero = $('#da-tts-engine').value === 'silero';
+  let html;
+  let list;
+  if (silero) {
+    list = (window.__settings?.ttsSilero?.voices?.length ? window.__settings.ttsSilero.voices : ['bandit', 'arthas', 'catgirl', 'anubarak', 'rexxar', 'geralt']).map(String);
+    html = `<option value="">— голос по умолчанию (настройки TTS) —</option>${list.map((v) => `<option value="${esc(v)}"${v === want ? ' selected' : ''}>${esc(v)}</option>`).join('')}`;
+  } else {
+    list = ttsVoices().map((v) => v.name);
+    const ru = ttsVoices().filter((v) => /^ru/i.test(String(v.lang || '')));
+    const other = ttsVoices().filter((v) => !/^ru/i.test(String(v.lang || '')));
+    const opt = (v) => `<option value="${esc(v.name)}"${v.name === want ? ' selected' : ''}>${esc(v.name)}</option>`;
+    html = '<option value="">— по умолчанию (первый русский) —</option>'
+      + (ru.length ? `<optgroup label="Русские">${ru.map(opt).join('')}</optgroup>` : '')
+      + (other.length ? `<optgroup label="Остальные">${other.map(opt).join('')}</optgroup>` : '');
+  }
+  // фантом: сохранённый голос держим в списке, даже если его нет здесь
+  if (want && !list.includes(want)) html += `<option value="${esc(want)}" selected>текущий: ${esc(want)} (нет в этом списке)</option>`;
+  sel.innerHTML = html;
+}
+if ('speechSynthesis' in window) speechSynthesis.addEventListener?.('voiceschanged', () => { if (daEditorOpen() && $('#da-tts-engine').value === 'browser') daTtsVoices(); });
+
+function daTtsHint() {
+  const silero = $('#da-tts-engine').value === 'silero';
+  $('#da-tts-rate-wrap').classList.toggle('hidden', silero);
+  $('#da-tts-hint').textContent = silero
+    ? 'Silero: текст уходит в очередь озвучки Silero сразу при донате (синтез — несколько секунд), готовое аудио играет в самом оверлее после звука алерта. Не успело за 25 сек после звука — алерт уйдёт без голоса. Фильтры TTS (латиница, длина, ЧС фраз) действуют и здесь.'
+    : 'Голос браузера звучит в самом оверлее (браузер-источник OBS /overlay). Список голосов здесь — из браузера панели; в OBS набор может отличаться — тогда берётся первый русский. Страница с ?tts=0 молчит.';
+  const st = daTtsSt;
+  const ready = Boolean(st?.enabled && st?.connected);
+  const opt = $('#da-tts-engine option[value="silero"]');
+  if (opt) opt.disabled = !ready && !silero;
+  $('#da-tts-status').textContent = !st ? ''
+    : ready ? `Silero: подключено${st.account?.username ? ` как @${st.account.username}` : ''} ✅`
+      : 'Silero не подключён — включи и войди в «Настройки → 🗣 TTS»; пока нет связи, озвучка Silero пропускается';
+}
+
+async function daTtsRefresh() {
+  try { daTtsSt = await api('/api/tts/status'); } catch { daTtsSt = null; }
+  daTtsHint();
+}
+$('#da-tts-engine').addEventListener('change', () => { daTtsVoices(''); daTtsHint(); editorDirtyOn('da'); });
+for (const id of ['#da-tts-on', '#da-tts-voice']) $(id).addEventListener('change', () => editorDirtyOn('da'));
+$('#da-tts-tpl').addEventListener('input', () => editorDirtyOn('da'));
+daPair('#da-tts-rate', () => editorDirtyOn('da'));
+daPair('#da-tts-vol', () => editorDirtyOn('da'));
+
+// ---------- тест: ник/сумма/сообщение + «случайный как на стриме» ----------
+
+/** Ник и сообщение теста из полей наверху (пусто — серверные «ТестовыйЗритель» / тестовый текст). */
+function daTestWho() {
+  const name = String($('#da-test-name')?.value || '').trim().slice(0, 40);
+  const msg = String($('#da-test-msg')?.value || '');
+  return { name, ...(msg ? { message: msg.slice(0, 300) } : {}) };
+}
+
+$('#da-test-random').addEventListener('click', async () => {
+  const amount = Number(String($('#da-test-amount').value).replace(',', '.')) || 100;
+  try {
+    const r = await api('/api/actions/donatealerttest', { method: 'POST', body: JSON.stringify({ random: true, amount, ...daTestWho() }) });
+    toast(`🎲 Выпал «${r.tested}» (${amount}₽) — ушёл в оверлей`);
+    daQueueRefresh();
+  } catch (e) { toast(e.message, true); }
+});
+
+// «не повторять подряд» — применяется сразу, как глобальный тумблер
+$('#da-norepeat').addEventListener('change', async () => {
+  try {
+    await putSettings({ donateAlerts: { noRepeat: $('#da-norepeat').checked } });
+    toast($('#da-norepeat').checked ? 'Один и тот же алерт подряд больше не выпадет 🎲' : 'Повторы подряд разрешены');
+    daProbGlobal();
+  } catch (e) { toast(e.message, true); }
+});
+
+// ---------- очередь на оверлее: пауза / пропуск / повтор ----------
+
+let daQState = { paused: false, hasLast: false };
+
+function daQueueShow(st) {
+  daQState = { ...daQState, ...(st || {}) };
+  $('#da-q-pause').textContent = daQState.paused ? '▶ Продолжить' : '⏸ Пауза';
+  $('#da-q-replay').disabled = !daQState.hasLast;
+  const last = daQState.hasLast ? `последний: «${daQState.lastName || '?'}» — ${daQState.lastUser || '?'}, ${daQState.lastAmount || '?'} ₽` : 'с запуска бота алертов не было';
+  $('#da-q-status').textContent = `${daQState.paused ? '⏸ на паузе — новые алерты ждут (до 30). ' : ''}${last}`;
+}
+
+async function daQueueRefresh() {
+  try { daQueueShow(await api('/api/donatealerts/state')); } catch { /* бот моргнул */ }
+}
+
+async function daQueue(op, okText) {
+  try {
+    daQueueShow(await api('/api/actions/donatealertqueue', { method: 'POST', body: JSON.stringify({ op }) }));
+    toast(okText);
+  } catch (e) { toast(e.message, true); }
+}
+$('#da-q-pause').addEventListener('click', () => (daQState.paused
+  ? daQueue('resume', 'Алерты донатов продолжаются ▶')
+  : daQueue('pause', 'Алерты на паузе ⏸ — текущий доиграет, новые ждут')));
+$('#da-q-skip').addEventListener('click', () => daQueue('skip', 'Текущий алерт снят ⏭'));
+$('#da-q-replay').addEventListener('click', () => daQueue('replay', 'Последний алерт показан ещё раз 🔁'));
+
 // ---------- экспорт / импорт ----------
 
 $('#da-export-all').addEventListener('click', () => {
@@ -8021,6 +8841,7 @@ requestAnimationFrame(daRender);
 document.querySelector('[data-subtab="events-donate"]')?.addEventListener('click', () => {
   requestAnimationFrame(() => { if (daEditorOpen()) daEngine.rerender(); });
   daRender();
+  daQueueRefresh();
 });
 
 // ---------------- 🎯 Сборы (События → подвкладка «Сборы») ----------------

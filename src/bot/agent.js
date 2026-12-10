@@ -1345,7 +1345,7 @@ export function buildAgentTools(deps = {}) {
         properties: { description: { type: 'string', description: 'необязательная заметка про клип' } },
       },
       async handler(args, ctx) {
-        const gate = needStreamer('clip:edit');
+        const gate = needStreamer('clips:edit');
         if (gate) return { ok: false, text: gate };
         const { broadcasterId } = chan(ctx);
         if (!d.live?.isLive?.(broadcasterId)) return { ok: false, text: 'клип не создан: стрим не в эфире' };

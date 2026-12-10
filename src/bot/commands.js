@@ -1596,7 +1596,8 @@ export function loadSettings() {
     // созданием первого алерта — пустые списки = прежнее поведение, без флагов
     donateAlerts: {
       enabled: true,  // глобальный тумблер виджета «алерты донатов на /overlay»; выкл — донаты проходят тихо, чат-дубли живут
-      alerts: [],  // [{ id, name, enabled, match, layout, durationSec, fadeSec, chatEnabled, chatTemplate }]
+      noRepeat: false, // «не повторять подряд»: тот же вариант дважды подряд не выпадает (если есть другие)
+      alerts: [],  // [{ id, name, enabled, match, layout, durationSec, fadeSec, chatEnabled, chatTemplate, group, weight, textDelaySec, textDurationSec, tts, compose }]
       presets: [], // [{ id, name, layout }] — заготовки раскладок
       ...(stored.donateAlerts ?? {}),
     },

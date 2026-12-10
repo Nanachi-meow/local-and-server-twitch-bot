@@ -148,6 +148,8 @@
   #da-widget .da-obj-backdrop { background-size: 100% 100%; background-position: center; }
   #da-widget .da-obj-image { background-size: 100% 100%; background-position: center; }
   #da-widget .da-obj-video video { width: 100%; height: 100%; display: block; object-fit: fill; }
+  /* строка текста (стилизатор шрифта): на всю ширину коробки — работает выравнивание */
+  #da-widget .da-txt { flex: 1 1 auto; min-width: 0; }
 
 </style>
 </head>
@@ -578,18 +580,31 @@
 
   // ---------- 💰 алерты донатов: очередь (играют строго по одному, не поверх друг друга) ----------
   // Семантика как у серверной AlertQueue (donatealerts.js): очередь ≤5,
-  // лишние дропаются со счётчиком (честный кап, «и ещё N» не склеиваем)
+  // лишние дропаются со счётчиком (честный кап, «и ещё N» не склеиваем).
+  // ⏸ Пауза (команда из панели) — текущий доигрывает, новые копятся (кап 30 на паузе).
+  // Стиль текста, тайминги, анимации и озвучка — общий модуль /da-render.js
+  // (тот же, что считает панель и сервер); пока он не загрузился — прежний рендер.
   const daWidget = document.getElementById('da-widget');
   const dq = [];
   const DA_CAP = 5;
+  const DA_PAUSE_CAP = 30;
   let daBusy = false;
   let daDropped = 0;
   let daMedia = []; // <audio>/<video> текущего алерта — глушим при уходе
+  let daPaused = false;
+  let daCur = null; // текущий показ: { ev, timers, nodes, … }
+  const daTtsArrived = new Map(); // seq → { url, volume } | { error } — Silero успел раньше своего алерта
+  let DR = null;
+  let drDone = false;
+  const drReady = import('/da-render.js').then((m) => { DR = m; }).catch(() => {}).finally(() => { drDone = true; });
+  // превью раскладки панели рисует пример алерта — перерисовать уже со стилем текста
+  if (PREVIEW) drReady.then(() => { try { ovPreviewDa(); } catch {} });
 
   function daEnqueue(ev) {
-    if (dq.length >= DA_CAP) {
+    const cap = daPaused ? DA_PAUSE_CAP : DA_CAP;
+    if (dq.length >= cap) {
       daDropped += 1;
-      console.warn(`[donate-alert] очередь полная (5) — донат ${ev.user || '?'} — ${ev.amount}₽ пропущен; всего пропущено: ${daDropped}`);
+      console.warn(`[donate-alert] очередь полная (${cap}) — донат ${ev.user || '?'} — ${ev.amount}₽ пропущен; всего пропущено: ${daDropped}`);
       return;
     }
     dq.push(ev);
@@ -597,35 +612,243 @@
   }
 
   function daPump() {
-    if (daBusy || !dq.length) return;
+    if (daBusy || daPaused || !dq.length) return;
+    if (!drDone) { drReady.then(() => daPump()); return; }
     const ev = dq.shift();
     daBusy = true;
     const k = ovK();
     const fade = Math.max(0.1, Math.min(5, Number(ev.fadeSec) || 0.6));
     const dur = Math.max(3, Math.min(30, Number(ev.durationSec) || 8)) * 1000;
-    const vars = { user: ev.user || 'кто-то', amount: ev.amount, message: ev.message || '' };
+    const vars = DR ? DR.daVars({ user: ev.user || 'кто-то', amount: ev.amount, message: ev.message || '' })
+      : { user: ev.user || 'кто-то', username: ev.user || 'кто-то', amount: ev.amount, message: ev.message || '' };
     daWidget.innerHTML = '';
+    daWidget.style.transition = 'none';
     daMedia = [];
+    const run = { ev, timers: [], nodes: [], durMs: dur, fade, t0: performance.now(), finishing: false, ended: false, ttsWanted: false, ttsDone: false };
+    daCur = run;
     const layout = (Array.isArray(ev.layout) ? [...ev.layout] : [])
       .sort((a, b) => (a.z ?? 1) - (b.z ?? 1));
     const fb = ovFrameBox(daWidget);
     const f = fb ? ovSceneFit(layout, fb.w, fb.h, k) : { s: k, ox: 0, oy: 0 };
+    const timing = { durationSec: dur / 1000, textDelaySec: Number(ev.textDelaySec) || 0, textDurationSec: Number(ev.textDurationSec) || 0 };
     for (const o of layout) {
       if (!o || o.visible === false) continue;
-      try { daAppendObject(o, vars, f); } catch { /* битый элемент не должен гасить остальные */ }
+      try {
+        const div = daAppendObject(o, vars, f);
+        if (div) daSchedule(run, o, div, timing);
+      } catch { /* битый элемент не должен гасить остальные */ }
     }
-    daWidget.style.transition = `opacity ${fade}s ease`;
-    requestAnimationFrame(() => { daWidget.style.opacity = '1'; });
-    setTimeout(() => {
+    run.media = daMedia;
+    requestAnimationFrame(() => {
+      daWidget.style.transition = `opacity ${fade}s ease`;
+      daWidget.style.opacity = '1';
+    });
+    try { daStartTts(run); } catch { run.ttsWanted = false; }
+    run.timers.push(setTimeout(() => daMaybeFinish(run), dur));
+  }
+
+  /** Тайминги объекта: показ после задержки текста, уход к концу «длительности текста»,
+   *  анимации входа/выхода (Web Animations; нет поддержки — просто показ/скрытие). */
+  function daSchedule(run, o, div, timing) {
+    if (!DR) return;
+    const tl = DR.daObjTimeline(o, timing);
+    const anim = o.anim || {};
+    const base = { rotate: o.rotate, opacity: o.opacity ?? 100 };
+    const node = { o, div, tl, anim, base, hideAtEnd: tl.hideMs === null, gone: false };
+    run.nodes.push(node);
+    const playIn = () => {
+      div.style.visibility = '';
+      const frames = DR.daAnimFrames(anim.in, 'in', base);
+      if (frames.length && typeof div.animate === 'function') {
+        try { div.animate(frames, DR.daAnimTiming(anim.in, 'in')); } catch {}
+      }
+    };
+    if (tl.showMs > 0) {
+      div.style.visibility = 'hidden';
+      run.timers.push(setTimeout(playIn, tl.showMs));
+    } else {
+      playIn();
+    }
+    if (tl.hideMs !== null) {
+      const exitAt = DR.daExitStartMs(anim.out, tl.hideMs, tl.showMs);
+      run.timers.push(setTimeout(() => daPlayExit(node), exitAt));
+      run.timers.push(setTimeout(() => { node.gone = true; div.style.visibility = 'hidden'; }, tl.hideMs));
+    }
+  }
+
+  /** Анимация выхода объекта → её длительность, мс (0 — анимации нет). */
+  function daPlayExit(node) {
+    if (!DR || node.gone || node.exiting) return 0;
+    node.exiting = true;
+    const frames = DR.daAnimFrames(node.anim.out, 'out', node.base);
+    if (!frames.length || typeof node.div.animate !== 'function') return 0;
+    try {
+      const t = DR.daAnimTiming(node.anim.out, 'out');
+      node.div.animate(frames, t);
+      return t.duration;
+    } catch { return 0; }
+  }
+
+  // 🗣 озвучка сообщения доната: стартует после звука алерта (ended всех звуков или 15 сек),
+  // браузерная — speechSynthesis со своим голосом/скоростью/громкостью алерта, Silero —
+  // готовое аудио (событие donate-alert-tts с тем же seq). Пока говорит — алерт держится
+  // (не дольше длительности + 60 сек).
+  function daStartTts(run) {
+    const t = run.ev.tts;
+    if (!t || TTS_OFF || !t.text) return;
+    run.ttsWanted = true;
+    const sounds = daMedia.filter((m) => m && m.tagName === 'AUDIO');
+    let started = false;
+    const go = () => {
+      if (started || run.ended) return;
+      started = true;
+      daSpeakNow(run);
+    };
+    if (!sounds.length) { go(); return; }
+    let left = sounds.length;
+    const one = () => { left -= 1; if (left <= 0) go(); };
+    for (const a of sounds) {
+      a.addEventListener('ended', one, { once: true });
+      a.addEventListener('error', one, { once: true });
+    }
+    run.timers.push(setTimeout(go, 15_000)); // страховка: длинный или заблокированный звук
+  }
+
+  function daSpeakNow(run) {
+    const t = run.ev.tts;
+    const done = () => daTtsDone(run);
+    if (t.engine === 'silero') {
+      const ready = t.url ? { url: t.url, volume: (Number(t.volume ?? 100) || 0) / 100 } : daTtsArrived.get(run.ev.seq);
+      if (ready) { daTtsArrived.delete(run.ev.seq); daPlayTtsAudio(run, ready); return; }
+      run.waitSilero = true; // аудио ещё синтезируется — сыграет по приходу события
+      run.timers.push(setTimeout(() => { if (run.waitSilero) { run.waitSilero = false; done(); } }, 25_000));
+      return;
+    }
+    if (!('speechSynthesis' in window)) { done(); return; }
+    try {
+      const u = new SpeechSynthesisUtterance(String(t.text));
+      const v = (t.voice && voices.find((x) => x.name === t.voice)) || voices.find((x) => /^ru/i.test(String(x.lang || ''))) || null;
+      if (v) { u.voice = v; u.lang = v.lang || 'ru-RU'; }
+      u.rate = Math.max(0.5, Math.min(2, Number(t.rate) || 1));
+      u.volume = Math.max(0, Math.min(1, (Number(t.volume ?? 100) || 0) / 100));
+      u.onend = done;
+      u.onerror = done;
+      run.utter = u;
+      speechSynthesis.speak(u);
+      // страховка: движок речи OBS может не прислать onend — оценка длины фразы
+      const est = Math.min(60_000, 4000 + String(t.text).length * 120 / u.rate);
+      run.timers.push(setTimeout(done, est));
+    } catch { done(); }
+  }
+
+  function daPlayTtsAudio(run, r) {
+    if (run.ended) return;
+    if (!r?.url) { daTtsDone(run); return; }
+    try {
+      const a = new Audio(r.url);
+      const vol = Number(r.volume);
+      a.volume = Number.isFinite(vol) ? Math.max(0.001, Math.min(1, vol)) : 1;
+      a.addEventListener('ended', () => daTtsDone(run), { once: true });
+      a.addEventListener('error', () => daTtsDone(run), { once: true });
+      a.play().catch(() => daTtsDone(run));
+      daMedia.push(a);
+      run.timers.push(setTimeout(() => daTtsDone(run), 60_000));
+    } catch { daTtsDone(run); }
+  }
+
+  /** Событие сервера: аудио Silero для алерта seq готово (или не вышло). */
+  function daOnTts(ev) {
+    // громкость в событии — проценты алерта (0..100), Audio хочет 0..1
+    const r = ev.error ? { error: String(ev.error) } : { url: ev.url, volume: (Number(ev.volume ?? 100) || 0) / 100 };
+    const run = daCur;
+    if (run && run.ev.seq === ev.seq && run.waitSilero && !run.ended) {
+      run.waitSilero = false;
+      if (r.url) daPlayTtsAudio(run, r);
+      else daTtsDone(run);
+      return;
+    }
+    // алерт ещё в очереди (или звук не доиграл) — придержим до его показа
+    daTtsArrived.set(ev.seq, r);
+    while (daTtsArrived.size > 10) daTtsArrived.delete(daTtsArrived.keys().next().value);
+  }
+
+  function daTtsDone(run) {
+    if (run.ttsDone) return;
+    run.ttsDone = true;
+    run.ttsEndMs = performance.now() - run.t0;
+    daMaybeFinish(run);
+  }
+
+  /** Конец показа: длительность вышла и озвучка (если была) договорила. */
+  function daMaybeFinish(run) {
+    if (run.finishing || run.ended) return;
+    const elapsed = performance.now() - run.t0;
+    if (run.ttsWanted && !run.ttsDone) {
+      if (elapsed >= run.durMs - 5 && !run.capTimer) {
+        const cap = DR ? DR.DA_TTS_HOLD_MAX_MS : 60_000;
+        run.capTimer = setTimeout(() => daFinish(run), Math.max(0, run.durMs + cap - elapsed));
+        run.timers.push(run.capTimer);
+      }
+      return;
+    }
+    const endAt = DR ? DR.daAlertHoldMs(run.durMs, run.ttsWanted ? run.ttsEndMs : null) : run.durMs;
+    if (elapsed < endAt - 5) {
+      run.timers.push(setTimeout(() => daMaybeFinish(run), endAt - elapsed));
+      return;
+    }
+    daFinish(run);
+  }
+
+  /** Уход: анимации выхода объектов «до конца алерта» → fade виджета → следующий. quick — ⏭ пропуск. */
+  function daFinish(run, quick = false) {
+    if (run.ended || (run.finishing && !quick)) return;
+    run.finishing = true;
+    let outMs = 0;
+    if (!quick) {
+      for (const n of run.nodes) if (n.hideAtEnd) outMs = Math.max(outMs, daPlayExit(n));
+    }
+    const fade = quick ? 0.2 : run.fade;
+    const t = setTimeout(() => {
+      daWidget.style.transition = `opacity ${fade}s ease`;
       daWidget.style.opacity = '0';
-      setTimeout(() => {
-        for (const m of daMedia) { try { m.pause?.(); } catch {} }
-        daMedia = [];
-        daWidget.innerHTML = '';
-        daBusy = false;
-        daPump();
-      }, fade * 1000 + 80);
-    }, dur);
+      setTimeout(() => daCleanup(run), fade * 1000 + 80);
+    }, outMs);
+    run.timers.push(t);
+    if (quick) {
+      for (const x of run.timers) { if (x !== t) clearTimeout(x); }
+    }
+  }
+
+  function daCleanup(run) {
+    if (run.ended) return;
+    run.ended = true;
+    for (const x of run.timers) clearTimeout(x);
+    for (const m of daMedia) { try { m.pause?.(); } catch {} }
+    // речь доната ещё звучит (⏭ пропуск/кап) — глушим; договорила — не трогаем очередь
+    // речи браузера (там могут ждать фразы обычных алертов)
+    if (run.utter && !run.ttsDone && 'speechSynthesis' in window) { try { speechSynthesis.cancel(); } catch {} }
+    daMedia = [];
+    daWidget.innerHTML = '';
+    if (daCur === run) daCur = null;
+    daBusy = false;
+    daPump();
+  }
+
+  /** Команды панели: ⏸ пауза / ▶ продолжить / ⏭ пропустить текущий. */
+  function daControl(op) {
+    if (op === 'pause') { daPaused = true; return; }
+    if (op === 'resume') { daPaused = false; daPump(); return; }
+    if (op === 'skip' && daCur) daFinish(daCur, true);
+  }
+
+  // после (пере)подключения ленты: стоит ли пауза на сервере (панель могла нажать её, пока нас не было)
+  async function daSyncState() {
+    try {
+      const r = await fetch('/api/donatealerts/state');
+      const st = await r.json();
+      if (st?.paused === true) daPaused = true;
+      else if (daPaused) { daPaused = false; daPump(); }
+    } catch { /* бот моргнул — останемся как были */ }
   }
 
   function daAppendObject(o, vars, f) {
@@ -643,11 +866,27 @@
     if (Number(o.rotate)) div.style.transform = `rotate(${Number(o.rotate)}deg)`;
     div.style.borderRadius = `${(Number(o.radius) || 0) * k}px`;
     if (Number(o.borderWidth) > 0) div.style.border = `${Number(o.borderWidth) * k}px solid ${o.borderColor || '#ffb454'}`;
+    let fitText = null;
     if (o.type === 'text') {
-      div.style.color = o.color || '#ffffff';
       div.style.fontSize = `${(Number(o.fontSize) || 32) * k}px`;
       if (o.fontFamily) div.style.fontFamily = o.fontFamily;
-      div.textContent = render(o.text || '💸 {user} — {amount}₽', vars);
+      const v = { username: vars.user, ...vars };
+      if (DR && Number(o.maxLength) > 0) v.message = DR.daClipMessage(v.message, o.maxLength);
+      const txt = render(o.text || '💸 {user} — {amount}₽', v);
+      if (DR) {
+        // стилизатор шрифта: строка — в span (градиент/обводка/тень), коробка — фон/выравнивание
+        const css = DR.daTextCss(o, k);
+        Object.assign(div.style, css.box);
+        const span = document.createElement('span');
+        span.className = 'da-txt';
+        Object.assign(span.style, css.text);
+        span.textContent = txt;
+        div.appendChild(span);
+        if (o.autoFit === true) fitText = { span, txt };
+      } else {
+        div.style.color = o.color || '#ffffff';
+        div.textContent = txt;
+      }
     } else if (o.type === 'backdrop') {
       if (o.image) div.style.backgroundImage = `url("/media/${encodeURIComponent(o.image)}")`;
       else div.style.backgroundColor = o.color || '#1a0f0a';
@@ -676,10 +915,28 @@
     } else if (o.type === 'sound' && o.sound) {
       const a = new Audio(`/media/${encodeURIComponent(o.sound)}?t=${Date.now()}`);
       a.volume = vol(Number(o.volume ?? 80)) || 0.001;
-      a.play().catch(() => {});
+      // автозвук запрещён — сразу «ошибка»: озвучка доната не ждёт тишину 15 сек
+      a.play().catch(() => { try { a.dispatchEvent(new Event('error')); } catch {} });
       daMedia.push(a);
     }
     daWidget.appendChild(div);
+    if (fitText) daFitText(div, fitText.span, o, k, fitText.txt);
+    return div;
+  }
+
+  /** Подгон шрифта под коробку: оценка общим модулем → доводка измерением (scrollHeight). */
+  function daFitText(div, span, o, k, txt) {
+    const min = Math.max(6, (Number(o.minFontSize) || 14) * k);
+    const est = DR.daFitFontSize({
+      text: txt, fontSize: Number(o.fontSize) || 32, minSize: Number(o.minFontSize) || 14,
+      w: Number(o.w) || 100, h: Number(o.h) || 100, lineHeight: Number(o.lineHeight) || 1.2, wrap: o.wrap !== false,
+    });
+    let fs = est * k;
+    div.style.fontSize = `${fs}px`;
+    for (let i = 0; i < 80 && fs > min && (span.scrollHeight > div.clientHeight + 1 || span.scrollWidth > div.clientWidth + 1); i++) {
+      fs = Math.max(min, fs - Math.max(1, fs * 0.05));
+      div.style.fontSize = `${fs}px`;
+    }
   }
 
 
@@ -1093,6 +1350,9 @@
       lastEsOk = true;
       feedDelay = FEED_FIRST_MS; // связь восстановлена — бэкофф с начала
       conn.textContent = '';
+      // ⏸ пауза алертов донатов могла смениться, пока связи не было (typeof — блок
+      // реконнекта живёт и в песочнице selftest, без секции донатов)
+      if (!PREVIEW && typeof daSyncState === 'function') daSyncState();
     };
     es.onerror = () => {
       lastEsOk = false;
@@ -1110,6 +1370,8 @@
         if (ev.kind === 'ovlayout') { loadCfg(); return; } // панель сохранила раскладку — перечитать настройки и применить сразу
         if (ev.kind === 'donatimer') { dtOnEvent(ev); return; }
         if (ev.kind === 'donate-alert') { daEnqueue(ev); return; }
+        if (ev.kind === 'donate-alert-tts') { daOnTts(ev); return; } // 🗣 Silero-аудио для алерта seq
+        if (ev.kind === 'donate-alert-ctl') { daControl(String(ev.op || '')); return; } // ⏸/▶/⏭ из панели
         if (ev.kind === 'wordofday') {
           if (Array.isArray(ev.objects)) wodCfg = wodNormalize({ enabled: ev.enabled, corner: ev.corner, objects: ev.objects });
           if (ev.corner) wodCfg.corner = ev.corner;
@@ -1570,7 +1832,7 @@
     const f = fb ? ovSceneFit(layout, fb.w, fb.h, ovK()) : { s: ovK(), ox: 0, oy: 0 };
     for (const o of [...layout].sort((a, b) => (a.z ?? 1) - (b.z ?? 1))) {
       if (!o || o.visible === false || o.type === 'sound' || o.type === 'video') continue;
-      try { daAppendObject(o, { user: 'ТестовыйДонатер', amount: '500', message: 'привет со стрима!' }, f); } catch {}
+      try { daAppendObject(o, { user: 'ТестовыйДонатер', username: 'ТестовыйДонатер', amount: '500', message: 'привет со стрима!' }, f); } catch {}
     }
     daWidget.style.opacity = '1';
   }

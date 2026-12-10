@@ -2902,6 +2902,381 @@ ok('obs: ошибка переключения подсказывает дост
   await new Promise((r) => setTimeout(r, 30));
   ok('донат-тумблер: виджет выключен — чат-дубли всё равно идут',
     firedChat.ok === false && pushes.length === pushesOff + 1 && daSaid.at(-1) === 'чат: Чатовод');
+
+  // ---------- 💰 вариации алертов: общий модуль /da-render.js (веса, «Вид», шрифты, анимации, озвучка) ----------
+  const DR = await import('../src/public/da-render.js');
+  const { mergeDonateAlerts } = await import('../src/bot/settings-merge.js');
+
+  // веса «редко/средне/часто»
+  ok('вариации: вес — пресеты rare/mid/often = 1/3/6, число клампится 0.1..100, мусор/нет поля → «средне» (3)',
+    DR.daWeight('rare') === 1 && DR.daWeight('mid') === 3 && DR.daWeight('often') === 6
+    && DR.daWeight(250) === 100 && DR.daWeight(0.04) === 0.1 && DR.daWeight(2.55) === 2.6
+    && DR.daWeight(undefined) === 3 && DR.daWeight('мусор') === 3 && DR.daWeight(-5) === 3 && DR.daWeight(0) === 3);
+  ok('вариации: имя веса — rare/mid/often, остальное custom',
+    DR.daWeightName(1) === 'rare' && DR.daWeightName('often') === 'often' && DR.daWeightName(undefined) === 'mid' && DR.daWeightName(4) === 'custom');
+
+  // взвешенный выбор: 1/3/6 → границы 0.1 и 0.4 от суммы 10
+  const wA = { id: 'A', weight: 1 }; const wB = { id: 'B', weight: 3 }; const wC = { id: 'C', weight: 6 };
+  ok('вариации: взвешенный выбор по накопленным весам (1/3/6: r<0.1 → A, r<0.4 → B, дальше C; r=1/NaN не ломают индекс)',
+    DR.daWeightedPick([wA, wB, wC], undefined, () => 0.05).id === 'A'
+    && DR.daWeightedPick([wA, wB, wC], undefined, () => 0.1).id === 'B'
+    && DR.daWeightedPick([wA, wB, wC], undefined, () => 0.39).id === 'B'
+    && DR.daWeightedPick([wA, wB, wC], undefined, () => 0.4).id === 'C'
+    && DR.daWeightedPick([wA, wB, wC], undefined, () => 1).id === 'C'
+    && DR.daWeightedPick([wA, wB, wC], undefined, () => NaN).id === 'A'
+    && DR.daWeightedPick([], undefined, () => 0) === null);
+
+  const mkA = (id, match, extra = {}) => ({ id, name: id, enabled: true, match, ...extra });
+  const exact = mkA('exact', { op: 'eq', eq: 500 });
+  const rnd = mkA('rnd', { op: 'random' }, { weight: 'rare' });
+  ok('вариации: один подходящий — он и выпадает при любом rand и любом весе (как было)',
+    [0, 0.5, 0.999].every((r) => pickAlert([mkA('one', { op: 'from', from: 100 }, { weight: 1 })], 500, () => r)?.id === 'one'));
+  ok('вариации: старые алерты без weight — равные шансы (прежний равный рандом)',
+    JSON.stringify(DR.daProbabilities(equals, 100).map((x) => x.p)) === JSON.stringify([0.5, 0.5]));
+  ok('вариации: «случайный» соревнуется с подошедшим по сумме весом частоты (eq «средне» 3 vs случайный «редко» 1 → 75/25)',
+    (() => {
+      const rows = DR.daProbabilities([exact, rnd], 500);
+      return rows.length === 2 && rows[0].id === 'exact' && rows[0].p === 0.75 && rows[1].p === 0.25
+        && pickAlert([exact, rnd], 500, () => 0.7)?.id === 'exact' && pickAlert([exact, rnd], 500, () => 0.8)?.id === 'rnd';
+    })());
+  ok('вариации: «случайный» играет и когда по сумме ничего не подошло; выключенный «случайный» — нет',
+    pickAlert([exact, rnd], 42, () => 0)?.id === 'rnd'
+    && pickAlert([exact, { ...rnd, enabled: false }], 42, () => 0) === null);
+  ok('вариации: приоритет точности сохранён — «от» не попадает в пул, если есть точный',
+    DR.daCandidates([mkA('from', { op: 'from', from: 1 }), exact, rnd], 500).map((a) => a.id).join(',') === 'exact,rnd');
+  ok('вариации: «не повторять подряд» — последний выпавший выбывает, если есть другие; единственный остаётся',
+    pickAlert([exact, rnd], 500, () => 0, { lastId: 'exact', noRepeat: true })?.id === 'rnd'
+    && pickAlert([exact], 500, () => 0, { lastId: 'exact', noRepeat: true })?.id === 'exact'
+    && pickAlert([exact, rnd], 500, () => 0, { lastId: 'exact', noRepeat: false })?.id === 'exact');
+  const three = [mkA('A', { op: 'range', from: 0, to: 1000 }, { weight: 3 }), mkA('B', { op: 'eq', eq: 500 }, { weight: 5 }), mkA('C', { op: 'random' }, { weight: 2 })];
+  ok('вариации: таблица шансов для панели — «при 500 ₽: A 30% · B 50% · C 20%», сумма долей = 1',
+    DR.daProbText(DR.daProbabilities(three, 500), 500) === 'при 500 ₽: A 30% · B 50% · C 20%'
+    && Math.abs(DR.daProbabilities(three, 500).reduce((s, r) => s + r.p, 0) - 1) < 1e-9);
+  ok('вариации: шансов нет → честная «тишина»',
+    /тишина/.test(DR.daProbText(DR.daProbabilities([exact], 5), 5)));
+
+  // нормализация: миграция старых алертов и новые поля
+  const oldNorm = normalizeAlert(validAlert);
+  ok('миграция: старый алерт без новых полей → дефолты = прежнее поведение (вес 3, без группы, текст сразу и до конца, без озвучки)',
+    oldNorm.weight === 3 && oldNorm.group === '' && oldNorm.textDelaySec === 0 && oldNorm.textDurationSec === 0
+    && oldNorm.tts.enabled === false && oldNorm.compose.kind === '' && oldNorm.compose.box === null);
+  ok('миграция: старые поля алерта не тронуты (имя/правило/длительность/fade/чат/текст/шрифт)',
+    oldNorm.name === 'тест' && oldNorm.match.op === 'eq' && oldNorm.match.eq === 100 && oldNorm.durationSec === 8 && oldNorm.fadeSec === 0.6
+    && oldNorm.chatTemplate === validAlert.chatTemplate && oldNorm.layout[0].text === '{user}' && oldNorm.layout[0].fontSize === 48 && oldNorm.layout[0].color === '#ffffff');
+  ok('миграция: текст старого алерта — жирный 700, тень 0 2 10 rgba(0,0,0,.85), выравнивание «как было», перенос вкл; анимаций нет',
+    (() => {
+      const t = oldNorm.layout[0];
+      return t.fontWeight === 700 && t.shadow === true && t.shadowX === 0 && t.shadowY === 2 && t.shadowBlur === 10 && t.shadowColor === 'rgba(0,0,0,.85)'
+        && t.align === '' && t.wrap === true && t.autoFit === false && t.maxLength === 0 && t.bg === ''
+        && t.anim.in.type === 'none' && t.anim.out.type === 'none';
+    })());
+  const rich = normalizeAlert({
+    ...validAlert, group: '  крупные\n', weight: 'often', textDelaySec: 1.25, textDurationSec: 99, match: { op: 'random' },
+    tts: { enabled: true, engine: 'silero', template: '{username}: {message}', voice: 'geralt', rate: 9, volume: 40 },
+    compose: { kind: 'left', box: { x: 100, y: 50, w: 900, h: 500 } },
+    layout: [{ type: 'text', role: 'message', text: '{message}', fontWeight: 350, italic: true, align: 'center', gradient: true, color2: '#ff0000', strokeWidth: 3, glow: 12, bg: 'rgba(0, 0, 0, 0.5)', autoFit: true, minFontSize: 18, maxLength: 120, anim: { in: { type: 'slide', dir: 'bottom', dur: 0.8, delay: 0.2 }, out: { type: 'взрыв' } } },
+      { type: 'sound', sound: 'boom.mp3', anim: { in: { type: 'fade' } } }],
+  });
+  ok('вариации: новые поля переживают нормализацию (группа обрезана, вес часто=6, тайминги, озвучка с клампом, «Вид», «случайно»)',
+    rich.group === 'крупные' && rich.weight === 6 && rich.textDelaySec === 1.3 && rich.textDurationSec === 30 && rich.match.op === 'random'
+    && rich.tts.enabled === true && rich.tts.engine === 'silero' && rich.tts.rate === 2 && rich.tts.volume === 40 && rich.tts.voice === 'geralt'
+    && rich.compose.kind === 'left' && rich.compose.box.w === 900);
+  ok('вариации: стиль текста и анимация объекта — сохранены, мусорный тип анимации → none, у звука анимации нет',
+    (() => {
+      const [t, snd] = rich.layout;
+      return t.role === 'message' && t.fontWeight === 400 && t.italic === true && t.align === 'center' && t.gradient === true && t.color2 === '#ff0000'
+        && t.strokeWidth === 3 && t.glow === 12 && t.bg === 'rgba(0, 0, 0, 0.5)' && t.autoFit === true && t.minFontSize === 18 && t.maxLength === 120
+        && t.anim.in.type === 'slide' && t.anim.in.dir === 'bottom' && t.anim.in.dur === 0.8 && t.anim.in.delay === 0.2 && t.anim.out.type === 'none'
+        && snd.anim === undefined;
+    })());
+  ok('вариации: мусорный op по-прежнему → «любая сумма», мусорная озвучка → выключена/браузер',
+    normalizeAlert({ ...validAlert, match: { op: 'хаос' }, tts: 'да' }).match.op === 'any'
+    && normalizeAlert({ ...validAlert, tts: { enabled: 'yes', engine: 'хаос' } }).tts.enabled === false
+    && normalizeAlert({ ...validAlert, tts: { enabled: true, engine: 'хаос' } }).tts.engine === 'browser');
+  ok('импорт: старый файл (version 1 без новых полей) по-прежнему принимается; новые поля в экспорте едут туда-обратно',
+    (() => {
+      const vOld = validateImportSchema({ format: 'twitch-bot-donate-alert', version: 1, alert: validAlert });
+      const vNew = validateImportSchema({ format: 'twitch-bot-donate-alerts', version: 1, alerts: [rich] });
+      return vOld.ok === true && vOld.alerts[0].weight === 3
+        && vNew.ok === true && JSON.stringify(vNew.alerts[0].layout) === JSON.stringify(rich.layout) && vNew.alerts[0].tts.engine === 'silero' && vNew.alerts[0].weight === 6;
+    })());
+  ok('настройки: «не повторять подряд» — мерж ставит только по полю, без поля не трогает',
+    (() => {
+      const cur = { alerts: [], presets: [] };
+      mergeDonateAlerts(cur, {});
+      const before = cur.noRepeat;
+      mergeDonateAlerts(cur, { noRepeat: true });
+      const on = cur.noRepeat;
+      mergeDonateAlerts(cur, { enabled: true });
+      return before === undefined && on === true && cur.noRepeat === true;
+    })());
+
+  // токены и озвучка
+  ok('токены: {username} = {user}; обрезка сообщения с «…»; 0 — без лимита',
+    DR.daFill('{username}|{user}|{amount}', DR.daVars({ user: 'Валя', amount: '150' })) === 'Валя|Валя|150'
+    && DR.daClipMessage('привет мир', 7) === 'привет…' && DR.daClipMessage('привет', 0) === 'привет' && DR.daClipMessage('ок', 5) === 'ок');
+  ok('озвучка: шаблон → текст; про {message} без сообщения — молчим; пробелы схлопнуты',
+    DR.daTtsText('{username} пишет: {message}', DR.daVars({ user: 'Валя', message: '  ура  ура ' })) === 'Валя пишет: ура ура'
+    && DR.daTtsText('{username} пишет: {message}', DR.daVars({ user: 'Валя', message: '' })) === ''
+    && DR.daTtsText('{username} задонатил {amount}', DR.daVars({ user: 'Валя', amount: '50' })) === 'Валя задонатил 50');
+  ok('озвучка: алерт держится до конца речи (+0.4с), не меньше длительности и не дольше +60с; без речи — длительность',
+    DR.daAlertHoldMs(8000, null) === 8000 && DR.daAlertHoldMs(8000, 3000) === 8000
+    && DR.daAlertHoldMs(8000, 12000) === 12400 && DR.daAlertHoldMs(8000, 999999) === 68000);
+
+  // тайминги объектов
+  const tAlert = { durationSec: 10, textDelaySec: 2, textDurationSec: 5 };
+  ok('тайминги: текст — после задержки и до конца «длительности текста»; картинка/видео — весь алерт',
+    JSON.stringify(DR.daObjTimeline({ type: 'text' }, tAlert)) === JSON.stringify({ showMs: 2000, hideMs: 7000 })
+    && JSON.stringify(DR.daObjTimeline({ type: 'image' }, tAlert)) === JSON.stringify({ showMs: 0, hideMs: null })
+    && JSON.stringify(DR.daObjTimeline({ type: 'video' }, tAlert)) === JSON.stringify({ showMs: 0, hideMs: null }));
+  ok('тайминги: длительность текста 0 или за концом алерта → «до конца»; старые алерты (полей нет) → текст сразу и до конца',
+    DR.daObjTimeline({ type: 'text' }, { durationSec: 10, textDelaySec: 2, textDurationSec: 0 }).hideMs === null
+    && DR.daObjTimeline({ type: 'text' }, { durationSec: 10, textDelaySec: 6, textDurationSec: 5 }).hideMs === null
+    && JSON.stringify(DR.daObjTimeline({ type: 'text' }, { durationSec: 8 })) === JSON.stringify({ showMs: 0, hideMs: null }));
+
+  // анимации (кадры Web Animations)
+  ok('анимации: none/мусор → кадров нет; спецификация клампится',
+    DR.daAnimFrames({ type: 'none' }).length === 0 && DR.daAnimFrames({ type: 'взрыв' }).length === 0 && DR.daAnimFrames(undefined).length === 0
+    && DR.daAnimSpec({ type: 'fade', dur: 99, delay: -1 }).dur === 5 && DR.daAnimSpec({ type: 'fade', dur: 99, delay: -1 }).delay === 0);
+  ok('анимации: кадры сохраняют прозрачность и поворот объекта (fade до 0.8, slide слева с rotate(10deg))',
+    (() => {
+      const f = DR.daAnimFrames({ type: 'fade' }, 'in', { opacity: 80 });
+      const sl = DR.daAnimFrames({ type: 'slide', dir: 'left' }, 'in', { rotate: 10, opacity: 100 });
+      return f[0].opacity === 0 && f.at(-1).opacity === 0.8
+        && sl[0].transform === 'translateX(-120%) rotate(10deg)' && sl.at(-1).transform === 'translate(0, 0) rotate(10deg)';
+    })());
+  ok('анимации: все 7 типов дают кадры; slide знает 4 стороны',
+    ['fade', 'slide', 'zoom-in', 'zoom-out', 'bounce', 'shake', 'flip'].every((t) => DR.daAnimFrames({ type: t }).length >= 2)
+    && ['left', 'right', 'top', 'bottom'].map((d) => DR.daAnimFrames({ type: 'slide', dir: d })[0].transform).join('|') === 'translateX(-120%)|translateX(120%)|translateY(-120%)|translateY(120%)');
+  ok('анимации: выход — кадры входа задом наперёд с зеркальными offset; fill: вход backwards, выход forwards',
+    (() => {
+      const inn = DR.daAnimFrames({ type: 'bounce' }, 'in');
+      const out = DR.daAnimFrames({ type: 'bounce' }, 'out');
+      return out[0].transform === inn.at(-1).transform && out.at(-1).opacity === 0
+        && out.map((x) => x.offset).join(',') === '0,0.07,0.15,0.3,0.5,1'
+        && DR.daAnimTiming({ type: 'fade', dur: 0.5, delay: 1 }, 'in').fill === 'backwards' && DR.daAnimTiming({ type: 'fade', dur: 0.5, delay: 1 }, 'in').delay === 1000
+        && DR.daAnimTiming({ type: 'fade', dur: 0.5, delay: 1 }, 'out').fill === 'forwards' && DR.daAnimTiming({ type: 'fade', dur: 0.5, delay: 1 }, 'out').delay === 0;
+    })());
+  ok('анимации: выход стартует так, чтобы кончиться к уходу объекта (минус «уйти раньше»), не раньше появления',
+    DR.daExitStartMs({ type: 'fade', dur: 0.5 }, 7000, 2000) === 6500
+    && DR.daExitStartMs({ type: 'fade', dur: 0.5, delay: 1 }, 7000, 2000) === 5500
+    && DR.daExitStartMs({ type: 'fade', dur: 3 }, 3000, 2000) === 2000
+    && DR.daExitStartMs({ type: 'none' }, 7000, 0) === 7000);
+
+  // стиль текста
+  ok('шрифт: без полей — ровно прежний вид оверлея (700, тень 0 2px 10px, без выравнивания и фона)',
+    (() => {
+      const c = DR.daTextCss({ color: '#ffffff' }, 1);
+      return c.text.fontWeight === '700' && c.text.textShadow === '0px 2px 10px rgba(0,0,0,.85)' && c.text.color === '#ffffff'
+        && c.text.textAlign === undefined && c.box.backgroundColor === undefined && c.box.justifyContent === undefined && c.text.whiteSpace === undefined;
+    })());
+  ok('шрифт: градиент — заливка клипом по тексту, тень уходит в filter (не просвечивает сквозь буквы)',
+    (() => {
+      const c = DR.daTextCss({ color: '#ff0000', color2: '#00ff00', gradient: true, gradientAngle: 45 }, 1);
+      return c.text.backgroundImage === 'linear-gradient(45deg, #ff0000, #00ff00)' && c.text.backgroundClip === 'text'
+        && c.text.color === 'transparent' && /drop-shadow/.test(c.text.filter) && c.text.textShadow === undefined;
+    })());
+  ok('шрифт: обводка/свечение/интервалы масштабируются k, выравнивание и фон — на коробку, курсив, без переноса',
+    (() => {
+      const c = DR.daTextCss({ strokeWidth: 4, strokeColor: '#000000', glow: 10, glowColor: '#ffb454', letterSpacing: 2, lineHeight: 1.4, align: 'right', bg: 'rgba(0,0,0,0.5)', italic: true, wrap: false, shadow: false }, 0.5);
+      return c.text.webkitTextStroke === '2px #000000' && c.text.textShadow === '0px 0px 5px #ffb454, 0px 0px 10px #ffb454'
+        && c.text.letterSpacing === '1px' && c.text.lineHeight === '1.4' && c.text.textAlign === 'right' && c.box.justifyContent === 'flex-end'
+        && c.box.backgroundColor === 'rgba(0,0,0,0.5)' && c.text.fontStyle === 'italic' && c.text.whiteSpace === 'nowrap';
+    })());
+  ok('шрифт: цвет + прозрачность ⇄ rgba (фон сообщения «Дополнительно»), мусорный цвет отбрасывается',
+    DR.daRgba('#ff8000', 50) === 'rgba(255, 128, 0, 0.5)' && DR.daRgba('мусор', 50) === ''
+    && JSON.stringify(DR.daParseColor('rgba(255, 128, 0, 0.5)')) === JSON.stringify({ hex: '#ff8000', alpha: 50 })
+    && JSON.stringify(DR.daParseColor('#AABBCC')) === JSON.stringify({ hex: '#aabbcc', alpha: 100 })
+    && DR.daColor('url(javascript:x)') === '' && DR.daColor('red') === 'red');
+
+  // подгон шрифта
+  ok('подгон шрифта: короткий текст — размер как задан; длинный — меньше, но не ниже минимума; без переноса — по самой длинной строке',
+    DR.daFitFontSize({ text: 'ура', fontSize: 40, minSize: 12, w: 800, h: 100 }) === 40
+    && (() => { const s = DR.daFitFontSize({ text: 'а'.repeat(300), fontSize: 40, minSize: 12, w: 800, h: 100 }); return s < 40 && s >= 12; })()
+    && DR.daFitFontSize({ text: 'а'.repeat(5000), fontSize: 40, minSize: 14, w: 200, h: 50 }) === 14
+    && DR.daFitFontSize({ text: 'а'.repeat(100), fontSize: 40, minSize: 8, w: 560, h: 500, wrap: false }) === 10);
+
+  // «Вид»: композиции
+  const scene = [
+    { id: 'img', type: 'image', image: 'cat.gif', x: 0, y: 0, w: 400, h: 300 },
+    { id: 'ttl', type: 'text', text: '{user} — {amount}₽', x: 0, y: 0, w: 100, h: 50, fontSize: 62 },
+    { id: 'msg', type: 'text', text: '{message}', x: 0, y: 0, w: 100, h: 50, fontSize: 30 },
+    { id: 'snd', type: 'sound', sound: 'boom.mp3', x: 40, y: 40, w: 210, h: 52 },
+  ];
+  const box = { x: 100, y: 100, w: 1000, h: 600 };
+  const by = (objs, id) => objs.find((o) => o.id === id);
+  const inside = (o, b) => o.x >= b.x && o.y >= b.y && o.x + o.w <= b.x + b.w && o.y + o.h <= b.y + b.h;
+  ok('вид: роли — картинка, заголовок (первый текст без {message}), сообщение (текст с {message}), подложки нет',
+    JSON.stringify(DR.daComposeRoles(scene)) === JSON.stringify({ media: 0, title: 1, message: 2, backdrop: -1 }));
+  ok('вид: 5 композиций раскладывают роли по своим местам внутри рамки (сверху/снизу/слева/справа/фоном)',
+    (() => {
+      const L = (k) => DR.daComposeLayout(k, scene, { box }).objects;
+      const top = L('top'); const bot = L('bottom'); const lft = L('left'); const rgt = L('right'); const back = L('back');
+      const ib = (o) => o.y + o.h;
+      return by(top, 'img').y + by(top, 'img').h <= by(top, 'ttl').y && by(top, 'ttl').y < by(top, 'msg').y
+        && ib(by(bot, 'msg')) <= by(bot, 'img').y && by(bot, 'ttl').y < by(bot, 'msg').y
+        && by(lft, 'img').x + by(lft, 'img').w <= by(lft, 'ttl').x
+        && by(rgt, 'ttl').x + by(rgt, 'ttl').w <= by(rgt, 'img').x
+        && JSON.stringify([by(back, 'img').x, by(back, 'img').y, by(back, 'img').w, by(back, 'img').h]) === '[100,100,1000,600]'
+        && inside(by(back, 'ttl'), by(back, 'img')) && by(back, 'ttl').z > by(back, 'img').z
+        && [top, bot, lft, rgt, back].every((objs) => ['img', 'ttl', 'msg'].every((id) => inside(by(objs, id), box)));
+    })());
+  ok('вид: пропорция картинки сохраняется (4:3), тексты — по центру и с ролями, шрифт не больше высоты своей полосы',
+    (() => {
+      const o = DR.daComposeLayout('top', scene, { box }).objects;
+      const im = by(o, 'img');
+      return Math.abs(im.w / im.h - 4 / 3) < 0.02 && by(o, 'ttl').role === 'title' && by(o, 'msg').role === 'message'
+        && by(o, 'ttl').align === 'center' && by(o, 'ttl').fontSize <= Math.floor(by(o, 'ttl').h * 0.7);
+    })());
+  ok('вид: звук и прочие объекты не трогаются; входной массив не мутируется',
+    (() => {
+      const snap = JSON.stringify(scene);
+      const o = DR.daComposeLayout('left', scene, { box }).objects;
+      return JSON.stringify(by(o, 'snd')) === JSON.stringify(scene[3]) && JSON.stringify(scene) === snap;
+    })());
+  ok('вид: нет заголовка/сообщения — создаются (шаблон «{username} - {amount}!» и «{message}»), картинка НЕ создаётся; moved=false (никто не сдвинут)',
+    (() => {
+      const r = DR.daComposeLayout('top', [{ id: 'snd', type: 'sound', x: 1, y: 1, w: 210, h: 52 }], { box, now: 1 });
+      const t = r.objects.find((x) => x.role === 'title');
+      const m = r.objects.find((x) => x.role === 'message');
+      return r.objects.length === 3 && t?.text === '{username} - {amount}!' && m?.text === '{message}' && !r.objects.some((x) => x.type === 'image') && r.moved === false
+        && inside(t, box) && inside(m, box);
+    })());
+  ok('вид: двигает расставленные — moved=true (панель спросит); повтор той же композиции в той же рамке — moved=false',
+    (() => {
+      const r1 = DR.daComposeLayout('right', scene, { box });
+      const r2 = DR.daComposeLayout('right', r1.objects, { box: r1.box });
+      return r1.moved === true && r2.moved === false;
+    })());
+  ok('вид: рамка — подложка → сохранённая рамка → контур объектов → центр 1100×600',
+    JSON.stringify(DR.daComposeBox([{ type: 'backdrop', x: 5, y: 6, w: 700, h: 400 }, ...scene], { x: 0, y: 0, w: 999, h: 999 })) === JSON.stringify({ x: 5, y: 6, w: 700, h: 400 })
+    && JSON.stringify(DR.daComposeBox(scene, { x: 10, y: 20, w: 900, h: 500 })) === JSON.stringify({ x: 10, y: 20, w: 900, h: 500 })
+    && JSON.stringify(DR.daComposeBox([{ type: 'text', text: 'a', x: 100, y: 100, w: 800, h: 300 }])) === JSON.stringify({ x: 100, y: 100, w: 800, h: 300 })
+    && JSON.stringify(DR.daComposeBox([])) === JSON.stringify({ x: 410, y: 240, w: 1100, h: 600 }));
+  ok('вид: без картинки тексты занимают всю рамку; подложка встаёт на рамку самым нижним слоем',
+    (() => {
+      const r = DR.daComposeLayout('left', [{ id: 'bd', type: 'backdrop', x: 100, y: 100, w: 1000, h: 600 }, scene[1], scene[2]], {});
+      const t = by(r.objects, 'ttl');
+      return t.w > 900 && by(r.objects, 'bd').z === 1 && by(r.objects, 'bd').x === 100;
+    })());
+
+  // движок: seq, тайминги, озвучка, очередь
+  const qPushes = [];
+  const qLogs = [];
+  const qSettings = { donateAlerts: { alerts: [], presets: [] }, ttsSilero: { enabled: false } };
+  const dq = new DonateAlerts({
+    settings: qSettings,
+    overlay: { push: (p) => qPushes.push(p) },
+    logs: { events: { push: (e) => qLogs.push(e) } },
+    say: async () => {},
+  });
+  ok('очередь: повторять нечего — честная ошибка; неизвестная команда — ошибка',
+    /нечего/.test(dq.control('replay').error) && typeof dq.control('взорвать').error === 'string');
+  qSettings.donateAlerts.alerts = [normalizeAlert({ ...validAlert, id: 'v1', name: 'вариант', match: { op: 'any' }, textDelaySec: 1.5, textDurationSec: 4, tts: { enabled: true, engine: 'browser', template: '{username} пишет: {message}', voice: 'Milena', rate: 1.2, volume: 70 } })];
+  dq.handle({ amount: 300, name: 'Валя', message: 'привет' });
+  const p1 = qPushes.at(-1);
+  ok('движок: в оверлей едут seq, задержка/длительность текста и озвучка браузера с готовым текстом',
+    p1.kind === 'donate-alert' && typeof p1.seq === 'string' && p1.textDelaySec === 1.5 && p1.textDurationSec === 4
+    && p1.tts?.engine === 'browser' && p1.tts.text === 'Валя пишет: привет' && p1.tts.voice === 'Milena' && p1.tts.rate === 1.2 && p1.tts.volume === 70);
+  dq.handle({ amount: 300, name: 'Валя', message: '' });
+  ok('движок: донат без сообщения при шаблоне с {message} — без озвучки; старый алерт без tts — tts:null',
+    qPushes.at(-1).tts === null
+    && (() => { qSettings.donateAlerts.alerts = [normalizeAlert(validAlert)]; qSettings.donateAlerts.alerts[0].match = { op: 'any' }; delete qSettings.donateAlerts.alerts[0].tts; dq.handle({ amount: 5 }); return qPushes.at(-1).tts === null; })());
+  qSettings.donateAlerts.alerts = [normalizeAlert({ ...validAlert, id: 'v2', match: { op: 'any' }, tts: { enabled: true, engine: 'silero' } })];
+  const logsBefore = qLogs.length;
+  dq.handle({ amount: 300, name: 'Валя', message: 'привет' });
+  ok('движок: Silero не подключён — алерт показан без голоса, в лог — честная причина',
+    qPushes.at(-1).kind === 'donate-alert' && qPushes.at(-1).tts === null && qLogs.slice(logsBefore).some((e) => /Silero не подключён/.test(e.text)));
+  const enq = [];
+  dq.tts = { connected: true, enqueue: (request, hooks) => { enq.push({ request, hooks }); return { ok: true }; } };
+  qSettings.ttsSilero = { enabled: true, voices: ['bandit', 'geralt'], defaultVoice: 'bandit', ignoreEnglish: true, maxLength: 350 };
+  qSettings.donateAlerts.alerts[0].tts.voice = 'geralt';
+  dq.handle({ amount: 300, name: 'Валя', message: 'дарю 5 роз' });
+  const ps = qPushes.at(-1);
+  ok('движок: Silero подключён — запрос «голос текст» в очередь TTS (числа словами), в оверлей — pending и тот же seq',
+    enq.length === 1 && enq[0].request === 'geralt Валя пишет: дарю пять роз' && ps.tts?.engine === 'silero' && ps.tts.pending === true);
+  enq[0].hooks.onAudio({ id: 'x', url: '/tts/audio/x.ogg', volume: 0.7 });
+  ok('движок: аудио Silero уходит событием donate-alert-tts {seq, url, громкость алерта}, «повторить» запомнит url',
+    qPushes.at(-1).kind === 'donate-alert-tts' && qPushes.at(-1).seq === ps.seq && qPushes.at(-1).url === '/tts/audio/x.ogg' && qPushes.at(-1).volume === 100
+    && dq.lastPayload.tts.url === '/tts/audio/x.ogg');
+  enq[0].hooks.onFail('нет ответа');
+  ok('движок: синтез не удался — оверлей узнаёт сразу (donate-alert-tts с error), не ждёт таймаут',
+    qPushes.at(-1).kind === 'donate-alert-tts' && qPushes.at(-1).error === 'нет ответа');
+  const rep = dq.control('replay');
+  const pr = qPushes.at(-1);
+  ok('очередь: «🔁 повторить» — копия последнего с новым seq и пометкой replay, Silero играет готовый url',
+    rep.ok === true && pr.kind === 'donate-alert' && pr.replay === true && pr.seq !== ps.seq && pr.tts?.url === '/tts/audio/x.ogg' && pr.tts.pending === false);
+  const cPause = dq.control('pause');
+  const ctl1 = qPushes.at(-1);
+  const st1 = dq.state();
+  dq.control('skip');
+  const ctl2 = qPushes.at(-1);
+  dq.control('resume');
+  ok('очередь: пауза/пропуск/продолжить — команды kind donate-alert-ctl в оверлей, пауза видна в state()',
+    cPause.paused === true && ctl1.kind === 'donate-alert-ctl' && ctl1.op === 'pause' && st1.paused === true
+    && ctl2.op === 'skip' && qPushes.at(-1).op === 'resume' && dq.state().paused === false && dq.state().hasLast === true);
+  qSettings.donateAlerts.enabled = false;
+  ok('очередь: алерты скрыты глобальным тумблером — повтор честно отказывает', /скрыты/.test(dq.control('replay').error ?? ''));
+  qSettings.donateAlerts.enabled = true;
+  dq.tts = null;
+  qSettings.donateAlerts.alerts = [
+    normalizeAlert({ ...validAlert, id: 'r1', name: 'первый', match: { op: 'from', from: 1 } }),
+    normalizeAlert({ ...validAlert, id: 'r2', name: 'второй', match: { op: 'random' }, weight: 'often' }),
+  ];
+  const tRand = dq.test({ random: true, amount: 250, name: 'Гость', message: 'ку' });
+  ok('тест: «🎲 случайный как на стриме» — выбор как у живого доната, ник/сумма/сообщение свои',
+    ['первый', 'второй'].includes(tRand.alertName) && qPushes.at(-1).user === 'Гость' && qPushes.at(-1).amount === '250' && qPushes.at(-1).message === 'ку');
+  qSettings.donateAlerts.alerts = [normalizeAlert({ ...validAlert, id: 'r3', match: { op: 'eq', eq: 1 } })];
+  ok('тест: «случайный» при сумме, под которую ничего нет, — честно «было бы тихо»', /тихо/.test(dq.test({ random: true, amount: 777 }).error ?? ''));
+  dq.test({ alertId: 'r3', amount: 1, name: 'Ник', message: '' });
+  ok('тест: «тест этого варианта» с пустым сообщением — честно пустое; без поля — прежний тестовый текст',
+    qPushes.at(-1).message === '' && qPushes.at(-1).user === 'Ник'
+    && (dq.test({ alertId: 'r3', amount: 1 }), qPushes.at(-1).message === 'тестовый донат — проверка алерта' && qPushes.at(-1).user === 'ТестовыйЗритель'));
+  qSettings.donateAlerts.noRepeat = true;
+  qSettings.donateAlerts.alerts = [
+    normalizeAlert({ ...validAlert, id: 'n1', match: { op: 'any' } }),
+    normalizeAlert({ ...validAlert, id: 'n2', match: { op: 'any' } }),
+  ];
+  const seqIds = [];
+  for (let i = 0; i < 6; i++) seqIds.push(dq.handle({ amount: 10 }).alertId);
+  ok('движок: «не повторять подряд» включён — один и тот же вариант два раза подряд не выпадает',
+    seqIds.every((id, i) => i === 0 || id !== seqIds[i - 1]));
+
+  // проводка: оверлей / панель / сервер
+  const ovDa = fs.readFileSync(new URL('../src/public/overlay.html', import.meta.url), 'utf8');
+  const appDa = fs.readFileSync(new URL('../src/public/app.js', import.meta.url), 'utf8');
+  const srvDa = fs.readFileSync(new URL('../src/server.js', import.meta.url), 'utf8');
+  ok('проводка: оверлей грузит /da-render.js, слушает donate-alert-tts и donate-alert-ctl, сверяет паузу после переподключения',
+    ovDa.includes("import('/da-render.js')") && ovDa.includes("ev.kind === 'donate-alert-tts'") && ovDa.includes("ev.kind === 'donate-alert-ctl'")
+    && ovDa.includes("fetch('/api/donatealerts/state')") && ovDa.includes('DR.daAnimFrames(') && ovDa.includes('DR.daTextCss(o, k)'));
+  ok('проводка: панель шлёт очередь/тест через api() (CSRF-гард), считает шансы и «Вид» общим модулем',
+    appDa.includes("api('/api/actions/donatealertqueue'") && appDa.includes("api('/api/donatealerts/state')")
+    && appDa.includes("import('/da-render.js')") && appDa.includes('DAR.daComposeLayout(') && appDa.includes('DAR.daProbabilities(')
+    && !/fetch\('\/api\/actions\/donatealert/.test(appDa));
+  ok('проводка: сервер отдаёт /da-render.js и GET /api/donatealerts/state',
+    srvDa.includes("'/da-render.js': { file: 'da-render.js'") && srvDa.includes("route === '/api/donatealerts/state'"));
+  {
+    const { createHttpServer } = await import('../src/server.js');
+    const http = await import('node:http');
+    const srvQ = createHttpServer({ app: { port: 0, donateAlerts: dq } });
+    await step('донаты http listen', new Promise((r) => srvQ.listen(0, '127.0.0.1', r)));
+    const portQ = srvQ.address().port;
+    const getQ = (p) => new Promise((resolve, reject) => {
+      http.get({ host: '127.0.0.1', port: portQ, path: p }, (res) => {
+        const chunks = [];
+        res.on('data', (c) => chunks.push(c));
+        res.on('end', () => resolve({ status: res.statusCode, type: res.headers['content-type'], body: Buffer.concat(chunks).toString('utf8') }));
+      }).on('error', reject);
+    });
+    dq.control('pause');
+    const rMod = await step('донаты GET /da-render.js', getQ('/da-render.js'));
+    const rSt = await step('донаты GET state', getQ('/api/donatealerts/state'));
+    srvQ.close();
+    dq.control('resume');
+    ok('http: /da-render.js — JS-модуль, /api/donatealerts/state — пауза и «последний»',
+      rMod.status === 200 && /javascript/.test(rMod.type) && rMod.body.includes('export function daComposeLayout')
+      && rSt.status === 200 && JSON.parse(rSt.body).paused === true && JSON.parse(rSt.body).hasLast === true);
+  }
 }
 
 // ---------- 💬 чат-виджет (страница /chat) ----------
@@ -4902,7 +5277,7 @@ ok('obs: ошибка переключения подсказывает дост
   };
   const catDeps = {
     helix: catHelix, helixBc: catBc,
-    broadcasterAuth: { tokens: { userId: '100', scopes: ['user:read:chat', 'channel:manage:channel', 'clip:edit'] } },
+    broadcasterAuth: { tokens: { userId: '100', scopes: ['user:read:chat', 'channel:manage:channel', 'clips:edit'] } },
     auth: at, live: { snapshot: () => ({ mychannel: { live: true, title: 'т', game: 'g', durationMs: 60000 } }), isLive: () => true },
     channels: { list: () => [{ id: '100', login: 'mychannel' }], loginOf: () => 'mychannel' },
     songs: null, obs: { status: 'off' }, commands: {}, processor: {}, donaTimer: {}, quotes: {},
@@ -4931,14 +5306,14 @@ ok('obs: ошибка переключения подсказывает дост
     rNoBc.ok === false && /Вход как стример/.test(rNoBc.text) && patchCalls.length === 1);
 
   const rClip = await catMcp.callTool({ name: 'create_clip', args: {}, via: 'chat', user: 'modguy', ctx: { broadcasterId: '100', role: 'mod' } });
-  ok('агент: клип — POST /clips broadcaster-клиентом (clip:edit)',
+  ok('агент: клип — POST /clips broadcaster-клиентом (clips:edit)',
     rClip.ok === true && clipPosts.length === 1 && clipPosts[0].query.broadcaster_id === '100'
     && /клип создан/.test(rClip.text));
 
   const offlineMcp = new McpServer({ settings: catSettings, journal: new AgentJournal({ file: path.join(process.env.BOT_DATA_DIR, 'agent-journal-off.json') }), getContext: () => ({}) })
     .registerAll(buildAgentTools({
       helix: catHelix, helixBc: catBc,
-      broadcasterAuth: { tokens: { userId: '100', scopes: ['clip:edit'] } },
+      broadcasterAuth: { tokens: { userId: '100', scopes: ['clips:edit'] } },
       auth: at, live: { snapshot: () => ({}), isLive: () => false },
       channels: { list: () => [{ id: '100', login: 'mychannel' }], loginOf: () => 'mychannel' },
       settings: {},
@@ -6792,6 +7167,19 @@ ${fence}`;
   ok('TTS «▶ Тест»: фраза голосом по умолчанию через весь конвейер, событие помечено test',
     tr.ok === true && /^bandit проверка связи/i.test(sent.at(-1).message) && pushes.at(-1).test === true);
 
+  // 💰 озвучка доната: аудио отдаётся заказчику (onAudio), а не на /tts; отказ — onFail
+  {
+    const got = [];
+    const fails = [];
+    const pushesBefore = pushes.length;
+    rt.enqueue('bandit спасибо за донат', { onAudio: (a) => got.push(a), onFail: (e) => fails.push(e) });
+    rt.enqueue('bandit отказ', { onAudio: (a) => got.push(a), onFail: (e) => fails.push(e) });
+    await step('TTS озвучка доната', (async () => { for (let i = 0; i < 200 && (rt.working || rt.queue.length); i++) await new Promise((r) => setTimeout(r, 10)); })());
+    ok('TTS для алерта доната: аудио ушло в onAudio (url /tts/audio/…, громкость), событие kind:tts на /tts НЕ отправлено; отказ бота → onFail',
+      got.length === 1 && /^\/tts\/audio\//.test(got[0].url) && tts.isValidTtsAudioId(got[0].id) && got[0].volume === 0.7
+      && pushes.length === pushesBefore && fails.length === 1 && /текстом/.test(fails[0]));
+  }
+
   // ожидание ответа: таймаут без ответа → null
   const waitNull = await step('TTS таймаут ответа', rt._awaitResponse(30));
   ok('TTS: нет ответа бота за таймаут → null, ожидание снято', waitNull === null && rt.waiter === null);
@@ -7997,6 +8385,94 @@ ${fence}`;
     && goalPage.includes('location.replace(`/goal/w/${next.overlayWidget}/?ovframe=1`)'));
   fs.rmSync(wBase, { recursive: true, force: true });
   fs.rmSync(outside, { recursive: true, force: true });
+}
+
+// ---- 🎬 модуль clip: !клип [длина] [-назад] название ----
+{
+  const clipMod = await import('../modules/clip.js');
+  const { parseDuration, parseClipArgs, parseVodDuration, vodOffsetFor, fmtSec } = clipMod;
+  ok('клип: время по-русски и по-английски, слитно и с дробью',
+    parseDuration('20с') === 20 && parseDuration('45s') === 45 && parseDuration('1м30с') === 90
+    && parseDuration('1h30m') === 5400 && parseDuration('2ч') === 7200 && parseDuration('90') === 90
+    && parseDuration('1,5м') === 90 && parseDuration('10мин') === 600
+    && parseDuration('кот') === null && parseDuration('20x') === null && parseDuration('') === null);
+  const a1 = parseClipArgs(['20с', 'смешной', 'момент']);
+  const a2 = parseClipArgs(['-10м', 'фейл']);
+  const a3 = parseClipArgs(['1ч', 'назад', '30с', 'босс']);
+  const a4 = parseClipArgs(['1h30m', 'ago', '15s', 'boss']);
+  const a5 = parseClipArgs(['просто', 'название']);
+  ok('клип: разбор аргументов — длина, «-время», «назад/ago», название',
+    a1.duration === 20 && a1.back === 0 && a1.title === 'смешной момент'
+    && a2.duration === null && a2.back === 600 && a2.title === 'фейл'
+    && a3.duration === 30 && a3.back === 3600 && a3.title === 'босс'
+    && a4.duration === 15 && a4.back === 5400 && a4.title === 'boss'
+    && a5.duration === null && a5.back === 0 && a5.title === 'просто название'
+    && parseClipArgs([]).title === '');
+  ok('клип: длина вне 5–60 с — понятная ошибка (ограничение Twitch), час длины нельзя',
+    /от 5 до 60/.test(parseClipArgs(['1ч', 'x']).error) && /от 5 до 60/.test(parseClipArgs(['3с', 'x']).error)
+    && !parseClipArgs(['60с', 'x']).error && !parseClipArgs(['5s', 'x']).error);
+  const now = Date.parse('2026-12-10T12:00:00Z');
+  ok('клип из записи: смещение конца клипа в VOD (живой стрим и завершённый)',
+    parseVodDuration('1h2m3s') === 3723 && parseVodDuration('45s') === 45 && parseVodDuration('x') === null
+    && vodOffsetFor({ createdAt: '2026-12-10T11:00:00Z', live: true, now, back: 600, duration: 30 }).offset === 3000
+    && vodOffsetFor({ vodDuration: 3723, live: false, now, back: 723, duration: 30 }).offset === 3000
+    && /раньше начала/.test(vodOffsetFor({ createdAt: '2026-12-10T11:00:00Z', live: true, now, back: 3590, duration: 30 }).error)
+    && fmtSec(90) === '1 мин 30 с' && fmtSec(3600) === '1 ч' && fmtSec(20) === '20 с');
+
+  const def = clipMod.default;
+  const fn = def.commands['клип'];
+  ok('клип: модуль выключен по умолчанию, !клип и !clip, доступ/кулдаун из настроек (по умолчанию mod, 30 с)',
+    def.enabled === false && def.commands.clip === fn && fn.level === 'mod' && fn.cooldown === 30);
+  const mkApi = (bcGet = {}) => {
+    const said = []; const posts = [];
+    const api = {
+      settings: { ...def.settings },
+      say: async (t) => { said.push(t); },
+      log: () => {},
+      helix: { get: async (p, q) => (p === '/clips' ? { data: [{ id: q.id, url: `https://clips.twitch.tv/${q.id}` }] } : { data: [] }) },
+      broadcaster: { helix: {
+        get: async (p) => bcGet[p] ?? { data: [] },
+        post: async (p) => { posts.push(p); return { data: [{ id: 'Clip1', edit_url: 'e' }] }; },
+      } },
+    };
+    return { api, said, posts };
+  };
+  const users = { '/users': { data: [{ id: '7' }] } };
+  const realST = globalThis.setTimeout;
+  globalThis.setTimeout = (f) => realST(f, 0); // не ждём 3 с опроса клипа
+  try {
+    await def.start(mkApi().api);
+    const L = mkApi(users);
+    await fn({ broadcasterId: '7', channel: 'c', displayName: 'Mod' }, ['20с', 'смешной', 'момент'], L.api);
+    const wrong = mkApi(users);
+    await def.start(wrong.api);
+    await fn({ broadcasterId: '999', channel: 'other', displayName: 'Mod' }, ['кот'], wrong.api);
+    const noTitle = mkApi(users);
+    await fn({ broadcasterId: '7', channel: 'c', displayName: 'Mod' }, ['20с'], noTitle.api);
+    await def.start(mkApi().api);
+    const V = mkApi({ ...users,
+      '/streams': { data: [{ id: 's' }] },
+      '/videos': { data: [{ id: 'v9', created_at: new Date(Date.now() - 3600_000).toISOString(), duration: '1h' }] } });
+    await fn({ broadcasterId: '7', channel: 'c', displayName: 'Mod' }, ['-10м', '30с', 'фейл'], V.api);
+    const NV = mkApi(users);
+    await fn({ broadcasterId: '7', channel: 'c', displayName: 'Mod' }, ['-10м', 'фейл'], NV.api);
+    ok('клип с эфира: POST /clips с длиной и названием стримерским токеном, в чат — ссылка',
+      L.posts.length === 1 && /^\/clips\?broadcaster_id=7&title=%D1%81/.test(L.posts[0]) && L.posts[0].includes('duration=20')
+      && L.said.some((t) => t.includes('https://clips.twitch.tv/Clip1') && t.includes('«смешной момент»')));
+    ok('клип: чужой канал — отказ без запроса клипа; без названия — подсказка (название обязательно по умолчанию)',
+      wrong.posts.length === 0 && wrong.said.some((t) => /только на канале стримера/.test(t))
+      && noTitle.posts.length === 0 && noTitle.said.some((t) => /нужно название/.test(t)));
+    const vp = V.posts[0] || '';
+    ok('клип из прошлого: POST /videos/clips (vod_id, смещение конца, длина, editor_id); нет записи — понятная ошибка',
+      vp.startsWith('/videos/clips?') && vp.includes('vod_id=v9') && vp.includes('editor_id=7') && vp.includes('duration=30')
+      && /vod_offset=(299\d|3000)\b/.test(vp) && V.said.some((t) => t.includes('10 мин назад'))
+      && NV.posts.length === 0 && NV.said.some((t) => /нет записи стрима/.test(t)));
+  } finally {
+    globalThis.setTimeout = realST;
+  }
+  ok('скоупы стримера: clips:edit (не «clip:edit») и channel:manage:clips для клипов из записи',
+    BROADCASTER_SCOPES.includes('clips:edit') && BROADCASTER_SCOPES.includes('channel:manage:clips')
+    && !BROADCASTER_SCOPES.includes('clip:edit'));
 }
 
 // ---- selfcheck watchdog-а (№8): лёгкий — читаем свой исходник, 20 минут не ждём ----

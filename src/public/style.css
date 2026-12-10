@@ -772,6 +772,70 @@ code, .copy {
 .da-rule { border-color: #b45309; color: #fbbf24; }
 .da-toolbar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 10px 0; }
 .da-toolbar .act, .da-toolbar select { margin-top: 0; }
+/* 💰 вкладки вариации алерта (как у DonationAlerts, в стиле панели) */
+.da-tabs { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0 0; }
+.da-tab {
+  background: none; border: 1px solid var(--line); color: var(--muted);
+  padding: 6px 14px; border-radius: 999px; cursor: pointer; font-size: 13px;
+}
+.da-tab:hover { color: var(--text); }
+.da-tab.active { color: #fbbf24; border-color: #b45309; background: rgba(180, 83, 9, .14); font-weight: 600; }
+.da-tabpane { margin-top: 8px; }
+.da-sliders { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 6px 16px; }
+.da-slide { display: inline-flex; gap: 8px; align-items: center; vertical-align: middle; }
+.da-slide input[type="range"] { width: 140px; accent-color: #f59e0b; }
+.da-layouts { display: flex; gap: 10px; flex-wrap: wrap; }
+.da-layout-card {
+  display: flex; flex-direction: column; align-items: center; gap: 6px;
+  width: 150px; padding: 10px 8px; cursor: pointer; font-size: 12px; line-height: 1.3;
+  background: var(--card); color: var(--muted); border: 1px solid var(--line); border-radius: 10px;
+}
+.da-layout-card:hover { color: var(--text); border-color: #b45309; }
+.da-layout-card.active { color: #fbbf24; border-color: #f59e0b; box-shadow: 0 0 0 1px #f59e0b inset; }
+/* мини-схема композиции: i — картинка, b — заголовок, s — сообщение */
+.da-lc { position: relative; width: 112px; height: 70px; border-radius: 6px; background: rgba(255,255,255,.04); border: 1px dashed var(--line); }
+.da-lc i, .da-lc b, .da-lc s { position: absolute; border-radius: 3px; }
+.da-lc i { background: rgba(245, 158, 11, .55); }
+.da-lc b { background: rgba(255, 217, 160, .9); height: 9px; }
+.da-lc s { background: rgba(255, 245, 235, .45); height: 7px; }
+.da-lc-top i { left: 36px; top: 5px; width: 40px; height: 36px; }
+.da-lc-top b { left: 14px; right: 14px; top: 46px; }
+.da-lc-top s { left: 22px; right: 22px; top: 58px; }
+.da-lc-bottom b { left: 14px; right: 14px; top: 5px; }
+.da-lc-bottom s { left: 22px; right: 22px; top: 17px; }
+.da-lc-bottom i { left: 36px; top: 29px; width: 40px; height: 36px; }
+.da-lc-left i { left: 6px; top: 12px; width: 42px; height: 46px; }
+.da-lc-left b { left: 54px; right: 8px; top: 24px; }
+.da-lc-left s { left: 58px; right: 12px; top: 38px; }
+.da-lc-right i { right: 6px; top: 12px; width: 42px; height: 46px; }
+.da-lc-right b { left: 8px; right: 54px; top: 24px; }
+.da-lc-right s { left: 12px; right: 58px; top: 38px; }
+.da-lc-back i { left: 0; top: 0; right: 0; bottom: 0; opacity: .6; }
+.da-lc-back b { left: 18px; right: 18px; top: 24px; }
+.da-lc-back s { left: 26px; right: 26px; top: 38px; }
+.da-media-row { display: flex; gap: 14px; align-items: flex-start; flex-wrap: wrap; }
+.da-media-preview {
+  width: 200px; height: 130px; border-radius: 10px; overflow: hidden; border: 1px solid var(--line);
+  background: repeating-conic-gradient(rgba(255,255,255,.05) 0% 25%, rgba(0,0,0,.25) 0% 50%) 0 0 / 16px 16px;
+  display: flex; align-items: center; justify-content: center;
+}
+.da-media-preview img, .da-media-preview video { max-width: 100%; max-height: 100%; display: block; }
+.da-media-empty { color: var(--muted); font-size: 12px; }
+.da-group-head { grid-column: 1 / -1; display: flex; gap: 8px; align-items: center; margin-top: 6px; }
+.da-group-head .act { margin-top: 0; padding: 2px 10px; }
+.da-group-head b { color: #fbbf24; }
+.da-test-row .act, .da-q-row .act { margin-top: 0; }
+/* 🎨 стилизатор шрифта: плавающий поповер у правого края */
+.da-styler {
+  position: fixed; right: 18px; top: 84px; z-index: 300; width: 420px; max-width: calc(100vw - 36px);
+  max-height: calc(100vh - 110px); overflow: auto; padding: 12px 14px;
+  background: var(--card); border: 1px solid #b45309; border-radius: 12px;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, .55);
+}
+.da-styler .da-styler-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+.da-styler .da-styler-head .act { margin-top: 0; }
+.da-styler input[type="text"] { width: 100%; }
+.da-styler .addrow { margin: 6px 0; }
 
 /* 🎯 Сборы (События → подвкладка «Сборы») — фиолетовый тон панели, без ярко-синего */
 .goal-card { border-top: 3px solid #7c3aed; }
@@ -859,6 +923,7 @@ code, .copy {
   cursor: grab; user-select: none;
   display: flex; align-items: center; justify-content: center;
 }
+.da-mock-text .da-txt { flex: 1 1 auto; min-width: 0; }
 .da-mock-backdrop { background: #1a0f0a; background-size: 100% 100%; }
 .da-mock-image { background-size: 100% 100%; background-position: center; display: flex; align-items: center; justify-content: center; color: rgba(255,255,255,.5); }
 .da-mock-video { background: #12081f; position: relative; }

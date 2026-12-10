@@ -210,6 +210,7 @@ const ttsSilero = new TtsSilero({
   },
 });
 ttsSilero.apply();
+donateAlerts.tts = ttsSilero; // 💰 озвучка сообщения доната голосом Silero (опция алерта)
 
 // 🔌 локальные ядра прокси (sing-box / Xray): поднимаются по настройкам, трафик — только бота
 /** (Пере)поднять ядро по текущим настройкам; выключенный/ненастроенный тип — погасить. */
@@ -1434,9 +1435,20 @@ const app = {
         return app.donaTimer.addManualDonation({ amount: Number(body?.amount ?? 0), name: String(body?.name || 'вручную').slice(0, 40) });
       }
       case 'donatealerttest': { // 💰 тест алерта доната: та же дорожка, что живой донат
-        const r = app.donateAlerts.test({ alertId: String(body?.id ?? ''), amount: Number(body?.amount ?? 0) });
+        const r = app.donateAlerts.test({
+          alertId: String(body?.id ?? ''),
+          amount: Number(body?.amount ?? 0),
+          name: body?.name === undefined ? '' : String(body.name),
+          message: body?.message === undefined ? undefined : String(body.message),
+          random: body?.random === true, // «🎲 случайный как на стриме»
+        });
         if (r?.error) { const e = new Error(r.error); e.status = 404; throw e; }
         return { tested: r.alertName ?? '' };
+      }
+      case 'donatealertqueue': { // 💰 очередь алертов: pause / resume / skip / replay
+        const r = app.donateAlerts.control(String(body?.op ?? ''));
+        if (r?.error) { const e = new Error(r.error); e.status = 409; throw e; }
+        return r;
       }
       case 'redemptiontest': {
         // тест алерта награды канала (карточка «👑 Награды канала»)
