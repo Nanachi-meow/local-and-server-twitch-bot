@@ -714,7 +714,7 @@ table.cmds input[type='checkbox'],
 
 .addrow { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .addrow .wide { flex: 1; min-width: 240px; }
-.addrow input:not(.wide) { width: 150px; }
+.addrow input:not(.wide):not([type='checkbox']):not([type='radio']) { width: 150px; } /* галки — нативного размера: иначе 150px и подпись уезжает вправо */
 
 .form { display: flex; flex-direction: column; gap: 6px; max-width: 620px; }
 .form label { color: var(--muted); font-size: 13px; margin-top: 8px; }
@@ -784,6 +784,7 @@ code, .copy {
 /* карточки, идущие стопкой (не в сетке .evcards): без зазора рамки слипались (свои виджеты сбора / чата) */
 :not(.evcards):not(.sg-right) > .evcard + .evcard { margin-top: 12px; }
 #ccw-list:not(:empty), #gcw-list:not(:empty) { margin-bottom: 12px; }
+.addrow + .evcard { margin-top: 10px; } /* строка ввода над карточкой (импорт донат-алертов) */
 .evcard label { display: flex; gap: 8px; align-items: center; color: var(--muted); font-size: 13px; margin: 6px 0; }
 .evcard input[type="text"] { width: 100%; }
 .evcard .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
