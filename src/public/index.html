@@ -699,6 +699,14 @@
             <label>личный белый список — ники через запятую <input type="text" id="sg-allowusers" class="wide" maxlength="500" placeholder="krolik_nya, cumsya" /></label>
             <div class="row"><button class="act" id="sg-order-save">Сохранить правила</button></div>
           </div>
+          <h2>💰 Музыка за донат</h2>
+          <div class="evcard">
+            <label><input type="checkbox" id="sg-don-enabled" /> заказ музыки донатом включён</label>
+            <label>сумма доната от, ₽ <input type="number" id="sg-don-min" min="1" max="1000000" style="width:90px" /></label>
+            <label><input type="checkbox" id="sg-don-priority" /> приоритетная очередь — трек встаёт перед обычными заказами</label>
+            <p class="hint">Зритель шлёт донат со ссылкой YouTube в сообщении (DonationAlerts / DonatePay / DonateX). Длина, просмотры и чёрный список проверяются как обычно; роли, кулдаун и лимит «треков подряд» — нет. Деньги бот не вернёт: если трек не подошёл, напишет об этом в чат. Донат без ссылки — обычный донат.</p>
+            <div class="row"><button class="act" id="sg-don-save">Сохранить</button></div>
+          </div>
           <h2>🚫 Чёрный список треков</h2>
           <div id="sg-bl-list"></div>
           <div class="addrow" style="margin-top:8px">

@@ -1015,6 +1015,51 @@ const blocked = await sm.add({ videoId: 'qqq111qqqq4', by: 'Vova', byName: 'Vova
 ok('музыка: лимит треков юзера подряд — отклоняется', Boolean(blocked.error) && blocked.silent === true);
 songsSettings.songs.perUser = 2;
 
+// 💰 заказ музыки донатом: ссылка в сообщении, порог суммы, приоритетная очередь
+{
+  const { findVideoId, donationSongRequest } = await import('../src/bot/songs.js');
+  ok('музыка донатом: ссылка внутри текста', findVideoId('врубай плиз https://youtu.be/dQw4w9WgXcQ спасибо') === 'dQw4w9WgXcQ'
+    && findVideoId('вот youtube.com/watch?v=abc12345678&t=3') === 'abc12345678');
+  ok('музыка донатом: без ссылки / голое слово — не заказ', findVideoId('привет стример, абвгдеёжзий') === null && findVideoId('dQw4w9WgXcQ') === null);
+  const dcfg = { enabled: true, donateEnabled: true, donateMinRub: 150, donatePriority: true };
+  ok('музыка донатом: выключено → off', donationSongRequest({ ...dcfg, donateEnabled: false }, { amount: 500, message: 'https://youtu.be/dQw4w9WgXcQ' }).skip === 'off'
+    && donationSongRequest({ ...dcfg, enabled: false }, { amount: 500, message: 'https://youtu.be/dQw4w9WgXcQ' }).skip === 'off');
+  ok('музыка донатом: донат без ссылки → nolink', donationSongRequest(dcfg, { amount: 500, message: 'спасибо за стрим' }).skip === 'nolink');
+  const small = donationSongRequest(dcfg, { amount: 149, message: 'https://youtu.be/dQw4w9WgXcQ' });
+  ok('музыка донатом: меньше порога → small', small.skip === 'small' && small.min === 150);
+  const good = donationSongRequest(dcfg, { amount: 150, message: 'https://youtu.be/dQw4w9WgXcQ' });
+  ok('музыка донатом: ровно порог → заказ с приоритетом', good.videoId === 'dQw4w9WgXcQ' && good.priority === true);
+
+  // очередь: приоритетные — после других приоритетных, перед обычными; лимит юзера не действует
+  const saved = { queue: sm.queue, current: sm.current };
+  sm.queue = [];
+  sm.current = { id: 'curcurcur00', title: 'играет', by: 'x', byName: 'x' };
+  songsSettings.songs.perUser = 1;
+  await sm.add({ videoId: 'plain000001', by: 'Anya', byName: 'Anya' });
+  await sm.add({ videoId: 'plain000002', by: 'Boba', byName: 'Boba' });
+  const p1 = await sm.add({ videoId: 'prio0000001', by: 'Anya', byName: 'Anya', donate: 200, priority: true });
+  const p2 = await sm.add({ videoId: 'prio0000002', by: 'Anya', byName: 'Anya', donate: 300, priority: true });
+  const pd = await sm.add({ videoId: 'donplain001', by: 'Anya', byName: 'Anya', donate: 100 });
+  ok('музыка донатом: приоритет встаёт перед обычными, по порядку',
+    sm.queue.map((x) => x.id).join(',') === 'prio0000001,prio0000002,plain000001,plain000002,donplain001'
+    && p1.position === 1 && p2.position === 2 && pd.position === 5);
+  ok('музыка донатом: лимит «треков подряд» на донат не действует', !p2.error && !pd.error && sm.queue.filter((x) => x.by === 'anya').length === 4);
+  ok('музыка донатом: сумма и флаг пишутся в заказ', sm.queue[0].donate === 200 && sm.queue[0].priority === true && !sm.queue[2].donate);
+  const bl = await sm.add({ videoId: 'qqqq1111111', by: 'Anya', byName: 'Anya', donate: 500, priority: true });
+  ok('музыка донатом: чёрный список всё равно действует', Boolean(bl.error));
+  songsSettings.songs.perUser = 2;
+  sm.queue = saved.queue;
+  sm.current = saved.current;
+  sm.saveNow();
+
+  const { mergeSongs } = await import('../src/bot/settings-merge.js');
+  const mcur = { enabled: true, perUser: 3 };
+  mergeSongs(mcur, { donateEnabled: 1, donateMinRub: '0', donatePriority: true });
+  ok('музыка донатом: мердж — поля и клампы, соседи целы', mcur.donateEnabled === true && mcur.donateMinRub === 1 && mcur.donatePriority === true && mcur.perUser === 3);
+  mergeSongs(mcur, { donateMinRub: 'мусор' });
+  ok('музыка донатом: мердж — мусор в сумме → 100', mcur.donateMinRub === 100);
+}
+
 // переименование команды заказа (settings.songs.commandName) — синоим «ср»
 settings.songs = { commandName: 'трек' };
 const beforeRename = sent.length;

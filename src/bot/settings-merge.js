@@ -66,6 +66,10 @@ export function mergeSongs(cur, a, ctx = {}, warnings = []) {
   // возврат баллов: отдельно для «не подошёл трек» и для «лимит юзера»
   if (a.refundOnReject !== undefined) cur.refundOnReject = Boolean(a.refundOnReject);
   if (a.refundOnLimit !== undefined) cur.refundOnLimit = Boolean(a.refundOnLimit);
+  // 💰 заказ донатом: сумма от N ₽, «приоритетная очередь» — вперёд обычных заказов
+  if (a.donateEnabled !== undefined) cur.donateEnabled = Boolean(a.donateEnabled);
+  if (a.donateMinRub !== undefined) cur.donateMinRub = num(a.donateMinRub, 1, 1_000_000, 100);
+  if (a.donatePriority !== undefined) cur.donatePriority = Boolean(a.donatePriority);
   if (a.minViews !== undefined) cur.minViews = Math.max(0, Math.min(1_000_000_000, Math.round(Number(a.minViews) || 0)));
   if (Array.isArray(a.allow)) {
     cur.allow = [...new Set(a.allow.map((r) => String(r).toLowerCase()))]

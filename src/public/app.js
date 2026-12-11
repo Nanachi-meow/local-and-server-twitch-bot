@@ -5643,7 +5643,7 @@ function __sgApplyState(st) {
     <tr class="sg-now-row" title="сейчас играет">
       <td>▶</td>
       <td class="cellresp"><span class="sg-title-link" data-id="${esc(st.current.id)}" title="клик — скопировать ссылку">${esc(st.current.title)}</span></td>
-      <td class="cellname">${esc(st.current.byName || st.current.by)}</td>
+      <td class="cellname">${sgDonMark(st.current)}${esc(st.current.byName || st.current.by)}</td>
       <td>
         <button class="act ghost sg-bl" data-id="${esc(st.current.id)}" data-title="${esc(st.current.title)}" title="в чёрный список (и скипнуть)">🚫</button>
       </td>
@@ -5653,7 +5653,7 @@ function __sgApplyState(st) {
     <tr data-index="${i}">
       <td>${i + 1}</td>
       <td class="cellresp"><span class="sg-title-link" data-id="${esc(song.id)}" title="клик — скопировать ссылку">${esc(song.title)}</span></td>
-      <td class="cellname">${esc(song.byName || song.by)}</td>
+      <td class="cellname">${sgDonMark(song)}${esc(song.byName || song.by)}</td>
       <td>
         <button class="act ghost sg-bl" data-id="${esc(song.id)}" data-title="${esc(song.title)}" title="в чёрный список (и убрать из очереди)">🚫</button>
         <button class="act ghost sg-remove" title="убрать из очереди">🗑</button>
@@ -5776,6 +5776,9 @@ async function loadSongsTab() {
   fill('sg-cd', 'value', String(Math.round((s.commandCooldown ?? 0) / 60)));
   fill('sg-peruser', 'value', String(s.perUser ?? 2));
   fill('sg-allowusers', 'value', (s.allowUsers ?? []).join(', '));
+  fill('sg-don-enabled', 'checked', Boolean(s.donateEnabled));
+  fill('sg-don-min', 'value', String(s.donateMinRub ?? 100));
+  fill('sg-don-priority', 'checked', Boolean(s.donatePriority));
   document.querySelectorAll('.sg-role').forEach((cb) => { if (document.activeElement !== cb) cb.checked = (s.allow ?? []).includes(cb.value); });
   // не всё легло в форму — считаем гидрацию не состоявшейся: сейвы запрещены,
   // boot-retry продолжит попытки (никаких тихих полупустых форм)
@@ -5786,6 +5789,12 @@ async function loadSongsTab() {
   __sgApplyState(st);
   sgHydrated = true; // форма заполнена с сервера — сейвы разрешены
   sgSetSvcDown(false);
+}
+
+/** пометка заказа донатом в таблице очереди: 💰 сумма, ⚡ — приоритетный */
+function sgDonMark(song) {
+  if (!song?.donate) return '';
+  return `<span title="заказ донатом${song.priority ? ', приоритетная очередь' : ''}">${song.priority ? '⚡' : ''}💰${esc(String(song.donate))}₽</span> `;
 }
 
 /** видимость полей зависит от способа заказов: награда — имя, команда — кулдаун;
@@ -5908,6 +5917,19 @@ $('#sg-order-save').addEventListener('click', async () => {
       allowUsers,
     });
     toast('Правила заказов сохранены ✅');
+  } catch (e) { toast(e.message, true); }
+});
+
+// 💰 музыка за донат: сумма и приоритетная очередь
+$('#sg-don-save').addEventListener('click', async () => {
+  if (!(await ensureSgHydrated())) { toast('Форма ещё не загрузилась с сервера — секунду', true); return; }
+  try {
+    await putSongsDiff({
+      donateEnabled: $('#sg-don-enabled').checked,
+      donateMinRub: Math.max(1, Math.round(Number($('#sg-don-min').value) || 100)),
+      donatePriority: $('#sg-don-priority').checked,
+    });
+    toast('Музыка за донат сохранена ✅');
   } catch (e) { toast(e.message, true); }
 });
 

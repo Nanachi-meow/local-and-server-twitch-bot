@@ -177,7 +177,36 @@ goals.setStoreSave(() => saveJson(GOALS_FILE, goals._store()));
 donaTimer.onDonation = (d) => {
   try { donateAlerts.handle(d); } catch { /* всё уже поймано внутри */ }
   try { goals.onDonation(d); } catch { /* сбор не должен ронять ни таймер, ни алерты */ }
+  onSongDonation(d).catch((e) => logSystem(`Заказ музыки донатом не прошёл: ${e.message}`, 'warn'));
 };
+
+/**
+ * 💰🎵 Заказ музыки донатом: ссылка YouTube в сообщении + сумма ≥ songs.donateMinRub.
+ * Донат без ссылки — обычный донат (молчим). Деньги вернуть нельзя, поэтому любой
+ * отказ (чс/длина/просмотры/дубль) пишется в чат и в лог — стример решит вручную.
+ * Роли/кулдаун/лимит «треков подряд» не проверяются: донатер не обязан быть в чате.
+ */
+async function onSongDonation({ amount, name = '', message = '' } = {}) {
+  const { donationSongRequest } = await import('./bot/songs.js');
+  const scfg = settings.songs ?? {};
+  const req = donationSongRequest(scfg, { amount, message });
+  const who = String(name || '').trim() || 'кто-то';
+  if (req.skip === 'off' || req.skip === 'nolink') return;
+  if (req.skip === 'small') {
+    logSystem(`💰🎵 Донат ${amount}₽ от ${who} со ссылкой, но заказ от ${req.min}₽ — трек не заказан`, 'info');
+    await sayMainChannel(`💰 ${who}, заказ музыки донатом — от ${req.min}₽, трек не добавлен`);
+    return;
+  }
+  const r = await songs.add({ videoId: req.videoId, by: who.toLowerCase(), byName: who, donate: Number(amount) || 0, priority: req.priority });
+  if (r.error) {
+    logSystem(`💰🎵 Заказ донатом от ${who} (${amount}₽) не принят: ${r.error}`, 'warn');
+    await sayMainChannel(`💰 ${who}, трек не добавлен: ${r.error}`);
+    return;
+  }
+  const pos = r.position === 0 ? 'включаю сейчас! 🎵' : `в очереди на ${r.position}-м месте${req.priority ? ' ⚡' : ''}`;
+  logSystem(`💰🎵 ${who} заказал донатом (${amount}₽): ${r.song.title}${req.priority ? ' [приоритет]' : ''}`, 'info');
+  await sayMainChannel(`💰🎵 ${who}: ${r.song.title} — ${pos}`.slice(0, 400));
+}
 live.setWatcher((kind, entry) => {
   if (kind === 'online') {
     donaTimer.onStreamStart();

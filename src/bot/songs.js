@@ -23,6 +23,34 @@ export function parseVideoId(input) {
   return m ? m[1] : null;
 }
 
+/**
+ * Найти ссылку YouTube в произвольном тексте (сообщение доната): первая ссылка,
+ * из которой вышел ID. Голый 11-символьный ID в тексте НЕ считается — иначе
+ * любое слово из 11 букв в обычном донате превращалось бы в заказ.
+ */
+export function findVideoId(text) {
+  const words = String(text || '').match(/(?:https?:\/\/)?(?:www\.|m\.|music\.)?(?:youtube\.com|youtu\.be)\/\S+/gi) || [];
+  for (const w of words) {
+    const id = parseVideoId(/^https?:/i.test(w) ? w : `https://${w}`);
+    if (id) return id;
+  }
+  return null;
+}
+
+/**
+ * 💰 Заказ музыки донатом (settings.songs.donate*): подходит ли донат.
+ * → { videoId, priority } | { skip: 'off'|'nolink'|'small', min }
+ * Донат без ссылки — обычный донат (skip 'nolink'), бот молчит.
+ */
+export function donationSongRequest(cfg = {}, { amount = 0, message = '' } = {}) {
+  if (!cfg.enabled || !cfg.donateEnabled) return { skip: 'off' };
+  const videoId = findVideoId(message);
+  if (!videoId) return { skip: 'nolink' };
+  const min = Math.max(1, Number(cfg.donateMinRub) || 100);
+  if ((Number(amount) || 0) < min) return { skip: 'small', min, videoId };
+  return { videoId, priority: Boolean(cfg.donatePriority) };
+}
+
 async function fetchVideoInfo(videoId, proxy, fetcher = httpGet) {
   const oembed = `https://www.youtube.com/oembed?url=${encodeURIComponent(`https://youtu.be/${videoId}`)}&format=json`;
   const r = await fetcher(oembed, proxy);
@@ -112,8 +140,12 @@ export class SongsManager {
     };
   }
 
-  /** Добавить трек в очередь. Валидация длины/просмотров/чс/лимитов — здесь, баллы — в команде/награде. */
-  async add({ videoId, by, byName }) {
+  /**
+   * Добавить трек в очередь. Валидация длины/просмотров/чс/лимитов — здесь, баллы — в команде/награде.
+   * donate (₽) — заказ донатом: лимит «треков юзера подряд» и кулдаун не действуют (уплачено),
+   * priority — встаёт после других приоритетных, но перед обычными заказами.
+   */
+  async add({ videoId, by, byName, donate = 0, priority = false }) {
     const cfg = this.cfg();
     if (!cfg.enabled) return { error: 'музыка выключена' };
     const id = String(videoId || '');
@@ -129,7 +161,7 @@ export class SongsManager {
       if (this.queue.some((x) => x.id === id) || this.current?.id === id) return { error: 'этот трек уже в очереди' };
       const mine = this.queue.filter((x) => String(x.by).toLowerCase() === byLogin).length;
       // лимит исчерпан: молча (без сообщения в чат) — при заказе наградой баллы вернутся автоматически
-      if (mine >= perUser) return { error: `у тебя уже ${mine} ${mine === 1 ? 'трек' : 'трека'} в очереди`, silent: true };
+      if (!donate && mine >= perUser) return { error: `у тебя уже ${mine} ${mine === 1 ? 'трек' : 'трека'} в очереди`, silent: true };
     }
     let title = '';
     let author = '';
@@ -157,23 +189,36 @@ export class SongsManager {
     }
     // суммарная длина треков этого юзера удалена — вместо неё лимит perUser (штук в очереди подряд)
     const song = { id, title, author, duration, viewCount, by: byLogin, byName: byName || byLogin, at: Date.now() };
+    if (donate) song.donate = Math.round(Number(donate) * 100) / 100;
+    if (priority) song.priority = true;
     this.testing = null; // настоящий заказ вытесняет тест-трек
+    let position = 0;
     if (!this.current) {
       this.current = song;
       this._emit('play');
     } else {
-      this.queue.push(song);
+      if (priority) {
+        // за последним приоритетным (порядок среди приоритетных — кто раньше), перед обычными
+        let at = 0;
+        while (at < this.queue.length && this.queue[at]?.priority) at += 1;
+        this.queue.splice(at, 0, song);
+        position = at + 1;
+      } else {
+        this.queue.push(song);
+        position = this.queue.length;
+      }
       this._emit('update');
     }
     this._dirty = true;
     this.saveNow();
+    if (donate) return { song, position }; // донат не запускает кулдаун команды
     this._lastOrder.set(byLogin, Date.now()); // отсчёт кулдауна между заказами
     // карта не растёт вечно
     if (this._lastOrder.size > 500) {
       const cut = Date.now() - 86_400_000;
       for (const [k, ts] of this._lastOrder) if (ts < cut) this._lastOrder.delete(k);
     }
-    return { song, position: this.current?.id === id ? 0 : this.queue.length };
+    return { song, position };
   }
 
   /** Видео закончилось (сообщает плеер с /music). */
