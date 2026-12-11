@@ -781,6 +781,9 @@ code, .copy {
   padding: 14px;
 }
 .evcard h3 { margin: 0 0 10px; font-size: 15px; color: var(--text); }
+/* карточки, идущие стопкой (не в сетке .evcards): без зазора рамки слипались (свои виджеты сбора / чата) */
+:not(.evcards):not(.sg-right) > .evcard + .evcard { margin-top: 12px; }
+#ccw-list:not(:empty), #gcw-list:not(:empty) { margin-bottom: 12px; }
 .evcard label { display: flex; gap: 8px; align-items: center; color: var(--muted); font-size: 13px; margin: 6px 0; }
 .evcard input[type="text"] { width: 100%; }
 .evcard .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
