@@ -16,7 +16,8 @@ import { DonaTimer } from './bot/donatimer.js';
 import { DonateAlerts } from './bot/donatealerts.js';
 // 🎯 сборы (цели донатов): из коробки выключены (settings.donationGoals.enabled=false)
 import { GoalsManager } from './bot/goals.js';
-import { ChatWidget, normalizeTheme } from './bot/chatwidget.js';
+import { ChatWidget, normalizeTheme, buildParts, chatRole, sanitizeHexColor, badgeInfo } from './bot/chatwidget.js';
+import { chatWidgetFeed, isValidWidgetName as isChatWidgetName } from './bot/chat-widgets.js';
 import { VodAutoSave } from './bot/vod.js';
 // 🗣 озвучка чата через @silero_voice_bot (Telegram-юзербот, GramJS — необязательная зависимость)
 import { TtsSilero } from './bot/tts-silero.js';
@@ -202,6 +203,11 @@ process.on('exit', () => { try { coreRunner.proc?.kill(); } catch {} }); // де
 
 // 💬 чат-виджет: сообщения чата на стриме (страница /chat, редактор в Оверлеях)
 const chatWidget = new ChatWidget({ settings, helix, log: (m, l) => logSystem(m, l) });
+// 💬 свои чат-виджеты (/chatw/<имя>/, HTML/CSS/JS + совместимость со StreamElements):
+// сообщения после фильтров чат-виджета, удаления/очистки, алерты бота — в read-only ленту
+chatWidgetFeed.enabled = () => settings.chatWidget?.customEnabled === true;
+chatWidgetFeed.deps = { buildParts, chatRole, sanitizeHexColor, badgeInfo };
+chatWidget.customSink = (m, bc) => chatWidgetFeed.chat(m, bc);
 
 // 🗣 озвучка чата через Silero (Telegram). Из коробки выключена (settings.ttsSilero.enabled=false):
 // GramJS не грузится, в сеть не ходим. Включена + есть сохранённая сессия — переподключаемся при старте.
@@ -219,6 +225,7 @@ const ttsSilero = new TtsSilero({
 });
 ttsSilero.apply();
 overlay.listeners.add((ev) => { try { ttsSilero.speakAlert(ev); } catch {} }); // 🔊 «озвучивать алерты» — голосом Silero
+overlay.listeners.add((ev) => { try { chatWidgetFeed.fromOverlay(ev); } catch {} }); // 💬 алерты → свои чат-виджеты (follow/sub/raid/донат)
 donateAlerts.tts = ttsSilero; // 💰 озвучка сообщения доната голосом Silero (опция алерта)
 
 // 🔌 локальные ядра прокси (sing-box / Xray): поднимаются по настройкам, трафик — только бота
@@ -340,7 +347,7 @@ const onSubEvent = async (type, event) => {
   if (passed === false) return; // перехвачено модулем
   if (type === 'channel.chat.message') {
     timers.noteChat(event); // счётчик для таймеров
-    try { chatWidget.handleChat(event, event?.broadcaster_user_id); } catch (e) { logSystem(`чат-виджет: сообщение не прошло (${e?.message ?? e})`, 'error'); } // 💬 чат-виджет (/chat)
+    try { chatWidget.handleChat(event, event?.broadcaster_user_id); } catch (e) { logSystem(`чат-виджет: сообщение не прошло (${e?.message ?? e})`, 'error'); } // 💬 чат-виджет (/chat) и свои (/chatw/…)
     // 🤖 ИИ-агент: гейты (триггер/круг/кулдаун/ключ) внутри handleChat; НЕ ждём LLM
     // в конвейере чата — void+catch, сбой агента не роняет обработку сообщений.
     void agent.handleChat(event).catch(() => {});
@@ -349,6 +356,16 @@ const onSubEvent = async (type, event) => {
     void moduleWriter.handleChat(event).catch(() => {});
     // 🗣 озвучка Silero: фильтры/!voice/очередь внутри; void+catch — сбой не роняет чат
     void ttsSilero.handleChat(event, { botUserId: auth.tokens?.userId }).catch((e) => logSystem(`🗣 TTS: сообщение не обработано (${e?.message ?? e})`, 'warn'));
+  }
+  // 💬 модерация чата: удалённое сообщение / бан-таймаут / очистка — убрать с чат-виджетов
+  if (type === 'channel.chat.message_delete') {
+    try { chatWidget.pushDelete({ msgId: event?.message_id }); chatWidgetFeed.deleteMessage(event?.message_id); } catch { /* виджет не роняет конвейер */ }
+  }
+  if (type === 'channel.chat.clear_user_messages') {
+    try { chatWidget.pushDelete({ userId: event?.target_user_id }); chatWidgetFeed.clearUser(event?.target_user_id, event?.target_user_login); } catch { /* так же */ }
+  }
+  if (type === 'channel.chat.clear') {
+    try { chatWidget.pushDelete({ all: true }); chatWidgetFeed.clearAll(); } catch { /* так же */ }
   }
   if (type === 'channel.channel_points_custom_reward_redemption.add') {
     const r = redemptions.handle(event); // награды канала: лента + оверлей
@@ -577,6 +594,11 @@ async function startRuntime() {
     for (const c of channels.list()) {
       desired.push({ key: `чат @${c.login}`, type: 'channel.chat.message', version: '1', condition: { broadcaster_user_id: c.id, user_id: botId } });
       desired.push({ key: `уведомления @${c.login}`, type: 'channel.chat.notification', version: '1', condition: { broadcaster_user_id: c.id, user_id: botId } });
+      // 💬 удаления в чате (модер удалил сообщение / бан-таймаут / /clear) — чтобы чат-виджеты
+      // их тоже убирали. Те же права, что у channel.chat.message (user:read:chat бота).
+      desired.push({ key: `удаления в чате @${c.login}`, type: 'channel.chat.message_delete', version: '1', condition: { broadcaster_user_id: c.id, user_id: botId } });
+      desired.push({ key: `бан-очистка @${c.login}`, type: 'channel.chat.clear_user_messages', version: '1', condition: { broadcaster_user_id: c.id, user_id: botId } });
+      desired.push({ key: `очистка чата @${c.login}`, type: 'channel.chat.clear', version: '1', condition: { broadcaster_user_id: c.id, user_id: botId } });
       desired.push({ key: `фоллоу @${c.login}`, type: 'channel.follow', version: '2', condition: { broadcaster_user_id: c.id, moderator_user_id: botId } });
       desired.push({ key: `рейды @${c.login}`, type: 'channel.raid', version: '1', condition: { to_broadcaster_user_id: c.id } });
       desired.push({ key: `старт стрима @${c.login}`, type: 'stream.online', version: '1', condition: { broadcaster_user_id: c.id } });
@@ -1051,6 +1073,9 @@ const app = {
       if (a.ignoredUsers !== undefined) cur.ignoredUsers = String(a.ignoredUsers).slice(0, 500);
       if (a.roleColors !== undefined) cur.roleColors = Boolean(a.roleColors);
       if (a.showPronouns !== undefined) cur.showPronouns = Boolean(a.showPronouns);
+      // 💬 свои чат-виджеты: тумблер ленты /chatw/feed и выбор для рамки 💬 общего оверлея
+      if (a.customEnabled !== undefined) { cur.customEnabled = Boolean(a.customEnabled); try { chatWidgetFeed.status(); } catch {} }
+      if (a.overlayCustom !== undefined) cur.overlayCustom = isChatWidgetName(a.overlayCustom) ? a.overlayCustom : '';
       if (a.theme !== undefined && a.theme !== null && typeof a.theme === 'object') {
         cur.theme = normalizeTheme(a.theme); // санитизация: см. docs/CHAT-THEME-SPEC.md
       }

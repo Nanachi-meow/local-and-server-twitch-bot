@@ -56,6 +56,32 @@ export function pickBadges(badges = []) {
 
 /** Кеш иконок глобальных бейджей Twitch (id → url); вынесен на модуль для самотеста. */
 export const badgeIcons = new Map();
+/** Все версии бейджей «set/version» → {url, title}: глобальные + канала (сабки по стажу). Для своих виджетов. */
+export const badgeVersions = new Map();
+
+/** Бейдж конкретной версии: сначала точная (канал перекрывает глобальный), потом любая версия набора. */
+export function badgeInfo(set, version = '1') {
+  const exact = badgeVersions.get(`${set}/${version}`);
+  if (exact) return exact;
+  const url = badgeIcons.get(set);
+  return url ? { url, title: set } : null;
+}
+
+/** Helix-наборы бейджей → badgeVersions (url покрупнее, title). */
+export function storeBadgeVersions(sets = []) {
+  for (const set of (Array.isArray(sets) ? sets : [])) {
+    if (!set?.set_id) continue;
+    for (const v of (Array.isArray(set.versions) ? set.versions : [])) {
+      const url = v?.image_url_2x || v?.image_url_1x || v?.image_url_4x;
+      if (typeof url === 'string' && url) badgeVersions.set(`${set.set_id}/${v?.id ?? ''}`, { url, title: String(v?.title ?? set.set_id).slice(0, 80) });
+    }
+  }
+}
+
+/** /me у Twitch: текст «\u0001ACTION …\u0001» (фрагменты — уже без обёртки). */
+export function isActionText(text) {
+  return /^\u0001ACTION /.test(String(text ?? ''));
+}
 
 /** Ссылки для payload: только те бейджи сообщения, что есть в кеше. */
 export function badgeUrlsFor(ids = []) {
@@ -111,6 +137,8 @@ export class ChatWidget {
     this._sevenRetry = null;
     this._sevenBc = '';
     this._sevenFails = 0;
+    this._chanBadges = new Map(); // broadcasterId → когда скачали бейджи канала
+    this.customSink = null;       // index.js: (m, broadcasterId) => свои чат-виджеты (/chatw/…)
   }
 
   cfg() { return this.settings?.chatWidget ?? {}; }
@@ -127,15 +155,25 @@ export class ChatWidget {
    */
   handleChat(m = {}, broadcasterId = '') {
     const cfg = this.cfg();
-    if (cfg.enabled !== true) return false;
+    const custom = cfg.customEnabled === true; // 💬 свои виджеты (/chatw/…) — отдельный тумблер
+    if (cfg.enabled !== true && !custom) return false;
     const login = String(m?.chatter_user_login ?? '').toLowerCase();
     if (this.ignored().includes(login)) return false;
-    const text = String(m?.message?.text ?? '');
+    const rawText = String(m?.message?.text ?? '');
+    const isAction = isActionText(rawText);
+    const text = isAction ? rawText.replace(/^\u0001ACTION /, '') : rawText;
     if (cfg.hideCommands !== false && text.startsWith('!')) return false;
+    this.ensureBadges(broadcasterId).catch(() => {}); // лениво, раз в 24ч; первые сообщения кеша ещё не ждут
+    if (custom && typeof this.customSink === 'function') {
+      try { this.customSink(m, broadcasterId); } catch (e) { this.log(`свои чат-виджеты: сообщение не прошло (${e?.message ?? e})`, 'warn'); }
+    }
+    if (cfg.enabled !== true) return false;
     const badges = pickBadges(m?.badges); // топ-2 ролей в приоритете broadcaster>mod>vip>artist
-    this.ensureBadges().catch(() => {}); // лениво, раз в 24ч; первые сообщения кеша ещё не ждут
     overlay.push({
       kind: 'chat',
+      msgId: String(m?.message_id ?? '').slice(0, 64), // для удаления модером (channel.chat.message_delete)
+      userId: String(m?.chatter_user_id ?? '').slice(0, 40), // для бана/таймаута (clear_user_messages)
+      isAction, // /me — курсивом (страница это уже умеет)
       user: String(m?.chatter_user_name ?? m?.chatter_user_login ?? login).slice(0, 40),
       login,
       role: chatRole(m, broadcasterId),
@@ -148,9 +186,25 @@ export class ChatWidget {
     return true;
   }
 
-  /** Глобальные бейджи Twitch (Helix GET /chat/badges/global): кеш на 24ч, сбой — живём со старым. */
-  ensureBadges() {
+  /** Удаления в чате → встроенная страница /chat (сообщение / все юзера / всё). */
+  pushDelete({ msgId = '', userId = '', all = false } = {}) {
+    if (this.cfg().enabled !== true) return;
+    overlay.push({ kind: 'chatdel', msgId: String(msgId ?? '').slice(0, 64), userId: String(userId ?? '').slice(0, 40), all: all === true });
+  }
+
+  /**
+   * Глобальные бейджи Twitch (Helix GET /chat/badges/global): кеш на 24ч, сбой — живём со старым.
+   * С broadcasterId и включёнными своими виджетами — ещё бейджи канала (сабки по стажу), тоже раз в 24ч.
+   */
+  ensureBadges(broadcasterId = '') {
     if (!this.helix) return Promise.resolve();
+    const bc = String(broadcasterId || '');
+    if (bc && this.cfg().customEnabled === true && Date.now() - (this._chanBadges.get(bc) ?? 0) > 24 * 3600_000) {
+      this._chanBadges.set(bc, Date.now()); // сразу: сбой не повторяем на каждом сообщении
+      void this.helix.call('GET', `/chat/badges?broadcaster_id=${encodeURIComponent(bc)}`)
+        .then((r) => storeBadgeVersions(r?.data))
+        .catch(() => { /* без бейджей канала — глобальные остаются */ });
+    }
     if (badgeIcons.size && Date.now() - this._badgesAt < 24 * 3600_000) return Promise.resolve();
     if (this._badgesBusy) return this._badgesBusy;
     this._badgesBusy = (async () => {
@@ -158,6 +212,10 @@ export class ChatWidget {
         // Helix отдаёт data: [{ set_id, versions: [{ id, image_url_1x/2x/4x }] }]
         const r = await this.helix.call('GET', '/chat/badges/global');
         const sets = Array.isArray(r?.data) ? r.data : [];
+        // глобальные версии — не поверх бейджей канала (у канала свои сабки)
+        const chan = new Map(badgeVersions);
+        storeBadgeVersions(sets);
+        for (const [k, v] of chan) badgeVersions.set(k, v);
         for (const set of sets) {
           if (!set?.set_id) continue;
           const versions = {};

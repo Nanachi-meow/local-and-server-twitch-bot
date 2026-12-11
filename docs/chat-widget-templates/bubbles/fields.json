@@ -1,0 +1,13 @@
+{
+  "widgetName": { "type": "hidden", "value": "Пузыри" },
+  "fontFamily": { "type": "googleFont", "label": "Шрифт (Google Fonts)", "value": "Nunito", "group": "Вид" },
+  "fontSize": { "type": "slider", "label": "Размер текста", "value": 22, "min": 12, "max": 48, "step": 1, "group": "Вид" },
+  "bubbleColor": { "type": "colorpicker", "label": "Фон пузыря", "value": "#1d1828", "group": "Вид" },
+  "textColor": { "type": "colorpicker", "label": "Цвет текста", "value": "#f4eefc", "group": "Вид" },
+  "nickColors": { "type": "checkbox", "label": "Ник цветом из Twitch", "value": true, "group": "Вид" },
+  "showBadges": { "type": "checkbox", "label": "Значки (стример, мод, саб, vip)", "value": true, "group": "Вид" },
+  "align": { "type": "dropdown", "label": "Прижать", "value": "left", "options": { "left": "влево", "right": "вправо" }, "group": "Вид" },
+  "maxMessages": { "type": "number", "label": "Сообщений на экране", "value": 8, "min": 1, "max": 50, "group": "Поведение" },
+  "hideAfter": { "type": "number", "label": "Скрыть через, сек (0 — никогда)", "value": 0, "min": 0, "max": 3600, "group": "Поведение" },
+  "showAlerts": { "type": "checkbox", "label": "Фоллоу / сабы / рейды строкой в чате", "value": true, "group": "Поведение" }
+}

@@ -1,0 +1,11 @@
+{
+  "widgetName": { "type": "hidden", "value": "Классика SE" },
+  "fontName": { "type": "googleFont", "label": "Шрифт", "value": "Roboto" },
+  "fontSize": { "type": "number", "label": "Размер шрифта", "value": 20, "min": 10, "max": 60 },
+  "textColor": { "type": "colorpicker", "label": "Цвет текста", "value": "#ffffff" },
+  "backgroundColor": { "type": "colorpicker", "label": "Фон сообщения", "value": "rgba(20, 16, 28, 0.75)" },
+  "accentColor": { "type": "colorpicker", "label": "Акцент", "value": "#c77dff" },
+  "maxMessages": { "type": "slider", "label": "Сообщений на экране", "value": 10, "min": 1, "max": 30, "step": 1 },
+  "hideCommands": { "type": "dropdown", "label": "Прятать !команды", "value": "yes", "options": { "yes": "да", "no": "нет" } },
+  "testMessage": { "type": "button", "label": "Тестовое сообщение", "value": "test" }
+}

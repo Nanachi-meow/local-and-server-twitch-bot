@@ -9107,6 +9107,349 @@ ${fence}`;
     && BROADCASTER_SCOPES.includes('channel:read:vips') && BROADCASTER_SCOPES.includes('channel:manage:vips'));
 }
 
+// ---------- 💬 свои чат-виджеты: HTML/CSS/JS/Поля + совместимость со StreamElements ----------
+{
+  const CWm = await import('../src/bot/chat-widgets.js');
+  const CHm = await import('../src/bot/chatwidget.js');
+  const vmC = await import('node:vm');
+  const depsC = { buildParts: CHm.buildParts, chatRole: CHm.chatRole, sanitizeHexColor: CHm.sanitizeHexColor, badgeInfo: CHm.badgeInfo };
+
+  // ---- поля в формате SE ----
+  const pf = CWm.parseSeFields(JSON.stringify({
+    size: { type: 'slider', label: 'Размер', value: 500, min: 10, max: 60, step: 2, group: 'Вид' },
+    col: { type: 'colorpicker', value: 'rgba(1,2,3,.5)<script>' },
+    pick: { type: 'dropdown', value: 'zzz', options: { a: 'Первый', b: 'Второй' } },
+    on: { type: 'checkbox', value: 'true' },
+    pics: { type: 'image-input', multiple: true, value: ['assets/a.png', '../evil.png', 'https://x.y/z.png', 'javascript:alert(1)'] },
+    weird: { type: 'magic', value: 5 },
+    font: { type: 'googleFont', value: 'Roboto";}</style>' },
+    btn: { type: 'button', label: 'Жми', value: 'go' },
+    'bad key': { type: 'text' },
+    __proto__x: { type: 'text', value: 'ok' },
+  }));
+  const pfBy = Object.fromEntries(pf.fields.map((f) => [f.key, f]));
+  ok('свои чат-виджеты: поля SE — slider зажат в min/max, dropdown из объекта {значение: подпись} (мусор → первый), checkbox из "true", медиа multiple — только assets/… и http(s), неизвестный тип → text с ошибкой, плохой ключ отброшен',
+    pfBy.size.value === 60 && pfBy.size.min === 10 && pfBy.size.step === 2 && pfBy.size.group === 'Вид'
+    && pfBy.col.value === 'rgba(1,2,3,.5)script' && pfBy.pick.value === 'a' && pfBy.pick.options[1].label === 'Второй'
+    && pfBy.on.value === true && JSON.stringify(pfBy.pics.value) === JSON.stringify(['assets/a.png', 'https://x.y/z.png'])
+    && pfBy.weird.type === 'text' && pfBy.weird.value === '5' && pf.errors.some((e) => /magic/.test(e)) && pf.errors.some((e) => /bad key/.test(e))
+    && !pfBy['bad key'] && pfBy.font.value === 'Robotostyle' && pfBy.btn.value === 'go' && pfBy.__proto__x.value === 'ok'
+    && CWm.parseSeFields('').fields.length === 0 && /не JSON/.test(CWm.parseSeFields('{oops').errors[0]) && /объект/.test(CWm.parseSeFields('[1]').errors[0]));
+  const fdC = CWm.buildFieldData(pf.fields, { size: 30, pick: 'b', on: false, col: 123, btn: 'hack', extra: 'x', pics: 'not-array' });
+  ok('свои чат-виджеты: fieldData — сохранённые значения поверх значений по умолчанию, мусор → по умолчанию, лишние ключи отброшены, кнопке значение не перезаписать; в data.json кнопок нет',
+    fdC.size === 30 && fdC.pick === 'b' && fdC.on === false && fdC.col === 'rgba(1,2,3,.5)script' && fdC.btn === 'go' && !('extra' in fdC)
+    && JSON.stringify(fdC.pics) === JSON.stringify(['assets/a.png', 'https://x.y/z.png']) && !('btn' in CWm.sanitizeFieldValues(pf.fields, {})));
+
+  // ---- подстановка и сборка страницы ----
+  const subC = CWm.substitutePlaceholders('a{{size}}b {size} {{ size }} .x{color:red} ${m.url} {unknown} {{nope}} {pics}', { size: 20, pics: ['a', 'b'] });
+  ok('свои чат-виджеты: {{ключ}} и {ключ} подставляются (как у SE) только для объявленных полей; CSS-блоки, ${obj.поле}, чужие ключи — нетронуты; массив — через запятую',
+    subC === 'a20b 20 20 .x{color:red} ${m.url} {unknown} {{nope}} a,b');
+  const pageC = CWm.composeChatWidgetPage({
+    html: '<div id="c">{{title}}</div>', css: 'body{color:{{c}}} </style><script>alert(1)</script>', js: 'const t = "{{title}}"; // </script><b>',
+    fields: [{ key: 'f', type: 'googleFont' }], fieldData: { title: 'Чат', c: '#fff', f: 'Press Start 2P' }, boot: { name: 'w', fieldData: { x: '</script><script>alert(2)</script>' } }, title: 'T<b>',
+  });
+  const iBoot = pageC.indexOf('__CHAT_WIDGET_BOOT__');
+  ok('свои чат-виджеты: страница — стартовые данные, jQuery и /chat-widget-api.js ДО кода виджета, CSS в <head>, HTML в <body>, JS последним; «</style>»/«</script>» в коде и данных не рвут страницу; googleFont подключается ссылкой',
+    iBoot > 0 && iBoot < pageC.indexOf('/vendor/jquery-3.7.1.min.js') && pageC.indexOf('/vendor/jquery-3.7.1.min.js') < pageC.indexOf('/chat-widget-api.js')
+    && pageC.indexOf('/chat-widget-api.js') < pageC.indexOf('body{color:#fff}') && pageC.indexOf('</head>') < pageC.indexOf('<div id="c">Чат</div>')
+    && pageC.lastIndexOf('const t = "Чат"') > pageC.indexOf('<div id="c">') && !pageC.includes('</style><script>alert(1)') && pageC.includes('<\\/style><script>alert(1)')
+    && !pageC.includes('// </script><b>') && !pageC.includes('</script><script>alert(2)') && pageC.includes('family=Press+Start+2P') && pageC.includes('<title>Tb</title>'));
+
+  // ---- сообщение: наш формат и формат SE ----
+  CHm.badgeVersions.clear();
+  CHm.badgeVersions.set('subscriber/12', { url: 'https://cdn/sub12.png', title: 'Саб 1 год' });
+  CHm.badgeIcons.set('moderator', 'https://cdn/mod.png');
+  const evC = {
+    message_id: 'mid-1', chatter_user_id: '5', chatter_user_login: 'vasya', chatter_user_name: 'Вася', color: '#FF0000', broadcaster_user_login: 'krolik',
+    badges: [{ set_id: 'moderator', id: '1', info: '' }, { set_id: 'subscriber', id: '12', info: '13' }, { set_id: 'vip', id: '1', info: '' }],
+    message: { text: '\u0001ACTION привет <b> Kappa 😀 Kappa\u0001', fragments: [{ type: 'text', text: 'привет <b> ' }, { type: 'emote', text: 'Kappa', emote: { id: '25' } }, { type: 'text', text: ' 😀 ' }, { type: 'emote', text: 'Kappa', emote: { id: '25' } }] },
+    cheer: { bits: 50 }, reply: { parent_message_id: 'p1', parent_user_name: 'Петя', parent_user_login: 'petya', parent_user_id: '7', parent_message_body: 'исходное' },
+  };
+  const rmC = CWm.buildRichMessage(evC, { broadcasterId: '111', deps: depsC, now: 1000 });
+  const seC = CWm.seMessageEvent(rmC, { broadcasterId: '111' });
+  ok('свои чат-виджеты: сообщение — /me снят с текста (isAction), роль, саб, бейджи версий канала (url/title, фолбэк на глобальный), html экранирован + смайлы <img>, ответ, битсы',
+    rmC.isAction && rmC.text === 'привет <b> Kappa 😀 Kappa' && rmC.role === 'mod' && rmC.sub === true && rmC.id === 'mid-1' && rmC.userId === '5' && rmC.color === '#ff0000'
+    && rmC.badges[1].url === 'https://cdn/sub12.png' && rmC.badges[1].title === 'Саб 1 год' && rmC.badges[0].url === 'https://cdn/mod.png' && rmC.badges[2].type === 'vip'
+    && rmC.html.startsWith('привет &lt;b&gt; <img src="https://static-cdn.jtvnw.net/emoticons/v2/25/default/dark/1.0"') && !rmC.html.includes('<b>')
+    && rmC.reply.user === 'Петя' && rmC.reply.text === 'исходное' && rmC.bits === 50 && rmC.channel === 'krolik');
+  ok('свои чат-виджеты: событие SE «message» — tags как у IRC (badges «set/version», badge-info, emotes «id:start-end», mod/subscriber/vip/user-type/room-id, reply-parent-*), позиции смайлов по символам Unicode (эмодзи = 1), renderedText = наш html, msgId',
+    seC.listener === 'message' && seC.event.service === 'twitch' && seC.event.renderedText === rmC.html && seC.event.data.msgId === 'mid-1'
+    && seC.event.data.tags.badges === 'moderator/1,subscriber/12,vip/1' && seC.event.data.tags['badge-info'] === 'subscriber/13'
+    && seC.event.data.tags.emotes === '25:11-15,19-23' && seC.event.data.tags.mod === '1' && seC.event.data.tags.vip === '1' && seC.event.data.tags['user-type'] === 'mod'
+    && seC.event.data.tags['room-id'] === '111' && seC.event.data.tags['reply-parent-display-name'] === 'Петя' && seC.event.data.tags.bits === '50'
+    && seC.event.data.nick === 'vasya' && seC.event.data.displayName === 'Вася' && seC.event.data.isAction === true
+    && JSON.stringify(seC.event.data.emotes.map((e) => [e.start, e.end, e.type])) === JSON.stringify([[11, 15, 'twitch'], [19, 23, 'twitch']])
+    && seC.event.data.emotes[0].urls['4'].endsWith('/3.0') && seC.event.data.badges[1].description === 'Саб 1 год');
+  const sevenUrls = CWm.emoteUrls({ url: 'https://cdn.7tv.app/emote/abc/2x.webp' });
+  ok('свои чат-виджеты: смайл 7TV — размеры 1x/2x/4x из адреса, в SE тип «7tv» и id из адреса',
+    sevenUrls['1'] === 'https://cdn.7tv.app/emote/abc/1x.webp' && sevenUrls['4'] === 'https://cdn.7tv.app/emote/abc/4x.webp'
+    && CWm.emotesWithPositions([{ type: 'emote', seven: true, name: 'catJAM', url: 'https://cdn.7tv.app/emote/abc/2x.webp' }])[0].type === '7tv'
+    && CWm.emotesWithPositions([{ type: 'emote', seven: true, name: 'catJAM', url: 'https://cdn.7tv.app/emote/abc/2x.webp' }])[0].id === 'abc');
+
+  // ---- алерты → события ----
+  const aC = (ev) => CWm.alertToWidgetEvents(ev);
+  ok('свои чат-виджеты: алерты бота → наше событие + SE *-latest: фоллоу, саб, продление (месяцы), подарок (кому/от кого), рейд (зрители), донат (сумма из «1 500,50 ₽»); прочее — null',
+    aC({ kind: 'follow', user: 'A' }).se.listener === 'follower-latest' && aC({ kind: 'follow', user: 'A' }).n.data.user === 'A'
+    && aC({ kind: 'resub', user: 'B', months: 7 }).se.event.amount === 7 && aC({ kind: 'resub', user: 'B', months: 7 }).n.data.months === 7
+    && aC({ kind: 'subgift', user: 'Santa', recipient: 'Kid' }).se.event.name === 'Kid' && aC({ kind: 'subgift', user: 'Santa', recipient: 'Kid' }).se.event.sender === 'Santa'
+    && aC({ kind: 'subgift', user: 'Santa', recipient: 'Kid' }).n.data.gifted === true
+    && aC({ kind: 'raid', user: 'R', viewers: '42' }).se.event.amount === 42 && aC({ kind: 'raid', user: 'R', viewers: 42 }).n.type === 'raid'
+    && aC({ kind: 'donate-alert', user: 'D', amount: '1 500,50 ₽', message: 'hi' }).se.event.amount === 1500.5
+    && aC({ kind: 'donate-alert', user: 'D', amount: '1 500,50 ₽' }).n.data.amountText === '1 500,50 ₽'
+    && aC({ kind: 'wheel' }) === null && aC(null) === null);
+
+  // ---- лента ----
+  const FEED = CWm.chatWidgetFeed;
+  const savedEnabled = FEED.enabled;
+  const savedDeps = FEED.deps;
+  FEED.deps = depsC;
+  FEED.session = CWm.sessionSkeleton();
+  const gotA = [];
+  const gotB = [];
+  const cA = FEED.attach({ write: (s) => gotA.push(JSON.parse(s.slice(6))) }, { widget: 'wa' });
+  const cB = FEED.attach({ write: (s) => gotB.push(JSON.parse(s.slice(6))) }, { widget: 'wb' });
+  let onC = false;
+  FEED.enabled = () => onC;
+  FEED.chat(evC, '111');
+  const offCount = gotA.length;
+  onC = true;
+  FEED.chat(evC, '111');
+  FEED.fromOverlay({ kind: 'follow', user: 'Петя' });
+  FEED.fromOverlay({ kind: 'follow', user: 'Тест', test: true });
+  FEED.button('wb', 'btn', 'go');
+  FEED.reload('wa');
+  FEED.deleteMessage('mid-1');
+  FEED.clearUser('5', 'vasya');
+  FEED.clearAll();
+  const typesA = gotA.map((x) => x.t === 'ev' ? (x.n?.type ?? x.se?.listener) : x.t);
+  ok('свои чат-виджеты: лента — hello при подключении; пока выключено — ни сообщений, ни алертов; включено — message + cheer (битсы), алерты, удаление/бан/очистка; кнопка и reload — только своему виджету; счётчики сессии растут, тестовые события их не трогают',
+    gotA[0].t === 'hello' && offCount === 1
+    && JSON.stringify(typesA) === JSON.stringify(['hello', 'message', 'cheer', 'session', 'follow', 'session', 'follow', 'reload', 'delete', 'clear-user', 'clear'])
+    && gotB.some((x) => x.n?.type === 'button' && x.se?.listener === 'widget-button' && x.se.event.field === 'btn') && !gotA.some((x) => x.n?.type === 'button')
+    && !gotB.some((x) => x.t === 'reload')
+    && FEED.session['follower-latest'].name === 'Петя' && FEED.session['follower-session'].count === 1 && FEED.session['cheer-session'].amount === 50
+    && gotA.find((x) => x.se?.listener === 'delete-message').se.event.msgId === 'mid-1' && gotA.find((x) => x.se?.listener === 'delete-messages').se.event.userId === '5'
+    && gotA.find((x) => x.n?.type === 'clear').se === null);
+  FEED.detach(cA);
+  FEED.detach(cB);
+
+  // ---- клиент /chat-widget-api.js в песочнице ----
+  const apiC = fs.readFileSync(new URL('../src/public/chat-widget-api.js', import.meta.url), 'utf8');
+  const mkC = (search, boot) => {
+    const et = new EventTarget();
+    const timers = [];
+    const sb = {
+      console: { log() {}, warn() {}, error() {} }, URLSearchParams, CustomEvent, Promise,
+      setTimeout: (f) => { timers.push(f); return timers.length; }, clearTimeout() {}, setInterval: () => 0,
+      location: { search, reload() { sb.__reloaded = (sb.__reloaded ?? 0) + 1; } },
+      document: { readyState: 'complete', addEventListener() {} },
+      addEventListener: (...a) => et.addEventListener(...a), dispatchEvent: (e) => et.dispatchEvent(e),
+      EventSource: function (url) { sb.__es = this; this.url = url; this.close = () => {}; },
+      fetch: (u) => { sb.__fetched = u; return Promise.reject(new Error('offline')); },
+      __CHAT_WIDGET_BOOT__: boot,
+      __run: () => { while (timers.length) timers.shift()(); },
+    };
+    sb.window = sb;
+    vmC.createContext(sb);
+    vmC.runInContext(apiC, sb);
+    return sb;
+  };
+  const sbC = mkC('?preview=1', { name: 'wa', feed: '/chatw/feed?w=wa', fieldData: { size: 20 }, channel: { username: 'krolik', apiToken: '' }, session: { 'follower-latest': { name: '' } } });
+  const logC = [];
+  sbC.addEventListener('onWidgetLoad', (o) => logC.push(['load', o.detail.fieldData.size, o.detail.channel.username, o.detail.session.data['follower-latest'].name]));
+  sbC.addEventListener('onEventReceived', (o) => logC.push(['se', o.detail.listener]));
+  sbC.addEventListener('onSessionUpdate', (o) => logC.push(['sess', o.detail.session['follower-latest'].name]));
+  sbC.ChatWidget.on('message', (m) => logC.push(['n', m.user]));
+  sbC.ChatWidget.on('load', (d) => logC.push(['nload', d.settings.size]));
+  const esBefore = sbC.__es;
+  sbC.__run();
+  const pairC = { n: { type: 'message', data: rmC }, se: seC };
+  sbC.__es.onmessage({ data: JSON.stringify({ t: 'ev', ...pairC }) });
+  sbC.__es.onmessage({ data: JSON.stringify({ t: 'session', session: { 'follower-latest': { name: 'Петя' } } }) });
+  sbC.SE_API.store.set('k', { a: 1 });
+  let storeGot = null;
+  await sbC.SE_API.store.get('k').then((v) => { storeGot = v; });
+  let status = null;
+  await sbC.SE_API.getOverlayStatus().then((v) => { status = v; });
+  let cheerF = null;
+  await sbC.SE_API.cheerFilter('Cheer100 привет cheer5 Kappa').then((v) => { cheerF = v; });
+  sbC.__es.onmessage({ data: JSON.stringify({ t: 'reload' }) });
+  ok('свои чат-виджеты: клиент — onWidgetLoad (fieldData, channel, session.data) и наш load ПОСЛЕ кода виджета, лента /chatw/feed?w=…, сообщение приходит и в onEventReceived, и в ChatWidget.on; onSessionUpdate; SE_API.store шлёт kvstore:update; режим редактора; cheerFilter; reload перезагружает',
+    esBefore === undefined && sbC.__es.url === '/chatw/feed?w=wa'
+    && JSON.stringify(logC) === JSON.stringify([['load', 20, 'krolik', ''], ['nload', 20], ['n', 'Вася'], ['se', 'message'], ['sess', 'Петя'], ['se', 'kvstore:update']])
+    && storeGot?.a === 1 && status.isEditorMode === true && cheerF === 'привет Kappa' && sbC.__reloaded === 1 && sbC.ChatWidget.escape('<a "') === '&lt;a &quot;');
+  const sbD = mkC('?demo=1', { name: 'wd', feed: '/chatw/feed?w=wd', fieldData: {} });
+  sbD.__run();
+  ok('свои чат-виджеты: ?demo=1 — тестовые события с /chatw/demo (бот собирает их той же функцией), живая лента тоже подключается',
+    sbD.ChatWidget.demo === true && /^\/chatw\/demo\?i=\d+$/.test(sbD.__fetched ?? '') && sbD.__es?.url === '/chatw/feed?w=wd');
+  const dmC = CWm.demoEvents(0, depsC);
+  const dmA = CWm.demoEvents(6, depsC);
+  ok('свои чат-виджеты: демо — сообщения тестовые (test) в обоих форматах, каждое 7-е — алерт; HTML из «чата» в демо экранирован',
+    dmC[0].n.type === 'message' && dmC[0].n.data.test === true && dmC[0].se.listener === 'message' && dmA[0].se.event.isTest === true
+    && CWm.demoEvents(3, depsC)[0].n.data.html.includes('&lt;b&gt;') && CWm.demoEvents(2, depsC)[0].n.data.isAction === true);
+
+  // ---- чат-виджет: свои виджеты отдельным тумблером ----
+  const sinkC = [];
+  const pushedC = [];
+  const lsnC = (p) => { if (p?.kind === 'chat') pushedC.push(p); };
+  overlay.listeners.add(lsnC);
+  const cwSt = { chatWidget: { enabled: false, customEnabled: true, hideCommands: true, ignoredUsers: 'nightbot' } };
+  const cwC = new CHm.ChatWidget({ settings: cwSt });
+  cwC.customSink = (m) => sinkC.push(m.message_id);
+  const r1 = cwC.handleChat({ ...evC, message_id: 'a1' });
+  cwC.handleChat({ ...evC, message_id: 'a2', chatter_user_login: 'nightbot' });
+  cwC.handleChat({ ...evC, message_id: 'a3', message: { text: '\u0001ACTION !cmd\u0001', fragments: [{ type: 'text', text: '!cmd' }] } });
+  cwSt.chatWidget.enabled = true;
+  cwC.handleChat({ ...evC, message_id: 'a4' });
+  cwSt.chatWidget.customEnabled = false;
+  cwC.handleChat({ ...evC, message_id: 'a5' });
+  overlay.listeners.delete(lsnC);
+  ok('чат-виджет: свои виджеты — отдельный тумблер (встроенный выключен — сообщения всё равно идут в /chatw/…, на /chat — нет); игнор-лист и «прятать команды» (и для /me !команды) действуют на оба; во встроенный уходят msgId/userId/isAction',
+    r1 === false && JSON.stringify(sinkC) === JSON.stringify(['a1', 'a4']) && pushedC.length === 2
+    && pushedC[0].msgId === 'a4' && pushedC[0].userId === '5' && pushedC[0].isAction === true && pushedC[1].msgId === 'a5');
+  const delC = [];
+  const lsnD = (p) => { if (p?.kind === 'chatdel') delC.push(p); };
+  overlay.listeners.add(lsnD);
+  cwSt.chatWidget.enabled = true;
+  cwC.pushDelete({ msgId: 'x' });
+  cwC.pushDelete({ all: true });
+  cwSt.chatWidget.enabled = false;
+  cwC.pushDelete({ userId: 'u' });
+  overlay.listeners.delete(lsnD);
+  const chatHtmlC = fs.readFileSync(new URL('../src/public/chat.html', import.meta.url), 'utf8');
+  ok('чат-виджет /chat: удалённое модером сообщение, бан/таймаут и /clear убираются со страницы (chatdel по msgId/userId/all); при выключенном виджете — не шлётся',
+    delC.length === 2 && delC[0].msgId === 'x' && delC[1].all === true
+    && /row\.dataset\.msgId = ev\.msgId/.test(chatHtmlC) && /ev\.kind === 'chatdel'\) onChatDelete\(ev\)/.test(chatHtmlC) && /r\.dataset\.userId === ev\.userId/.test(chatHtmlC));
+  const idxC = fs.readFileSync(new URL('../src/index.js', import.meta.url), 'utf8');
+  ok('index: подписки EventSub channel.chat.message_delete / clear_user_messages / clear (v1, как у чата — от имени бота) и их разбор → встроенный /chat и свои виджеты; алерты шины оверлея → лента своих виджетов; тумблер customEnabled и рамка оверлея в merge',
+    ['channel.chat.message_delete', 'channel.chat.clear_user_messages', 'channel.chat.clear'].every((t) => idxC.includes(`type: '${t}', version: '1', condition: { broadcaster_user_id: c.id, user_id: botId }`) && idxC.includes(`type === '${t}'`))
+    && /chatWidgetFeed\.deleteMessage\(event\?\.message_id\)/.test(idxC) && /chatWidgetFeed\.clearUser\(event\?\.target_user_id/.test(idxC)
+    && /overlay\.listeners\.add\(\(ev\) => \{ try \{ chatWidgetFeed\.fromOverlay\(ev\)/.test(idxC)
+    && /cur\.customEnabled = Boolean\(a\.customEnabled\)/.test(idxC) && /cur\.overlayCustom = isChatWidgetName\(a\.overlayCustom\)/.test(idxC)
+    && /chatWidget\.customSink = /.test(idxC));
+
+  // ---- HTTP: панель, страница, ассеты, лента ----
+  const { createHttpServer: mkSrvC } = await import('../src/server.js');
+  const httpC = (await import('node:http')).default;
+  const stC = { chatWidget: { customEnabled: true, overlayCustom: '' } };
+  const appC = {
+    port: 0, settings: stC, state: { broadcasterId: '111', channels: [{ login: 'krolik' }] }, logs: { system: { push() {} } },
+    saveSettings: (p) => { Object.assign(stC.chatWidget, p.chatWidget ?? {}); return {}; },
+  };
+  FEED.enabled = () => stC.chatWidget.customEnabled === true;
+  const srvC = mkSrvC({ app: appC });
+  await step('чат-виджеты: http listen', new Promise((r) => srvC.listen(0, '127.0.0.1', r)));
+  const portC = srvC.address().port;
+  const reqC = (method, p, { body = null, headers = {} } = {}) => new Promise((resolve, reject) => {
+    const rq = httpC.request({ host: '127.0.0.1', port: portC, path: p, method, headers: { host: `localhost:${portC}`, ...headers } }, (res) => {
+      if (String(res.headers['content-type'] ?? '').startsWith('text/event-stream')) {
+        let buf = '';
+        res.on('data', (c) => { buf += c; if (buf.includes('"t":"hello"')) { resolve({ status: res.statusCode, h: res.headers, body: buf }); rq.destroy(); } });
+        return;
+      }
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => resolve({ status: res.statusCode, h: res.headers, body: Buffer.concat(chunks).toString('utf8') }));
+    });
+    rq.on('error', (e) => (e.code === 'ECONNRESET' ? null : reject(e)));
+    if (body !== null) rq.write(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body));
+    rq.end();
+  });
+  const jpC = (p, b, headers = {}) => reqC('POST', p, { body: b, headers: { 'content-type': 'application/json', ...headers } });
+  try {
+    const crSe = await step('чат-виджеты: create se', jpC('/api/chat-widgets/create', { name: 'se', template: 'se-classic' }));
+    const crBu = await step('чат-виджеты: create bubbles', jpC('/api/chat-widgets/create', { name: 'bub', template: 'bubbles' }));
+    const crBl = await step('чат-виджеты: create blank', jpC('/api/chat-widgets/create', { name: 'bl', template: 'blank' }));
+    const crDup = await step('чат-виджеты: create dup', jpC('/api/chat-widgets/create', { name: 'se', template: 'blank' }));
+    const crBad = await step('чат-виджеты: create bad name', jpC('/api/chat-widgets/create', { name: '../x', template: 'blank' }));
+    const crNull = await step('чат-виджеты: create from sandbox', jpC('/api/chat-widgets/create', { name: 'evil' }, { origin: 'null', 'sec-fetch-site': 'cross-site' }));
+    const seW = JSON.parse(crSe.body).widget;
+    ok('чат-виджеты: «＋ Создать» из всех трёх шаблонов — поля шаблонов без ошибок, значения по умолчанию в data.json; имя занято — 409 «заменить?», плохое имя — 400; из песочницы (Origin: null) — 403 (CSRF-гард)',
+      crSe.status === 200 && crBu.status === 200 && crBl.status === 200 && seW.errors.length === 0 && JSON.parse(crBu.body).widget.errors.length === 0
+      && seW.fields.some((f) => f.key === 'testMessage' && f.type === 'button') && seW.data.fontSize === 20
+      && crDup.status === 409 && /заменить\?$/.test(JSON.parse(crDup.body).error) && crBad.status === 400 && crNull.status === 403
+      && fs.existsSync(path.join(CWm.CHAT_WIDGETS_DIR, 'se', 'html.html')) && !fs.existsSync(path.join(CWm.CHAT_WIDGETS_DIR, 'evil')));
+    for (const t of ['bubbles', 'se-classic', 'blank']) {
+      new vmC.Script(fs.readFileSync(new URL(`../docs/chat-widget-templates/${t}/script.js`, import.meta.url), 'utf8'), { filename: `${t}.js` });
+    }
+    const pSe = await step('чат-виджеты: GET страница', reqC('GET', '/chatw/se/', { headers: { origin: 'null', 'sec-fetch-site': 'cross-site' } }));
+    const pSlashC = await step('чат-виджеты: GET без слэша', reqC('GET', '/chatw/se?demo=1'));
+    ok('чат-виджеты: /chatw/<имя>/ — песочница «sandbox allow-scripts», CORS *, nosniff; поля подставлены в CSS (как у SE); стартовые данные без токена (apiToken пуст); без слэша → 301 с ?; JS шаблонов синтаксически цел',
+      pSe.status === 200 && pSe.h['content-security-policy'] === 'sandbox allow-scripts' && pSe.h['access-control-allow-origin'] === '*' && pSe.h['x-content-type-options'] === 'nosniff'
+      && pSe.body.includes("font-family: 'Roboto', sans-serif;") && pSe.body.includes('"apiToken":""') && pSe.body.includes('"username":"krolik"')
+      && pSlashC.status === 301 && pSlashC.h.location === '/chatw/se/?demo=1');
+    const sv1 = await step('чат-виджеты: save code', jpC('/api/chat-widgets/save', { name: 'se', css: 'b{color:{{accentColor}}}', fields: '{"accentColor":{"type":"colorpicker","value":"#112233"},"n":{"type":"number","value":1,"min":0,"max":5}}' }));
+    const sv2 = await step('чат-виджеты: save data', jpC('/api/chat-widgets/save', { name: 'se', data: { n: 99, accentColor: '#abcdef', junk: 1 } }));
+    const sv3 = await step('чат-виджеты: save bad fields', jpC('/api/chat-widgets/save', { name: 'se', fields: '{oops' }));
+    const sv4 = await step('чат-виджеты: save huge', jpC('/api/chat-widgets/save', { name: 'se', js: 'x'.repeat(CWm.CHAT_WIDGET_LIMITS.codeBytes + 1) }));
+    const pSe2 = await step('чат-виджеты: GET после правки', reqC('GET', '/chatw/se/'));
+    ok('чат-виджеты: сохранение — код и поля пишутся, значения проходят новые поля (зажим, лишние отброшены), битый JSON полей — 400 и старое на месте, слишком большой код — 413; страница сразу с новыми значениями',
+      sv1.status === 200 && sv2.status === 200 && JSON.stringify(JSON.parse(sv2.body).widget.data) === JSON.stringify({ accentColor: '#abcdef', n: 5 })
+      && sv3.status === 400 && /не JSON/.test(JSON.parse(sv3.body).error) && sv4.status === 413
+      && fs.readFileSync(path.join(CWm.CHAT_WIDGETS_DIR, 'se', 'fields.json'), 'utf8').includes('accentColor') && pSe2.body.includes('b{color:#abcdef}'));
+    const asC = await step('чат-виджеты: asset', reqC('POST', `/api/chat-widgets/asset?name=se&path=${encodeURIComponent('img/кот.png')}`, { body: Buffer.from([0x89, 0x50, 0x4e, 0x47]) }));
+    const asBad = await step('чат-виджеты: asset traversal', reqC('POST', `/api/chat-widgets/asset?name=se&path=${encodeURIComponent('../../x.js')}`, { body: 'x' }));
+    const asHtml = await step('чат-виджеты: asset html', reqC('POST', '/api/chat-widgets/asset?name=se&path=a.html', { body: '<b>' }));
+    const asBig = await step('чат-виджеты: asset big', reqC('POST', '/api/chat-widgets/asset?name=se&path=big.png', { body: Buffer.alloc(CWm.CHAT_WIDGET_LIMITS.assetBytes + 10) }));
+    const gA = await step('чат-виджеты: GET asset', reqC('GET', `/chatw/se/assets/img/${encodeURIComponent('кот.png')}`));
+    const gT1 = await step('чат-виджеты: GET traversal', reqC('GET', '/chatw/se/assets/..%2F..%2Fhtml.html'));
+    const gT2 = await step('чат-виджеты: GET code file', reqC('GET', '/chatw/se/script.js'));
+    const gT3 = await step('чат-виджеты: GET data', reqC('GET', '/chatw/se/data.json'));
+    const gNo = await step('чат-виджеты: GET нет виджета', reqC('GET', '/chatw/nope/'));
+    const gPost = await step('чат-виджеты: POST страница', reqC('POST', '/chatw/se/', { body: 'x' }));
+    ok('чат-виджеты: файлы — загрузка в assets/ (кириллица ок), «..», .html и больше 10 МБ — отказ; отдаются только assets/… (с песочницей), исходники вкладок и data.json по адресу не отдаются, чужое имя — 404, не-GET — 405',
+      asC.status === 200 && JSON.parse(asC.body).path === 'assets/img/кот.png' && asBad.status === 400 && asHtml.status === 400 && asBig.status === 413
+      && gA.status === 200 && gA.h['content-type'] === 'image/png' && gA.h['content-security-policy'] === 'sandbox allow-scripts'
+      && gT1.status === 404 && gT2.status === 404 && gT3.status === 404 && gNo.status === 404 && gPost.status === 405);
+    const exC = await step('чат-виджеты: export', reqC('GET', '/api/chat-widgets/export?name=se'));
+    const exJ = JSON.parse(exC.body);
+    const imC = await step('чат-виджеты: import', jpC('/api/chat-widgets/import', { name: 'imp', html: exJ.html, css: exJ.css, js: exJ.js, fields: exJ.fields, data: JSON.stringify(exJ.data) }));
+    const imBad = await step('чат-виджеты: import bad', jpC('/api/chat-widgets/import', { name: 'imp2', html: 1 }));
+    ok('чат-виджеты: экспорт одним .json (код, поля, значения, список файлов) и импорт обратно — тот же виджет; кривой импорт — 400 и папки нет',
+      exC.status === 200 && /attachment; filename="chat-widget-se\.json"/.test(exC.h['content-disposition']) && exJ.format === 'chat-widget' && exJ.assets[0] === 'assets/img/кот.png'
+      && imC.status === 200 && JSON.parse(imC.body).widget.data.n === 5 && JSON.parse(imC.body).widget.css === 'b{color:{{accentColor}}}'
+      && imBad.status === 400 && !fs.existsSync(path.join(CWm.CHAT_WIDGETS_DIR, 'imp2')));
+    const dupC = await step('чат-виджеты: duplicate', jpC('/api/chat-widgets/duplicate', { from: 'se', to: 'se2' }));
+    await step('чат-виджеты: overlay pick', Promise.resolve(appC.saveSettings({ chatWidget: { overlayCustom: 'se2' } })));
+    const ifr = await step('чат-виджеты: iframe /chat', reqC('GET', '/chat', { headers: { 'sec-fetch-dest': 'iframe' } }));
+    const rnC = await step('чат-виджеты: rename', jpC('/api/chat-widgets/rename', { from: 'se2', to: 'se3' }));
+    const ovAfterRename = stC.chatWidget.overlayCustom;
+    const dlC = await step('чат-виджеты: delete', jpC('/api/chat-widgets/delete', { name: 'se3' }));
+    const ifr2 = await step('чат-виджеты: iframe /chat после удаления', reqC('GET', '/chat', { headers: { 'sec-fetch-dest': 'iframe' } }));
+    ok('чат-виджеты: копия (с файлами), рамка «💬 чат» общего оверлея → 302 на свой виджет, переименование и удаление тянут выбор рамки за собой, без своего — встроенный /chat',
+      dupC.status === 200 && JSON.parse(dupC.body).widget.assets.length === 1 && ifr.status === 302 && ifr.h.location === '/chatw/se2/?ovframe=1'
+      && rnC.status === 200 && ovAfterRename === 'se3' && dlC.status === 200 && stC.chatWidget.overlayCustom === ''
+      && ifr2.status === 200 && !fs.existsSync(path.join(CWm.CHAT_WIDGETS_DIR, 'se3')));
+    const feedC = await step('чат-виджеты: SSE', reqC('GET', '/chatw/feed?w=se'));
+    const demoC = await step('чат-виджеты: demo', reqC('GET', '/chatw/demo?i=1'));
+    const jqC = await step('чат-виджеты: jquery', reqC('GET', '/vendor/jquery-3.7.1.min.js'));
+    const apiJsC = await step('чат-виджеты: api js', reqC('GET', '/chat-widget-api.js'));
+    const docC = await step('чат-виджеты: docs', reqC('GET', '/docs/chat-widget'));
+    const listC = await step('чат-виджеты: list', reqC('GET', '/api/chat-widgets'));
+    const btnC = await step('чат-виджеты: button', jpC('/api/chat-widgets/button', { name: 'bub', field: 'nope' }));
+    const tstC = await step('чат-виджеты: test', jpC('/api/chat-widgets/test', { kind: 'raid' }));
+    ok('чат-виджеты: лента /chatw/feed — SSE с CORS *, hello с тумблером; /chatw/demo, jQuery 3.7.1 и клиент — с CORS * (страница в песочнице); инструкция; список панели; кнопка не из полей — 400; тест без открытых страниц — 0',
+      feedC.status === 200 && feedC.h['access-control-allow-origin'] === '*' && feedC.body.includes('"t":"hello","enabled":true')
+      && demoC.status === 200 && demoC.h['access-control-allow-origin'] === '*' && JSON.parse(demoC.body)[0].n.type === 'message'
+      && jqC.status === 200 && jqC.body.startsWith('/*! jQuery v3.7.1') && jqC.h['access-control-allow-origin'] === '*' && apiJsC.h['access-control-allow-origin'] === '*'
+      && docC.status === 200 && docC.body.includes('onEventReceived') && JSON.parse(listC.body).widgets.map((w) => w.name).join(',') === 'bl,bub,imp,se'
+      && JSON.parse(listC.body).enabled === true && btnC.status === 400 && tstC.status === 200);
+  } finally {
+    srvC.close();
+    FEED.enabled = savedEnabled;
+    FEED.deps = savedDeps;
+    FEED.clients.clear();
+  }
+  const jqHash = (await import('node:crypto')).createHash('sha256').update(fs.readFileSync(new URL('../src/public/vendor/jquery-3.7.1.min.js', import.meta.url))).digest('base64');
+  ok('чат-виджеты: jQuery — официальный 3.7.1 (sha256 совпадает с SRI code.jquery.com), лицензия MIT рядом',
+    jqHash === '/JqT3SQfawRcv/BIHPThkBvs0OEvtFFmqPF/lYI/Cxo=' && fs.existsSync(new URL('../src/public/vendor/jquery-LICENSE.txt', import.meta.url)));
+  const ihC = fs.readFileSync(new URL('../src/public/index.html', import.meta.url), 'utf8');
+  const cmdsC = fs.readFileSync(new URL('../src/bot/commands.js', import.meta.url), 'utf8');
+  ok('чат-виджеты: панель — карточка #ccw-card в разделе чат-виджета и /chat-widgets-panel.js после app.js; из коробки свои виджеты выключены',
+    ihC.includes('<div id="ccw-card"></div>') && ihC.indexOf('src="/chat-widgets-panel.js"') > ihC.indexOf('src="/app.js"')
+    && /customEnabled: false, \/\/ 💬 свои чат-виджеты/.test(cmdsC) && /overlayCustom: '',/.test(cmdsC));
+}
+
 // ---- selfcheck watchdog-а (№8): лёгкий — читаем свой исходник, 20 минут не ждём ----
 {
   const src = fs.readFileSync(new URL(import.meta.url), 'utf8');

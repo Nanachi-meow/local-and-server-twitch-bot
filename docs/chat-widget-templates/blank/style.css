@@ -1,0 +1,2 @@
+/* стили виджета; {{ключ}} — значение поля */
+#chat { position: absolute; left: 20px; bottom: 20px; color: #fff; font: 20px sans-serif; }

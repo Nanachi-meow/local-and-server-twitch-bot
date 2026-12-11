@@ -1,0 +1,29 @@
+/* Как в StreamElements: {поле} или {{поле}} подставляются из «Полей» */
+* { box-sizing: border-box; }
+body {
+  font-family: '{fontName}', sans-serif;
+  font-size: {fontSize}px;
+  color: {textColor};
+  overflow: hidden;
+}
+.main-container {
+  position: absolute; left: 0; right: 0; bottom: 0;
+  padding: 20px;
+  display: flex; flex-direction: column; justify-content: flex-end;
+}
+.message-row {
+  display: flex; gap: 8px; align-items: baseline;
+  margin-top: 6px; padding: 6px 12px;
+  background: {backgroundColor};
+  border-left: 4px solid {accentColor};
+  border-radius: 6px;
+  animation: fadeIn .3s ease;
+}
+.badges img { height: 1em; margin-right: 2px; vertical-align: middle; }
+.name { font-weight: 700; white-space: nowrap; }
+.message { overflow-wrap: anywhere; }
+.message .emote { height: 1.5em; vertical-align: middle; }
+.action .message { font-style: italic; }
+.removing { animation: fadeOut .3s ease forwards; }
+@keyframes fadeIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@keyframes fadeOut { to { opacity: 0; } }

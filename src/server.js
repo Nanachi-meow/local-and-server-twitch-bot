@@ -13,6 +13,7 @@ import { isValidTtsAudioId, TTS_AUDIO_TYPES } from './bot/tts-silero.js';
 import { diagLog } from './bot/diag.js';
 // 🎯 свои виджеты сбора (/goal/w/…, read-only /goal/wapi/…, /api/goal-widgets/…) и инструкция /docs/goal-widget
 import { handleGoalWidgetHttp } from './bot/goal-widgets.js';
+import { handleChatWidgetHttp } from './bot/chat-widgets.js';
 import { loadChangelog } from './bot/changelog.js';
 
 const STATIC = {
@@ -275,6 +276,8 @@ export function createHttpServer({ app }) {
 
     // 🎯 свои виджеты сбора: песочница + CORS только на read-only данные (см. goal-widgets.js)
     if (await handleGoalWidgetHttp(req, res, u, route, app)) return;
+    // 💬 свои чат-виджеты: та же схема (песочница, read-only лента /chatw/feed) — см. chat-widgets.js
+    if (await handleChatWidgetHttp(req, res, u, route, app)) return;
 
     // ---------- статика ----------
     const st = STATIC[route];

@@ -1,0 +1,32 @@
+/* ✏️ {{ключ}} — значение поля с вкладки «Поля» (меняется в форме справа без правки кода) */
+:root {
+  --bubble: {{bubbleColor}};
+  --text: {{textColor}};
+  --size: {{fontSize}}px;
+}
+body { font-family: '{{fontFamily}}', 'Segoe UI', sans-serif; overflow: hidden; }
+
+.chat {
+  position: absolute; left: 24px; right: 24px; bottom: 24px;
+  display: flex; flex-direction: column; align-items: flex-start; gap: 10px;
+}
+.chat.right { align-items: flex-end; }
+
+.msg {
+  max-width: 80%;
+  background: var(--bubble); color: var(--text);
+  font-size: var(--size); line-height: 1.35;
+  padding: 10px 16px; border-radius: 18px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, .25);
+  overflow-wrap: anywhere;
+  animation: pop .35s cubic-bezier(.2, 1.4, .4, 1);
+}
+.msg .name { font-weight: 800; margin-right: 6px; }
+.msg .badge { height: 1em; vertical-align: -0.12em; margin-right: 3px; }
+.msg .emote { height: 1.6em; vertical-align: middle; }
+.msg.action .text { font-style: italic; }
+.msg.alert { background: linear-gradient(135deg, #ff7eb6, #a66cff); color: #fff; font-weight: 700; }
+.msg.out { animation: out .4s ease forwards; }
+
+@keyframes pop { from { transform: scale(.6); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes out { to { transform: translateX(-30px); opacity: 0; } }

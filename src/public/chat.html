@@ -237,6 +237,8 @@ function addMessage(ev) {
   if (!cfg.enabled && !ev.test) return;
   const row = document.createElement('div');
   row.className = 'cw-row';
+  if (ev.msgId) row.dataset.msgId = ev.msgId;   // модер удалил сообщение — убираем (kind:'chatdel')
+  if (ev.userId) row.dataset.userId = ev.userId; // бан/таймаут — убираем все сообщения юзера
   const emotes = (ev.parts ?? []).filter((p) => p?.type === 'emote');
   const emoteOnly = emotes.length && (ev.parts ?? []).every((p) => p?.type !== 'text' || !String(p.text).trim());
   const color = chipColor(ev.role);
@@ -324,6 +326,17 @@ function addMessage(ev) {
   }
 }
 
+// удаления в чате (channel.chat.message_delete / clear_user_messages / clear): ряд уезжает той же анимацией
+function onChatDelete(ev) {
+  const rows = [...root.querySelectorAll('.cw-row')].filter((r) => ev.all
+    || (ev.msgId && r.dataset.msgId === ev.msgId)
+    || (ev.userId && r.dataset.userId === ev.userId));
+  for (const row of rows) {
+    row.classList.add('cw-out');
+    setTimeout(() => row.remove(), 450);
+  }
+}
+
 function onChatEvent(ev) {
   if (!cfgReady) { pending.push(ev); return; } // конфиг ещё не приехал — буфер
   addMessage(ev);
@@ -386,6 +399,7 @@ function connectFeed() {
         return;
       }
       if (ev.kind === 'chat') onChatEvent(ev);
+      if (ev.kind === 'chatdel') onChatDelete(ev);
     } catch {}
   };
 }
