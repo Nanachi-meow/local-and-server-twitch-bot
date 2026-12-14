@@ -4812,6 +4812,13 @@ sendParentMessage({ Type: "WidgetLoaded", ID: "{ID}" });
 // ---------- ⏱ таймер донатона: панель ----------
 
 // ссылка встраивания: отдельная страница «только таймер» (без алертов) — для OBS-сцены
+// 💰 ссылка для OBS «только алерты донатов» (вкладка Донаты)
+$('#da-embed-url').value = `${location.origin}/donate`;
+$('#da-embed-open').href = `${location.origin}/donate`;
+$('#da-embed-copy').addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText($('#da-embed-url').value); toast('Скопировано ✅'); }
+  catch { $('#da-embed-url').select(); toast('Выделила поле — Ctrl+C', true); }
+});
 $('#dt-embed-url').value = `${location.origin}/dtimer`;
 $('#dt-embed-open').href = `${location.origin}/dtimer`;
 $('#dt-embed-copy').addEventListener('click', async () => {

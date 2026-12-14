@@ -192,11 +192,19 @@
   // /wod — отдельная страница «только слово дня»: все события, кроме wordofday, игнорируются,
   // контейнеры остальных виджетов скрыты целиком (их загрузчики живут, но на экран не попадают)
   const SOLO_WOD = location.pathname === '/wod';
+  // /donate — отдельная страница «только алерты донатов» (своя ссылка для OBS на вкладке Донаты):
+  // остальные события мимо, контейнеры других виджетов скрыты
+  const SOLO_DA = location.pathname === '/donate';
   // /overlay?preview=1 — живое превью для редактора раскладки в панели: раскладку
   // присылает панель (postMessage), ленты событий нет (ни звуков, ни озвучки, ни
   // живых алертов), виджеты показаны с примерами, плеер — заглушкой без звука
   const PREVIEW = location.pathname === '/overlay' && params.get('preview') === '1';
   let ovPreviewLayout = null;
+  if (SOLO_DA) {
+    const hideCssDa = document.createElement('style');
+    hideCssDa.textContent = '#stage, #sr-now, #events, #donatimer-widget, #so-widget, #wheel-widget, #ov-chat, #ov-music, #ov-goal, #wod-widget { display: none !important; }';
+    document.head.appendChild(hideCssDa);
+  }
   if (SOLO_WOD) {
     const hideCss = document.createElement('style');
     hideCss.textContent = '#stage, #sr-now, #events, #donatimer-widget, #da-widget, #so-widget, #wheel-widget, #ov-chat, #ov-music, #ov-goal { display: none !important; }';
@@ -1336,6 +1344,7 @@
         const ev = JSON.parse(m.data);
         if (SOLO_TIMER && ev.kind !== 'donatimer') return; // страница «только таймер»: остальное мимо
         if (SOLO_WOD && ev.kind !== 'wordofday') return; // страница «только слово дня»: остальное мимо
+        if (SOLO_DA && !String(ev.kind || '').startsWith('donate-alert')) return; // страница «только алерты донатов»
         if (ev.kind === 'sr') { window.srPlayer?.onEvent?.(ev); return; }
         if (ev.kind === 'shoutout') { soShow(ev); return; }
         if (ev.kind === 'socfg') { soCfg.enabled = ev.enabled !== false; return; } // панель переключила тумблер виджета шатаута — применяем сразу

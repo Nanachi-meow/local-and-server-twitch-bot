@@ -24,6 +24,7 @@ const STATIC = {
   '/overlay': { file: 'overlay.html', type: 'text/html; charset=utf-8' },
   '/dtimer': { file: 'overlay.html', type: 'text/html; charset=utf-8' }, // отдельная страница «только таймер донатона»
   '/wod': { file: 'overlay.html', type: 'text/html; charset=utf-8' }, // отдельная страница «только слово дня»
+  '/donate': { file: 'overlay.html', type: 'text/html; charset=utf-8' }, // 💰 отдельная страница «только алерты донатов»
   '/chat': { file: 'chat.html', type: 'text/html; charset=utf-8' }, // отдельная страница «чат-виджет» (сообщения поверх стрима)
   '/tts': { file: 'tts.html', type: 'text/html; charset=utf-8' },
   '/goal': { file: 'goal.html', type: 'text/html; charset=utf-8' }, // 🎯 отдельная страница «сбор» (виджет цели донатов; она же рамка общего оверлея)
