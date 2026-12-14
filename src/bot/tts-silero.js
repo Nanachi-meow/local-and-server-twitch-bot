@@ -1167,17 +1167,17 @@ export class TtsSilero {
     // ники в алертах почти всегда латиницей — «вырезать английский» тут не применяем, иначе «зафолловил канал» без ника
     const prepared = ttsPrepareText('', text, { ...cfg, blacklistUsers: [], ignoreCommands: false, ignoreEnglish: false });
     if (!prepared) return { ok: false };
-    return this.enqueue(buildSileroRequest(ttsDefaultVoice(cfg), prepared), { toPog: this.sileroToPog, user: 'алерт' });
+    return this.enqueue(buildSileroRequest(ttsDefaultVoice(cfg), prepared), { toPog: this.sileroToPog, user: 'алерт', alertKind: String(ev.kind || '') });
   }
 
   /** В очередь; переполнение — новое сообщение отбрасывается (старые уже ждут дольше).
    *  onAudio({ id, url, volume }) — аудио отдаётся заказчику (озвучка доната играет
    *  в своём алерте на /overlay), а НЕ событием kind:'tts' на /tts; onFail(текст) —
    *  синтез не удался. Без хуков — прежний путь (страница /tts). */
-  enqueue(request, { test = false, onAudio = null, onFail = null, toPog = false, user = '' } = {}) {
+  enqueue(request, { test = false, onAudio = null, onFail = null, toPog = false, user = '', alertKind = '' } = {}) {
     if (!this.connected) return { ok: false, error: 'Telegram не подключён' };
     if (this.queue.length >= TTS_QUEUE_MAX) return { ok: false, error: 'Очередь озвучки переполнена' };
-    this.queue.push({ request, test, onAudio, onFail, toPog: toPog === true && !onAudio, user });
+    this.queue.push({ request, test, onAudio, onFail, toPog: toPog === true && !onAudio, user, alertKind });
     this._pump();
     return { ok: true, position: this.queue.length };
   }
@@ -1308,7 +1308,9 @@ export class TtsSilero {
       return;
     }
     item.delivered = true;
-    this.overlay?.push?.({ kind: 'tts', url: `/tts/audio/${id}`, volume, test: test === true });
+    // origin: 'alert' (озвучка алерта, alertKind — какого) | 'chat' — слушатели вроде модуля
+    // «алерты в микрофон» различают их; /tts играет оба, как раньше
+    this.overlay?.push?.({ kind: 'tts', url: `/tts/audio/${id}`, volume, test: test === true, origin: item.alertKind ? 'alert' : 'chat', alertKind: item.alertKind || '' });
     this._result(true, test ? 'тест: аудио получено и отправлено на /tts' : 'озвучено', test);
   }
 

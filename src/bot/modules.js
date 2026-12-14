@@ -70,6 +70,10 @@ function safeStoreName(name) {
  *       'donation': async (d, api) => {},      // донат (DonaTimer; канала нет — api.channel = null)
  *       'tick': async (_, api) => {},          // раз в 20 секунд
  *     },
+ *     pages: {                      // свои страницы модуля (только localhost, пока модуль включён):
+ *       '': '<!DOCTYPE html>…',       //   GET /m/<имя>        — строка = HTML
+ *       'cfg': (req, api) => ({ json: api.settings }), // GET /m/<имя>/cfg — функция → { html | json | text, status? }
+ *     },
  *     async start(api) { ... },  // lifecycle: включение/загрузка
  *     async stop(api) { ... },   // lifecycle: остановка (api.store.save(), чистка)
  *   }
@@ -258,9 +262,34 @@ export class ModuleManager {
       twitchEvents: Array.isArray(def?.twitchEvents) ? def.twitchEvents.filter((t) => Object.hasOwn(MODULE_TWITCH_EVENTS, t)) : [],
       settings: { ...(this._config.settings[name] ?? {}) },
       settingsMeta: sanitizeSettingsMeta(def?.settingsMeta),
+      // страницы модуля (GET /m/<имя>/<страница>) — панель показывает ссылки
+      pages: modulePageNames(def),
       // панель видит, какие ключи модуль держит в data/module-store/<имя>.json
       storageKeys: Object.keys(this._storeFor(name).data),
     }));
+  }
+
+  // ---------------- страницы модулей ----------------
+
+  /**
+   * GET /m/<модуль>/<страница>: страница из поля pages включённого модуля.
+   * → { status, type, body } | null (нет модуля/страницы, модуль выключен или сломан).
+   * Ошибка функции страницы не роняет бота: 500 с текстом и запись в лог.
+   */
+  async page(modName, pageName = '', { query = {} } = {}) {
+    const entry = this._find(String(modName || '').toLowerCase());
+    if (!entry || entry.error || !entry.def || !this.isEnabled(entry.name)) return null;
+    const key = String(pageName || '');
+    if (!modulePageNames(entry.def).includes(key)) return null;
+    const src = entry.def.pages[key];
+    let r;
+    try {
+      r = typeof src === 'function' ? await src({ query: { ...query } }, this.apiFor(entry.name, null)) : src;
+    } catch (e) {
+      this.logs.system.push({ level: 'error', message: `Модуль «${entry.name}» (страница «${key || '/'}»): ${e.message}`, err: e });
+      return { status: 500, type: 'text/plain; charset=utf-8', body: `ошибка страницы модуля: ${e.message}` };
+    }
+    return modulePageResponse(r);
   }
 
   // ---------------- lifecycle ----------------
@@ -620,6 +649,25 @@ export class ModuleManager {
       log: (message, level = 'info') => this.logs.system.push({ level, message: `[${modName}] ${message}` }),
     };
   }
+}
+
+/** Имена страниц модуля (ключи pages): '' — корень /m/<имя>; буквы/цифры/_/- до 40 символов. */
+export function modulePageNames(def) {
+  const pages = def?.pages;
+  if (!pages || typeof pages !== 'object' || Array.isArray(pages)) return [];
+  return Object.keys(pages).filter((k) => /^[a-z0-9_-]{0,40}$/i.test(k)).slice(0, 20);
+}
+
+/** Ответ страницы модуля → { status, type, body }: строка = HTML; { html | json | text, status }. */
+export function modulePageResponse(r) {
+  const status = Number.isInteger(r?.status) && r.status >= 200 && r.status < 600 ? r.status : 200;
+  if (typeof r === 'string') return { status: 200, type: 'text/html; charset=utf-8', body: r };
+  if (r && typeof r === 'object') {
+    if (typeof r.html === 'string') return { status, type: 'text/html; charset=utf-8', body: r.html };
+    if (r.json !== undefined) return { status, type: 'application/json; charset=utf-8', body: JSON.stringify(r.json) };
+    if (typeof r.text === 'string') return { status, type: 'text/plain; charset=utf-8', body: r.text };
+  }
+  return { status: 500, type: 'text/plain; charset=utf-8', body: 'страница модуля вернула пустой ответ' };
 }
 
 /**

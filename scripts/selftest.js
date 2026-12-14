@@ -9495,6 +9495,91 @@ ${fence}`;
     && /customEnabled: false, \/\/ 💬 свои чат-виджеты/.test(cmdsC) && /overlayCustom: '',/.test(cmdsC));
 }
 
+// ---------- 🧩 страницы модулей (/m/<модуль>) + 🎙 модуль mic-alerts ----------
+{
+  const { modulePageNames, modulePageResponse, ModuleManager } = await import('../src/bot/modules.js');
+  ok('страницы модулей: имена — только валидные ключи, корень = ""',
+    modulePageNames({ pages: { '': 'x', cfg: () => 1, 'bad/x': 'y', 'a b': 'z' } }).join(',') === ',cfg'
+    && modulePageNames({}).length === 0 && modulePageNames({ pages: [1] }).length === 0);
+  const rHtml = modulePageResponse('<b>hi</b>');
+  const rJson = modulePageResponse({ json: { a: 1 }, status: 201 });
+  const rBad = modulePageResponse(null);
+  ok('страницы модулей: ответ — строка=HTML, json, пустой → 500',
+    rHtml.type.startsWith('text/html') && rHtml.body === '<b>hi</b>' && rJson.status === 201 && rJson.body === '{"a":1}'
+    && rJson.type.startsWith('application/json') && rBad.status === 500);
+
+  // менеджер: страница только у включённого модуля; ошибка функции → 500, бот жив
+  const pgDir = fs.mkdtempSync(path.join(os.tmpdir(), 'modpages-'));
+  fs.writeFileSync(path.join(pgDir, 'pg.js'), `export default { name: 'pg', pages: { '': '<p>root</p>', cfg: (req, api) => ({ json: { q: req.query.x, s: api.settings.k } }), boom: () => { throw new Error('бум'); } }, settings: { k: 7 } };`);
+  const pgLogs = { system: { push() {} }, events: { push() {} } };
+  const pgMgr = new ModuleManager({ dir: pgDir, configFile: path.join(pgDir, 'cfg.json'), storeDir: path.join(pgDir, 'store'), logs: pgLogs });
+  await pgMgr.load();
+  const p1 = await pgMgr.page('pg', '');
+  const p2 = await pgMgr.page('PG', 'cfg', { query: { x: 'y' } });
+  const p3 = await pgMgr.page('pg', 'boom');
+  const p4 = await pgMgr.page('pg', 'nope');
+  await pgMgr.setEnabled('pg', false);
+  const p5 = await pgMgr.page('pg', '');
+  ok('страницы модулей: менеджер — корень/функция с query и настройками/500 на ошибке/404 нет страницы/выключен = нет',
+    p1?.body === '<p>root</p>' && p2?.body === '{"q":"y","s":7}' && p3?.status === 500 && p4 === null && p5 === null
+    && pgMgr.list().find((m) => m.name === 'pg').pages.join(',') === ',cfg,boom');
+  await pgMgr.stop();
+
+  // модуль mic-alerts: настройки → конфиг страницы, фильтр событий
+  const mic = await import('../modules/mic-alerts.js');
+  const micDef = mic.default;
+  const mc = mic.micConfig({ ...micDef.settings, volume: 250, ttsChat: 'да' });
+  ok('mic-alerts: из коробки выключен; дефолтные типы, громкость в рамках, «да» = вкл',
+    micDef.enabled === false && mc.kinds.join(',') === 'follow,sub,resub,subgift,raid,meme,donate' && mc.volume === 100 && mc.ttsChat === true && mc.ttsAlerts === false);
+  ok('mic-alerts: фильтр — выбранные типы/донат и его озвучка/чужое мимо',
+    mic.micWants(mc, { kind: 'follow' }) && !mic.micWants(mc, { kind: 'redemption' }) && mic.micWants(mc, { kind: 'donate-alert' })
+    && mic.micWants(mc, { kind: 'donate-alert-tts' }) && !mic.micWants(mc, { kind: 'sr' }) && !mic.micWants(mc, { kind: 'donate' }));
+  ok('mic-alerts: озвучка — чат по своей галочке, алерт только при ttsAlerts и выбранном типе',
+    mic.micWants(mc, { kind: 'tts', origin: 'chat' }) && !mic.micWants(mc, { kind: 'tts', origin: 'alert', alertKind: 'follow' })
+    && mic.micWants({ ...mc, ttsAlerts: true }, { kind: 'tts', origin: 'alert', alertKind: 'follow' })
+    && !mic.micWants({ ...mc, ttsAlerts: true }, { kind: 'tts', origin: 'alert', alertKind: 'redemption' }));
+  ok('mic-alerts: страницы плеера и cfg; cfg отдаёт конфиг из настроек модуля',
+    typeof micDef.pages[''] === 'string' && micDef.pages[''].includes('setSinkId')
+    && JSON.stringify(micDef.pages.cfg({}, { settings: { follow: true, volume: 40 } }).json) === '{"kinds":["follow"],"ttsAlerts":false,"ttsChat":false,"volume":40}');
+
+  // плеер страницы в песочнице: звуки алерта → в выбранное устройство с громкостью, по одному
+  const vm = await import('node:vm');
+  const code = micDef.pages[''].split('<script>')[1].split('</script>')[0];
+  const played = [];
+  const el = () => ({ textContent: '', className: '', innerHTML: '', disabled: false, value: '', children: [], selectedOptions: [], prepend() {}, appendChild() {}, addEventListener() {}, lastChild: { remove() {} } });
+  const els = {};
+  class FakeAudio {
+    constructor() { this.volume = 1; this.sinkId = ''; }
+    setSinkId(id) { this.sinkId = id; return Promise.resolve(); }
+    play() { played.push({ src: this.src, volume: this.volume, sink: this.sinkId }); setTimeout(() => this.onended?.(), 5); return Promise.resolve(); }
+    pause() {} removeAttribute() {} load() {}
+  }
+  const sb = {
+    document: { getElementById: (id) => (els[id] ??= el()), createElement: () => el() },
+    Audio: FakeAudio, HTMLMediaElement: { prototype: { setSinkId() {} } },
+    EventSource: class { close() {} }, fetch: async () => ({ ok: false, json: async () => ({}) }),
+    localStorage: { getItem: () => '', setItem() {} }, setInterval: () => 0, setTimeout, clearTimeout,
+    URL, Blob, ArrayBuffer, DataView, Promise, Number, Math, String, Array, JSON, Date, console,
+  };
+  vm.createContext(sb);
+  vm.runInContext(code, sb);
+  vm.runInContext(`started = true; sinkId = 'cable-1'; cfg = { kinds: ['follow', 'donate'], ttsAlerts: false, ttsChat: false, volume: 50 };
+    alerts = { enabled: true, follow: { enabled: true, template: '{user}', sound: 'ding.mp3', soundVolume: 80 }, raid: { enabled: true, template: 'x', sound: 'raid.mp3' } };`, sb);
+  sb.onEvent({ kind: 'follow', user: 'a' });
+  sb.onEvent({ kind: 'raid', user: 'b' }); // не выбран — мимо
+  sb.onEvent({ kind: 'donate-alert', seq: 's1', user: 'c', amount: '100', layout: [{ type: 'sound', sound: 'coins.mp3', volume: 100 }, { type: 'video', video: 'v.mp4', videoSound: false }], tts: { engine: 'silero', volume: 100 } });
+  sb.onEvent({ kind: 'donate-alert-tts', seq: 's1', url: '/tts/audio/1234567890123-abcdef12.ogg', volume: 100 });
+  await new Promise((r) => setTimeout(r, 120));
+  ok('mic-alerts: плеер — звук фоллоу в устройство (громкость 80%×50%), рейд мимо, донат: звук без немого видео, затем озвучка',
+    played.length === 3 && /ding\.mp3/.test(played[0].src) && Math.abs(played[0].volume - 0.4) < 1e-9 && played[0].sink === 'cable-1'
+    && /coins\.mp3/.test(played[1].src) && played[2].src === '/tts/audio/1234567890123-abcdef12.ogg' && played.every((p) => p.sink === 'cable-1'));
+
+  // озвучка Silero помечает происхождение: алерт (какой) или чат
+  const ttsSrc = fs.readFileSync(new URL('../src/bot/tts-silero.js', import.meta.url), 'utf8');
+  ok('mic-alerts: события tts несут origin/alertKind (озвучка алерта отличима от чата)',
+    /alertKind: String\(ev\.kind \|\| ''\)/.test(ttsSrc) && /origin: item\.alertKind \? 'alert' : 'chat'/.test(ttsSrc));
+}
+
 // ---- selfcheck watchdog-а (№8): лёгкий — читаем свой исходник, 20 минут не ждём ----
 {
   const src = fs.readFileSync(new URL(import.meta.url), 'utf8');

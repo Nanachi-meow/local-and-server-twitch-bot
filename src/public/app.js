@@ -6837,6 +6837,10 @@ async function loadModules() {
         ${m.error ? `<p class="hint">💥 ${esc(m.error)}</p>` : `
         <label class="hint">команды: ${m.commands.map((c) => `<code>!${esc(c)}</code>`).join(' ') || '—'}</label>
         <label class="hint">события: ${m.hooks.map((h) => `<code>${esc(h)}</code>`).join(' ') || '—'}</label>
+        ${(m.pages ?? []).length ? `<label class="hint">страницы: ${m.pages.map((pg) => {
+          const href = `/m/${encodeURIComponent(m.name)}${pg ? `/${encodeURIComponent(pg)}` : ''}`;
+          return m.enabled ? `<a href="${esc(href)}" target="_blank" rel="noopener"><code>${esc(href)}</code></a>` : `<code>${esc(href)}</code>`;
+        }).join(' ')}${m.enabled ? '' : ' (включи модуль, чтобы открылись)'}</label>` : ''}
         <label class="hint">настройки (хранятся в data/modules.json)</label>
         <div class="rp-row">${settingsRows}</div>
         <div class="rp-row">

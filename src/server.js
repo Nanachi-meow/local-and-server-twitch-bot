@@ -810,6 +810,21 @@ export function createHttpServer({ app }) {
       return;
     }
 
+    // 🧩 страницы модулей: /m/<модуль> и /m/<модуль>/<страница> (поле pages модуля)
+    if (route.startsWith('/m/') && req.method === 'GET') {
+      const [, , modName = '', pageName = ''] = route.split('/');
+      let r = null;
+      try { r = await app.modules?.page?.(decodeURIComponent(modName), decodeURIComponent(pageName), { query: Object.fromEntries(u.searchParams) }); } catch { r = null; }
+      if (!r) {
+        res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('нет такой страницы модуля (или модуль выключен)');
+        return;
+      }
+      res.writeHead(r.status, { 'Content-Type': r.type, 'Cache-Control': 'no-store' });
+      res.end(r.body);
+      return;
+    }
+
     if (route === '/api/modules' && req.method === 'GET') {
       sendJson(res, 200, { modules: app.modules.list() });
       return;
