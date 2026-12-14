@@ -330,7 +330,7 @@ export default {
     resub: { label: '💖 ресаб', type: 'bool' },
     subgift: { label: '🎁 подарочный саб', type: 'bool' },
     raid: { label: '🚀 рейд', type: 'bool' },
-    meme: { label: '🎬 мем', type: 'bool' },
+    meme: { label: '🎬 !мем (мемы самого бота)', type: 'bool', hint: 'встроенная команда !мем бота — не MemeAlerts' },
     wheel: { label: '🎡 колесо (только озвучка итога)', type: 'bool', hint: 'у колеса нет звука алерта — работает вместе с «озвучка алертов Silero»' },
     redemption: { label: '👑 награда канала', type: 'bool' },
     donate: { label: '💰 донат (звуки + озвучка Silero доната)', type: 'bool' },
