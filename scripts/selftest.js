@@ -323,6 +323,13 @@ ok('доступ: после отката мод снова может', soModBa
     && appA.includes('return esc(alertSummaryText(a));') && appA.includes('btn.title = `${alertSummaryText(a)}'));
 }
 
+// ---------- галочки в строках настроек (.rp-row): квадрат в строку с подписью, а не над ней ----------
+{
+  const cssR = fs.readFileSync(new URL('../src/public/style.css', import.meta.url), 'utf8');
+  ok('панель: галочки в .rp-row стоят в строку с подписью (модули, роли музыки и т.п.)',
+    /\.rp-row label\.hint:has\(> input\[type='checkbox'\]\)[^{]*\{[^}]*flex-direction: row/.test(cssR));
+}
+
 // ---------- 🛡 модуль mod-guard и доп. события Twitch для модулей ----------
 {
   const { ModuleManager, MODULE_TWITCH_EVENTS } = await import('../src/bot/modules.js');

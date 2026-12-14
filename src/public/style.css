@@ -627,6 +627,8 @@ details.guide-box .guide-body code:hover { text-decoration: underline; }
 /* подписи полей: текст над полем — никогда не обрезается */
 .rp-row label.hint { display: inline-flex; flex-direction: column; align-items: flex-start; gap: 4px; max-width: 100%; }
 .rp-row > span.hint { flex-basis: 100%; }
+/* галочка/радио — в строку с подписью (колонка «текст над полем» ставила квадрат отдельной строкой над текстом) */
+.rp-row label.hint:has(> input[type='checkbox']), .rp-row label.hint:has(> input[type='radio']) { flex-direction: row; align-items: center; gap: 0; }
 .f-mode-fields { display: flex; flex-direction: column; gap: 6px; }
 .f-mode-fields .f-response,
 .f-mode-fields .rr-text { width: 100%; box-sizing: border-box; }
