@@ -15,13 +15,20 @@
  * Что играет (те же файлы и громкости, что на /overlay):
  *   фоллоу/сабы/рейды/мемы/колесо/награды — звук и звук видео-медиа алерта
  *     (Оверлей → настройки алертов; если алерты или тип выключены там — молчит и тут);
- *   донаты — звуки и видео из раскладки алерта доната + озвучка Silero этого доната;
+ *   донаты — звуки и видео из раскладки алерта доната + его озвучка тем движком, что
+ *     выбран в алерте: Silero — готовое аудио; «голос браузера» — бот синтезирует ту же
+ *     фразу голосом Windows (System.Speech: тот же голос по имени, иначе русский голос
+ *     Windows; скорость из алерта) и страница играет файл в устройство. Только на Windows;
  *   озвучка алертов Silero (галочка «озвучивать алерты» в TTS) и озвучка чата — по желанию.
- * Не играет: голос браузера (speechSynthesis нельзя направить в устройство), щелчки
- * вращения колеса, музыка заказов. Всё по одному, в порядке прихода.
+ * Не играет: щелчки вращения колеса, музыка заказов. Всё по одному, в порядке прихода.
  *
- * Страницы модуля: /m/mic-alerts (плеер) и /m/mic-alerts/cfg (настройки для плеера).
+ * Страницы модуля: /m/mic-alerts (плеер), /m/mic-alerts/cfg (настройки для плеера),
+ * /m/mic-alerts/say?text=&voice=&rate= (фраза голосом Windows → { url: data:audio/wav }).
  */
+import { execFile } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 
 export const MIC_KINDS = ['follow', 'sub', 'resub', 'subgift', 'raid', 'meme', 'wheel', 'redemption', 'donate'];
 
@@ -47,6 +54,71 @@ export function micWants(cfg, ev) {
     return cfg.ttsChat;
   }
   return MIC_KINDS.includes(k) && k !== 'donate' && cfg.kinds.includes(k);
+}
+
+/** Скорость браузерной речи (0.5–2, 1 = норма) → Rate System.Speech (-10…10, 0 = норма). */
+export function sapiRate(rate) {
+  const r = Number(rate);
+  const v = Number.isFinite(r) && r > 0 ? r : 1;
+  return Math.max(-10, Math.min(10, Math.round(v >= 1 ? (v - 1) * 10 : (v - 1) * 20)));
+}
+
+/** Голос браузера «Microsoft Irina - Russian (Russia)» → «Irina» (для поиска голоса Windows); иначе ''. */
+export function sapiVoiceHint(browserVoice) {
+  const m = /^Microsoft\s+([A-Za-zА-Яа-яЁё]{2,30})/.exec(String(browserVoice || ''));
+  return m ? m[1] : '';
+}
+
+// текст/голос/скорость/путь — только через переменные окружения, в скрипт не подставляются
+const SAPI_PS = [
+  "$ErrorActionPreference = 'Stop'",
+  'Add-Type -AssemblyName System.Speech',
+  '$s = New-Object System.Speech.Synthesis.SpeechSynthesizer',
+  '$voices = @($s.GetInstalledVoices() | Where-Object { $_.Enabled } | ForEach-Object { $_.VoiceInfo })',
+  '$pick = $null',
+  'if ($env:MIC_TTS_VOICE) { $pick = $voices | Where-Object { $_.Name -like ("*" + $env:MIC_TTS_VOICE + "*") } | Select-Object -First 1 }',
+  "if (-not $pick) { $pick = $voices | Where-Object { $_.Culture.Name -eq 'ru-RU' } | Select-Object -First 1 }",
+  'if ($pick) { $s.SelectVoice($pick.Name) }',
+  '$s.Rate = [int]$env:MIC_TTS_RATE',
+  '$fmt = New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo(22050, [System.Speech.AudioFormat.AudioBitsPerSample]::Sixteen, [System.Speech.AudioFormat.AudioChannel]::Mono)',
+  '$s.SetOutputToWaveFile($env:MIC_TTS_OUT, $fmt)',
+  '$s.Speak($env:MIC_TTS_TEXT)',
+  '$s.Dispose()',
+].join('\n');
+
+/** Фраза голосом Windows → Buffer WAV. Только Windows; таймаут 20 с. run — подмена execFile для самотеста. */
+export async function sapiSay({ text, voice = '', rate = 1 }, { run = execFile, platform = process.platform } = {}) {
+  const phrase = Array.from(String(text || '').replace(/\s+/g, ' ').trim()).slice(0, 300).join('');
+  if (!phrase) throw new Error('пустой текст');
+  if (platform !== 'win32') throw new Error('стандартные голоса Windows доступны только на Windows');
+  const out = path.join(os.tmpdir(), `mic-tts-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.wav`);
+  const sysRoot = process.env.SystemRoot || 'C:\\Windows';
+  const exe = path.join(sysRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const encoded = Buffer.from(SAPI_PS, 'utf16le').toString('base64');
+  try {
+    await new Promise((resolve, reject) => {
+      run(exe, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded], {
+        timeout: 20_000,
+        windowsHide: true,
+        env: {
+          // только системные переменные (без токенов и прочего из окружения бота)
+          SystemRoot: sysRoot,
+          windir: sysRoot,
+          ...(process.env.USERPROFILE ? { USERPROFILE: process.env.USERPROFILE } : {}),
+          ...(process.env.LOCALAPPDATA ? { LOCALAPPDATA: process.env.LOCALAPPDATA } : {}),
+          TEMP: os.tmpdir(),
+          TMP: os.tmpdir(),
+          MIC_TTS_TEXT: phrase,
+          MIC_TTS_VOICE: sapiVoiceHint(voice),
+          MIC_TTS_RATE: String(sapiRate(rate)),
+          MIC_TTS_OUT: out,
+        },
+      }, (err, _stdout, stderr) => (err ? reject(new Error(String(stderr || err.message).trim().slice(0, 200))) : resolve()));
+    });
+    return fs.readFileSync(out);
+  } finally {
+    try { fs.unlinkSync(out); } catch { /* файла может не быть */ }
+  }
 }
 
 const PAGE = `<!DOCTYPE html>
@@ -181,7 +253,16 @@ async function runOne(ev) {
   if (ev.kind === 'donate-alert') {
     log('💰 донат ' + (ev.user || '') + ' ' + (ev.amount || '') + (list.length ? '' : ' (звуков нет)'));
     await Promise.all(list.map(function (s) { return play(s.url, s.volume, 20000); }));
-    if (ev.tts && ev.tts.engine === 'browser') { log('голос браузера в устройство не направить — пропущен'); return; }
+    if (ev.tts && ev.tts.engine === 'browser') {
+      if (!ev.tts.text) return;
+      try {
+        var q = new URLSearchParams({ text: ev.tts.text, voice: ev.tts.voice || '', rate: String(ev.tts.rate || 1) });
+        var r = await (await fetch('/m/mic-alerts/say?' + q.toString())).json();
+        if (r && r.url) await play(r.url, vol(ev.tts.volume, 100), 60000);
+        else log('озвучка голосом Windows не вышла: ' + ((r && r.error) || 'нет ответа'));
+      } catch (e) { log('озвучка голосом Windows не вышла'); }
+      return;
+    }
     var t = await waitDonateTts(ev);
     if (t && t.url) await play(t.url, t.volume, 60000);
     return;
@@ -333,7 +414,7 @@ export default {
     meme: { label: '🎬 !мем (мемы самого бота)', type: 'bool', hint: 'встроенная команда !мем бота — не MemeAlerts' },
     wheel: { label: '🎡 колесо (только озвучка итога)', type: 'bool', hint: 'у колеса нет звука алерта — работает вместе с «озвучка алертов Silero»' },
     redemption: { label: '👑 награда канала', type: 'bool' },
-    donate: { label: '💰 донат (звуки + озвучка Silero доната)', type: 'bool' },
+    donate: { label: '💰 донат (звуки + озвучка доната: Silero или голос Windows — как выбрано в алерте)', type: 'bool' },
     ttsAlerts: { label: '🗣 озвучка алертов Silero', type: 'bool', hint: 'для отмеченных выше типов; нужна галочка «озвучивать алерты» в TTS' },
     ttsChat: { label: '🗣 озвучка чата Silero', type: 'bool' },
     volume: { label: 'громкость в микрофон, %', type: 'number', hint: '0–100, множится на громкость самого алерта' },
@@ -342,5 +423,15 @@ export default {
   pages: {
     '': PAGE,
     cfg: (_req, api) => ({ json: micConfig(api.settings) }),
+    // фраза доната с движком «голос браузера» → голос Windows → WAV (data: URL) для плеера
+    say: async (req, api) => {
+      try {
+        const wav = await sapiSay({ text: req.query.text, voice: req.query.voice, rate: req.query.rate });
+        return { json: { url: `data:audio/wav;base64,${wav.toString('base64')}` } };
+      } catch (e) {
+        api.log(`голос Windows: ${e.message}`, 'warn');
+        return { json: { error: e.message } };
+      }
+    },
   },
 };

@@ -9505,6 +9505,18 @@ ${fence}`;
 // ---------- 🧩 страницы модулей (/m/<модуль>) + 🎙 модуль mic-alerts ----------
 {
   const { modulePageNames, modulePageResponse, ModuleManager } = await import('../src/bot/modules.js');
+  // 💰 /donate — отдельная страница «только алерты донатов» + ссылка на вкладке Донаты
+  {
+    const srvSrc = fs.readFileSync(new URL('../src/server.js', import.meta.url), 'utf8');
+    const ovSrc = fs.readFileSync(new URL('../src/public/overlay.html', import.meta.url), 'utf8');
+    const ixSrc = fs.readFileSync(new URL('../src/public/index.html', import.meta.url), 'utf8');
+    const apSrc = fs.readFileSync(new URL('../src/public/app.js', import.meta.url), 'utf8');
+    ok('донаты: страница /donate = оверлей только с алертами донатов, ссылка для OBS на вкладке',
+      /'\/donate': \{ file: 'overlay\.html'/.test(srvSrc) && ovSrc.includes("const SOLO_DA = location.pathname === '/donate';")
+      && /if \(SOLO_DA && !String\(ev\.kind \|\| ''\)\.startsWith\('donate-alert'\)\) return;/.test(ovSrc)
+      && !/hideCssDa\.textContent = '[^']*#da-widget/.test(ovSrc)
+      && ixSrc.includes('id="da-embed-url"') && apSrc.includes("$('#da-embed-url').value = `${location.origin}/donate`;"));
+  }
   ok('страницы модулей: имена — только валидные ключи, корень = ""',
     modulePageNames({ pages: { '': 'x', cfg: () => 1, 'bad/x': 'y', 'a b': 'z' } }).join(',') === ',cfg'
     && modulePageNames({}).length === 0 && modulePageNames({ pages: [1] }).length === 0);
@@ -9580,6 +9592,25 @@ ${fence}`;
   ok('mic-alerts: плеер — звук фоллоу в устройство (громкость 80%×50%), рейд мимо, донат: звук без немого видео, затем озвучка',
     played.length === 3 && /ding\.mp3/.test(played[0].src) && Math.abs(played[0].volume - 0.4) < 1e-9 && played[0].sink === 'cable-1'
     && /coins\.mp3/.test(played[1].src) && played[2].src === '/tts/audio/1234567890123-abcdef12.ogg' && played.every((p) => p.sink === 'cable-1'));
+
+  // донат с движком «голос браузера»: фраза → голос Windows (System.Speech) → WAV в плеер
+  ok('mic-alerts: голос Windows — скорость браузера → Rate SAPI, имя голоса → подсказка',
+    mic.sapiRate(0.5) === -10 && mic.sapiRate(1) === 0 && mic.sapiRate(2) === 10 && mic.sapiRate('мусор') === 0
+    && mic.sapiVoiceHint('Microsoft Irina - Russian (Russia)') === 'Irina' && mic.sapiVoiceHint('Google русский') === '');
+  let sapiCall = null;
+  const wavBuf = await mic.sapiSay({ text: 'привет  мир', voice: 'Microsoft Pavel - Russian', rate: 1.5 }, {
+    platform: 'win32',
+    run: (exe, args, opts, cb) => { sapiCall = { exe, args, opts }; fs.writeFileSync(opts.env.MIC_TTS_OUT, 'RIFFtest'); cb(null, '', ''); },
+  });
+  const psText = Buffer.from(sapiCall.args[sapiCall.args.indexOf('-EncodedCommand') + 1], 'base64').toString('utf16le');
+  ok('mic-alerts: голос Windows — текст/голос/скорость только через env (не в скрипте), без секретов окружения, временный файл удалён',
+    wavBuf.toString() === 'RIFFtest' && /powershell\.exe$/.test(sapiCall.exe) && sapiCall.opts.env.MIC_TTS_TEXT === 'привет мир'
+    && sapiCall.opts.env.MIC_TTS_VOICE === 'Pavel' && sapiCall.opts.env.MIC_TTS_RATE === '5' && !psText.includes('привет')
+    && Object.keys(sapiCall.opts.env).every((k) => ['SystemRoot', 'windir', 'USERPROFILE', 'LOCALAPPDATA', 'TEMP', 'TMP', 'MIC_TTS_TEXT', 'MIC_TTS_VOICE', 'MIC_TTS_RATE', 'MIC_TTS_OUT'].includes(k))
+    && !fs.existsSync(sapiCall.opts.env.MIC_TTS_OUT));
+  let sapiErr = '';
+  try { await mic.sapiSay({ text: 'x' }, { platform: 'linux' }); } catch (e) { sapiErr = e.message; }
+  ok('mic-alerts: голос Windows — не на Windows честная ошибка', /только на Windows/.test(sapiErr));
 
   // озвучка Silero помечает происхождение: алерт (какой) или чат
   const ttsSrc = fs.readFileSync(new URL('../src/bot/tts-silero.js', import.meta.url), 'utf8');
