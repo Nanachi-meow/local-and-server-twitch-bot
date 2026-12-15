@@ -330,6 +330,94 @@ ok('доступ: после отката мод снова может', soModBa
     /\.rp-row label\.hint:has\(> input\[type='checkbox'\]\)[^{]*\{[^}]*flex-direction: row/.test(cssR));
 }
 
+// ---------- ⌨🌐 модуль chat-fix: раскладка и перевод сами ----------
+{
+  const cf = await import('../modules/chat-fix.js');
+  const fix = cf.default;
+  ok('chat-fix: выключен из коробки, раскладка и перевод — отдельные галочки',
+    fix.enabled === false && fix.settings.раскладка === true && fix.settings.перевод === true
+    && fix.settingsMeta.раскладка.type === 'bool' && fix.settingsMeta.перевод.type === 'bool');
+  const fx = (t) => { const d = cf.detectLayout(t); return d ? cf.fixLayoutText([{ type: 'text', text: t }], d.dir) : null; };
+  ok('chat-fix: раскладка en→ru', fx('ghbdtn rfr ltkf') === 'привет как дела' && fx('rfr ltkf&') === 'как дела?'
+    && fx('yt pyf. xnj crfpfnm') === 'не знаю что сказать' && fx('Ghbdtn? rfr ltkf') === 'Привет, как дела');
+  ok('chat-fix: раскладка ru→en', fx('руддщ') === 'hello');
+  ok('chat-fix: нормальный текст, сленг, смайлы, транслит, ссылки — не трогаем',
+    ['hello', 'lol', 'gg wp', 'hello how are you', 'privet kak dela', 'KEKW', 'Sadge', 'привет', 'ну а чё', 'brb', 'xD', 'https://twitch.tv/x', 'yt', 'ok']
+      .every((t) => cf.detectLayout(t) === null));
+  ok('chat-fix: смайлы и упоминания внутри исправления остаются как были',
+    cf.fixLayoutText([{ type: 'emote', text: 'Kappa' }, { type: 'text', text: ' ghbdtn ' }, { type: 'mention', text: '@vasya' }], 'en2ru') === 'Kappa привет @vasya'
+    && cf.fixLayoutText([{ type: 'text', text: 'PogChamp ghbdtn' }], 'en2ru') === 'PogChamp привет');
+  ok('chat-fix: языки — список кодов или * (любой)',
+    cf.parseLangs('en, DE') .join() === 'en,de' && cf.parseLangs('*') === null && cf.parseLangs('') === null && cf.parseLangs('xx!') === null);
+  ok('chat-fix: ответ Google разбирается', cf.parseGoogle('[[["Привет, ","Hello, ",null],["мир","world",null]],null,"en"]').text === 'Привет, мир'
+    && cf.parseGoogle('[[["x","y"]],null,"EN"]').from === 'en' && cf.parseGoogle('не json') === null);
+
+  // хук на подставном api
+  const said = [];
+  const fetched = [];
+  let gResp = { status: 200, body: '[[["как дела у всех","how is everyone doing",null]],null,"en"]' };
+  const apiC = (settings = {}) => ({
+    settings: { ...fix.settings, ...settings },
+    channel: 'krolik_nya',
+    say: async (text, opts) => { said.push({ text, opts }); },
+    fetch: async (url) => { fetched.push(url); return gResp; },
+    log: () => {},
+  });
+  const msg = (text, login = 'vasya', extra = {}) => ({
+    broadcaster_user_login: 'krolik_nya', chatter_user_id: '7', chatter_user_login: login, chatter_user_name: login === 'vasya' ? 'Vasya' : login,
+    message: { text, fragments: [{ type: 'text', text }] }, ...extra,
+  });
+  const flush = () => new Promise((r) => setTimeout(r, 20));
+  const hook = fix.events['chat.message'];
+
+  await hook(msg('ghbdtn rfr ltkf'), apiC());
+  ok('chat-fix: раскладка — ответ «@ник: текст» в тот же канал, переводчик не зовётся',
+    said.at(-1)?.text === '@Vasya: привет как дела' && said.at(-1)?.opts.channel === 'krolik_nya' && fetched.length === 0);
+
+  await hook(msg('how is everyone doing'), apiC()); await flush();
+  ok('chat-fix: перевод — «@ник (en > ru): …», запрос на ru',
+    said.at(-1)?.text === '@Vasya (en > ru): как дела у всех' && /tl=ru/.test(fetched.at(-1)) && /sl=auto/.test(fetched.at(-1)));
+
+  let n = said.length; let f = fetched.length;
+  await hook(msg('всем привет, как дела?'), apiC()); await flush();
+  ok('chat-fix: русский текст — без запроса и без ответа', said.length === n && fetched.length === f);
+
+  await hook(msg('gg wp'), apiC()); await flush();
+  await hook(msg('!song hello world'), apiC()); await flush();
+  await hook(msg('how is everyone doing', 'nightbot'), apiC()); await flush();
+  ok('chat-fix: короткий сленг, команды, ники из игнора — мимо', said.length === n && fetched.length === f);
+
+  await hook(msg('ghbdtn rfr ltkf'), apiC({ раскладка: false })); await flush();
+  ok('chat-fix: раскладка выключена — не исправляет (и не переводит как английский)',
+    said.length === n && fetched.length === f);
+  await hook(msg('how is everyone doing'), apiC({ перевод: false })); await flush();
+  ok('chat-fix: перевод выключен — в Google не ходим', said.length === n && fetched.length === f);
+
+  gResp = { status: 200, body: '[[["как дела у всех","wie geht es allen",null]],null,"de"]' };
+  await hook(msg('wie geht es allen heute'), apiC()); await flush();
+  ok('chat-fix: язык не из списка «с каких» — молчим', said.length === n);
+  await hook(msg('wie geht es allen heute'), apiC({ переводС: '*', переводНа: 'en' })); await flush();
+  ok('chat-fix: * — с любого, язык «на» настраивается', said.at(-1)?.text === '@Vasya (de > en): как дела у всех' && /tl=en/.test(fetched.at(-1)));
+
+  n = said.length;
+  gResp = { status: 200, body: '[[["how is everyone doing","how is everyone doing",null]],null,"ru"]' };
+  await hook(msg('how is everyone doing'), apiC()); await flush();
+  gResp = { status: 500, body: '' };
+  await hook(msg('how is everyone doing'), apiC()); await flush();
+  ok('chat-fix: язык уже целевой или Google упал — молчим', said.length === n);
+
+  gResp = { status: 200, body: '[[["как дела у всех","how is everyone doing",null]],null,"en"]' };
+  fix.stop();
+  for (let i = 0; i < 5; i++) await hook(msg('ghbdtn rfr ltkf'), apiC({ лимитВМинуту: 3 }));
+  ok('chat-fix: лимит ответов в минуту на канал', said.length === n + 3);
+  fix.stop();
+
+  // emote-фрагмент не попадает в перевод/раскладку
+  n = said.length;
+  await hook({ ...msg('Kappa'), message: { text: 'Kappa', fragments: [{ type: 'emote', text: 'Kappa' }] } }, apiC()); await flush();
+  ok('chat-fix: сообщение из одних смайлов — мимо', said.length === n);
+}
+
 // ---------- 🛡 модуль mod-guard и доп. события Twitch для модулей ----------
 {
   const { ModuleManager, MODULE_TWITCH_EVENTS } = await import('../src/bot/modules.js');
