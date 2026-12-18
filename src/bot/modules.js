@@ -572,6 +572,7 @@ export class ModuleManager {
       helix: {
         get: (p, query) => self.helix?.call('GET', p, { query }),
         post: (p, body, query) => self.helix?.call('POST', p, { body, query }),
+        put: (p, body, query) => self.helix?.call('PUT', p, { body, query }),
         del: (p, query) => self.helix?.call('DELETE', p, { query }),
       },
 
@@ -580,6 +581,7 @@ export class ModuleManager {
         helix: {
           get: (p, query) => broadcasterCall('GET', p, { query }),
           post: (p, body, query) => broadcasterCall('POST', p, { body, query }),
+          put: (p, body, query) => broadcasterCall('PUT', p, { body, query }),
           del: (p, query) => broadcasterCall('DELETE', p, { query }),
         },
       },

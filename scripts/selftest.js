@@ -485,6 +485,134 @@ ok('доступ: после отката мод снова может', soModBa
     && idxG.includes('broadcaster.extraScopes = () => modules.wantedBroadcasterScopes()') && idxG.includes('modules.onTwitchEventsChanged = async'));
 }
 
+// ---------- 🧹 модуль follower-cleaner: чистка фолловеров-ботов (блок+разблок) ----------
+{
+  const fc = await import('../modules/follower-cleaner.js');
+  const fcDef = fc.default;
+  const { sanitizeSettingsMeta } = await import('../src/bot/modules.js');
+  const fcMeta = sanitizeSettingsMeta(fcDef.settingsMeta);
+  ok('follower-cleaner: выключен из коробки, просит права на фолловеров/блок/сабов/модеров, у настроек подписи',
+    fcDef.enabled === false
+    && ['moderator:read:followers', 'user:manage:blocked_users', 'channel:read:subscriptions', 'moderation:read'].every((x) => fcDef.broadcasterScopes.includes(x))
+    && Object.keys(fcDef.settings).every((k) => fcMeta[k]?.label) && typeof fcDef.pages[''] === 'function');
+  const modSrc = fs.readFileSync(new URL('../src/bot/modules.js', import.meta.url), 'utf8');
+  ok('модули: у api.helix и api.broadcaster.helix есть put (блок юзера и т.п.)',
+    modSrc.includes("put: (p, body, query) => self.helix?.call('PUT', p, { body, query })")
+    && modSrc.includes("put: (p, body, query) => broadcasterCall('PUT', p, { body, query })"));
+
+  const pf = fc.parseFilter('{"followedFrom":"2026-12-01T00:00:00Z","gapMaxMin":"60","name":" bot ","defaultAvatar":true,"emptyBio":"да","junk":1,"createdTo":"мусор"}');
+  ok('follower-cleaner: фильтр — даты в мс, числа, мусор и не-true галочки выброшены',
+    pf.followedFrom === Date.parse('2026-12-01T00:00:00Z') && pf.gapMaxMin === 60 && pf.name === 'bot' && pf.defaultAvatar === true
+    && !('emptyBio' in pf) && !('junk' in pf) && !('createdTo' in pf));
+  ok('follower-cleaner: пустой/кривой фильтр = пустой (удалить «всех без условий» нельзя)',
+    fc.filterIsEmpty(fc.parseFilter('не json')) && fc.filterIsEmpty(fc.parseFilter('{"gapMaxMin":""}')) && !fc.filterIsEmpty(pf));
+  ok('follower-cleaner: ник — регулярка без регистра, кривая регулярка ищется как текст',
+    fc.nameMatcher('^bot\\d+$')('BOT123') && !fc.nameMatcher('^bot\\d+$')('mybot1') && fc.nameMatcher('a(b')('xa(by') && !fc.nameMatcher('a(b')('ab'));
+
+  const D = (s) => `2026-12-${s}Z`;
+  const fol = (id, login, followed, created, extra = {}) => ({ user_id: id, user_login: login, user_name: login, followed_at: D(followed), created_at: created ? D(created) : null, profile_image_url: 'https://x/user-default-pictures-uv/a.png', description: '', ...extra });
+  const bot1 = fol('1', 'bot0001', '10T12:05:00', '10T12:00:00');
+  const real = fol('2', 'vasya', '10T12:06:00', '01T00:00:00', { profile_image_url: 'https://x/avatar.png', description: 'привет' });
+  const sub = fol('3', 'bot0003', '10T12:07:00', '10T12:01:00');
+  const modU = fol('4', 'bot0004', '10T12:08:00', '10T12:02:00');
+  const vipU = fol('5', 'bot0005', '10T12:09:00', '10T12:03:00');
+  const exc = fol('6', 'Bot0006', '10T12:10:00', '10T12:04:00');
+  const gone = fol('7', 'bot0007', '10T12:11:00', null, { profile_image_url: undefined, gone: true });
+  const old = fol('8', 'bot0008', '05T00:00:00', '05T00:00:00');
+  const f1 = fc.parseFilter({ followedFrom: D('10T12:00:00'), followedTo: D('10T13:00:00'), gapMaxMin: 30 });
+  ok('follower-cleaner: «создан и сразу зафолловил» в окне дат — бот да, старый аккаунт нет, без данных об аккаунте нет',
+    fc.matchFollower(bot1, f1) && !fc.matchFollower(real, f1) && !fc.matchFollower(gone, f1) && !fc.matchFollower(old, f1));
+  ok('follower-cleaner: стандартная ава и пустое описание',
+    fc.matchFollower(bot1, { defaultAvatar: true, emptyBio: true }) && !fc.matchFollower(real, { defaultAvatar: true })
+    && !fc.matchFollower(real, { emptyBio: true }) && !fc.matchFollower(gone, { defaultAvatar: true }));
+
+  const stFc = fc._setState({
+    phase: 'ready', broadcasterId: '100', broadcasterLogin: 'krolik_nya',
+    followers: [bot1, real, sub, modU, vipU, exc, gone, old, fol('100', 'krolik_nya', '10T12:30:00', '10T12:29:00')],
+    subs: new Set(['3']), mods: new Set(['4']), vips: new Set(['5']),
+  });
+  const fName = { name: '^(bot|krolik)' };
+  const sel = fc.selectTargets(stFc, fName, fc.parseExceptions('@bot0006, кто-то'), new Set(['8']));
+  ok('follower-cleaner: сабы, модеры, VIP, стример и исключения не трогаются никогда; снятые галочкой — тоже',
+    sel.targets.map((u) => u.user_id).join() === '1,7'
+    && JSON.stringify(sel.protectedHits) === JSON.stringify({ 'саб': 1, 'модер': 1, 'VIP': 1, 'исключение': 1, 'стример': 1 }));
+  ok('follower-cleaner: фоллоу по дням', JSON.stringify(fc.followsPerDay([bot1, real, old])) === '[["2026-12-05",1],["2026-12-10",2]]');
+
+  // страницы-действия: без ключа — 403; пустой фильтр — 400; рассинхрон числа — 409
+  const store = {};
+  const fcCalls = [];
+  let delFails = 0;
+  const fcApi = {
+    settings: { ...fcDef.settings, исключения: 'bot0006' },
+    store: { get: (k, d) => (k in store ? store[k] : d), set: (k, v) => { store[k] = v; }, save: () => {} },
+    log: () => {},
+    broadcaster: { helix: {
+      get: async () => ({ data: [] }),
+      put: async (p, body, q) => { fcCalls.push(['PUT', p, q.target_user_id]); return null; },
+      del: async (p, q) => { fcCalls.push(['DEL', p, q.target_user_id]); if (delFails > 0) { delFails -= 1; throw new Error('HTTP 500'); } return null; },
+    } },
+  };
+  const K = fc._pageKey();
+  const H = fc.handlers;
+  ok('follower-cleaner: без ключа страницы действия не работают (чужой сайт не может дёрнуть удаление)',
+    (await H.remove({ query: { f: JSON.stringify(fName), expect: '2' } }, fcApi)).status === 403
+    && (await H.status({ query: { k: 'чужой' } }, fcApi)).status === 403 && fcCalls.length === 0);
+  ok('follower-cleaner: предпросмотр без фильтров — отказ', (await H.preview({ query: { k: K, f: '{}' } }, fcApi)).status === 400);
+  const pv = await H.preview({ query: { k: K, f: JSON.stringify(fName) } }, fcApi);
+  ok('follower-cleaner: предпросмотр — сколько подходит и кто защищён', pv.json.count === 3 && pv.json.rows.map((r) => r.id).join() === '1,7,8' && pv.json.protectedHits['саб'] === 1);
+  const mism = await H.remove({ query: { k: K, f: JSON.stringify(fName), expect: '3', skip: '8,7' } }, fcApi);
+  ok('follower-cleaner: число не совпало с подтверждённым — ничего не удаляем', mism.status === 409 && fcCalls.length === 0);
+  const rm = await H.remove({ query: { k: K, f: JSON.stringify(fName), expect: '1', skip: '8,7' } }, fcApi);
+  for (let i = 0; i < 50 && fc._getState().phase === 'removing'; i += 1) await new Promise((r) => setTimeout(r, 50));
+  ok('follower-cleaner: удаление — блок, потом разблок, только выбранный; журнал удалённых; из списка убран',
+    rm.json?.ok && fcCalls.map((c) => c.join(' ')).join('|') === 'PUT /users/blocks 1|DEL /users/blocks 1'
+    && store.removed?.length === 1 && store.removed[0].login === 'bot0001' && !fc._getState().followers.some((u) => u.user_id === '1')
+    && fc._getState().phase === 'ready');
+
+  const noSleep = async () => {};
+  delFails = 3;
+  ok('follower-cleaner: разблок не прошёл 3 раза — «застрял», не теряем', (await fc.removeOne(fcApi, '9', { sleepFn: noSleep })) === 'stuck');
+  delFails = 1;
+  ok('follower-cleaner: разблок со второй попытки — ок', (await fc.removeOne(fcApi, '9', { sleepFn: noSleep })) === 'ok');
+  const failApi = { ...fcApi, broadcaster: { helix: { ...fcApi.broadcaster.helix, put: async () => ({ error: 'стример не залогинен' }) } } };
+  const q = await fc.runQueue(failApi, [bot1, real], fc._setState({ phase: 'ready', followers: [bot1, real] }), { sleepFn: noSleep });
+  ok('follower-cleaner: блок не прошёл — ошибка, не считается удалённым', q.done === 0 && q.failed === 2 && /не залогинен/.test(q.lastError));
+  store.stuck = [{ id: '9', login: 'x' }, { id: '10', login: 'y' }];
+  delFails = 1;
+  const us = await fc.unblockStuck(fcApi, { sleepFn: noSleep });
+  ok('follower-cleaner: «разблокировать застрявших» — кто не вышел, остаётся в списке', us.fixed === 1 && us.left === 1 && store.stuck.length === 1);
+  const csv = await H.export({ query: { k: K } }, fcApi);
+  ok('follower-cleaner: выгрузка удалённых — CSV с заголовком', csv.text.startsWith('ник;id;') && csv.text.includes('bot0001;1;'));
+
+  // загрузка: пагинация фолловеров, данные аккаунтов пачкой, защищённые списки; ошибка сабов — предупреждение
+  const gets = [];
+  const loadApi = { log: () => {}, broadcaster: { helix: { get: async (p, q) => {
+    gets.push(p);
+    if (p === '/users' && !q.id) return { data: [{ id: '100', login: 'krolik_nya' }] };
+    if (p === '/channels/followers') {
+      return q.after ? { data: [{ user_id: '2', user_login: 'b', user_name: 'b', followed_at: D('10T00:00:00') }], total: 2 }
+        : { data: [{ user_id: '1', user_login: 'a', user_name: 'a', followed_at: D('09T00:00:00') }], total: 2, pagination: { cursor: 'c1' } };
+    }
+    if (p === '/users') return { data: q.id.filter((x) => x === '1').map((id) => ({ id, created_at: D('08T00:00:00'), profile_image_url: 'https://x/user-default-pictures/a.png', description: '' })) };
+    if (p === '/subscriptions') { const e = new Error('Missing scope: channel:read:subscriptions'); e.status = 401; throw e; }
+    if (p === '/moderation/moderators') return { data: [{ user_id: '2' }] };
+    return { data: [] };
+  } } } };
+  const ld = await fc.loadAll(loadApi, fc._setState({}));
+  ok('follower-cleaner: загрузка — все страницы, данные аккаунтов, модеры защищены, нет прав на сабов — предупреждение «перезайди»',
+    ld.phase === 'ready' && ld.followers.length === 2 && ld.followers[0].created_at === D('08T00:00:00') && ld.followers[1].gone === true
+    && ld.mods.has('2') && /сабы: .*перезайди/.test(ld.warnings.join()) && gets.filter((p) => p === '/channels/followers').length === 2);
+  const noLogin = await fc.loadAll({ log: () => {}, broadcaster: { helix: { get: async () => ({ error: 'стример не залогинен' }) } } }, fc._setState({}));
+  ok('follower-cleaner: стример не вошёл — понятная ошибка', noLogin.phase === 'error' && /не залогинен/.test(noLogin.error));
+
+  const pageHtml = (await fcDef.pages['']()).html;
+  ok('follower-cleaner: страница — ключ вшит, подтверждение числом, имена вставляются как текст, без ярко-синего',
+    pageHtml.includes(`const K = "${K}"`) && pageHtml.includes("prompt('Удалить '") && pageHtml.includes('td.textContent = c')
+    && !pageHtml.includes('innerHTML') && !/#(00f|0000ff|1e90ff|0080ff|007bff)\b/i.test(pageHtml));
+  await fcDef.stop();
+  ok('follower-cleaner: выключение модуля сбрасывает состояние', fc._getState().phase === 'idle' && fc._getState().followers.length === 0);
+}
+
 // ---------- 📰 «Что нового»: CHANGELOG.md → /api/changelog → окно в панели ----------
 {
   // форматирование пунктов окна: функция из app.js целиком, на настоящем esc() панели

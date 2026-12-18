@@ -56,7 +56,7 @@
  *    // снять VIP Twitch разрешает только токеном стримера:
  *    await api.broadcaster.helix.del('/channels/vips', {broadcaster_id: id, user_id: uid})
  *
- * 🔹 api.broadcaster.helix.get/post/del(...)
+ * 🔹 api.broadcaster.helix.get/post/put/del(...)
  *    Те же методы, но с токеном СТРИМЕРА («Вход как стример» в панели —
  *    нужен для наград канала и всего, что Twitch разрешает только владельцу).
  *    Если стример не залогинен — методы возвращают { error: 'стример не залогинен' }.
