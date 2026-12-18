@@ -3835,6 +3835,10 @@ async function loadWheel() {
   $('#wh-mode').value = w.mode ?? 'reward';
   $('#wh-reward').value = w.rewardName ?? 'колесо';
   $('#wh-cooldown').value = Math.round((w.cooldown ?? 60) / 60);
+  $('#wh-chat-on').checked = w.chat?.enabled !== false;
+  $('#wh-chat-from').value = w.chat?.from === 'streamer' ? 'streamer' : 'bot';
+  $('#wh-chat-template').value = w.chat?.template ?? '';
+  $('#wh-chat-after').checked = Boolean(w.chat?.afterSpin);
   whItems = Array.isArray(w.items) ? w.items.map((x) => ({ ...x })) : [];
   $('#wh-duration').value = whOverlay.duration ?? 8;
   $('#wh-template').value = whOverlay.winnerTemplate ?? '🏆 {user} → {label}';
@@ -4432,6 +4436,12 @@ $('#wh-save').addEventListener('click', async () => {
         mode: $('#wh-mode').value,
         rewardName: $('#wh-reward').value.trim(),
         cooldown: Math.round((Number($('#wh-cooldown').value) || 0) * 60),
+        chat: {
+          enabled: $('#wh-chat-on').checked,
+          from: $('#wh-chat-from').value,
+          template: $('#wh-chat-template').value.trim(),
+          afterSpin: $('#wh-chat-after').checked,
+        },
         items: whItems.filter((x) => x.label && x.weight > 0),
         overlay: {
           ...whOverlay,

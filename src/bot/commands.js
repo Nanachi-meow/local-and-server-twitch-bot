@@ -23,6 +23,21 @@ export {
 
 export const LEVELS = { everyone: 0, sub: 1, vip: 2, mod: 3, broadcaster: 4 };
 
+/** Сколько крутится колесо на оверлее (overlay.html: DUR 5200 мс) + запас — «после остановки». */
+export const WHEEL_SPIN_MS = 5600;
+
+/**
+ * Текст результата рулетки в чат. chat — settings.wheel.chat; mode — 'reward' | 'command'.
+ * Пустой шаблон — прежние тексты (награда: «@ник, 🎡 приз», команда: «🎡 Ник крутил(а) колесо → приз»).
+ * Переменные: {user} — имя, {login} — логин, {label} — что выпало. → строка | null (сообщение выключено).
+ */
+export function wheelResultText(chat, mode, { user = '', login = '', label = '' } = {}) {
+  if (chat?.enabled === false) return null;
+  const tpl = String(chat?.template ?? '').trim();
+  if (!tpl) return mode === 'reward' ? `@${login}, 🎡 ${label}` : `🎡 ${user} крутил(а) колесо → ${label}`;
+  return tpl.replaceAll('{user}', user).replaceAll('{login}', login).replaceAll('{label}', label).slice(0, 480);
+}
+
 export const RESERVED = new Set([
   'commands', 'help', 'so', 'pin', 'unpin', 'announce', 'uptime', 'game', 'title',
   'followage', 'addcmd', 'editcmd', 'delcmd', 'bot',
@@ -834,6 +849,11 @@ export class CommandEngine {
 
   // ---------------- кручение колеса (общая логика для команды и награды) ----------------
 
+  /** Текст результата рулетки в чат (шаблон из настроек или прежний текст). null — писать не надо. */
+  wheelResultText(mode, vars) {
+    return wheelResultText(this.settings?.wheel?.chat, mode, vars);
+  }
+
   /** Выбрать сектор по весам. Возвращает { picked, index, sectors } или null. */
   pickWheel() {
     const cfg = this.settings?.wheel ?? {};
@@ -1073,7 +1093,15 @@ export class CommandEngine {
             index: spin.index,
             sectors: spin.sectors,
           });
-          await engine.say(session, `🎡 ${who} крутил(а) колесо → ${spin.picked.label}`);
+          const text = engine.wheelResultText('command', { user: who, login: session.login, label: spin.picked.label });
+          if (text) {
+            const send = () => (typeof engine.wheelSay === 'function'
+              ? engine.wheelSay(session.broadcasterId, text)
+              : engine.say(session, text));
+            // «после остановки колеса»: не спойлерим результат, пока колесо крутится на оверлее
+            if (engine.settings?.wheel?.chat?.afterSpin) setTimeout(() => { Promise.resolve(send()).catch(() => {}); }, WHEEL_SPIN_MS);
+            else await send();
+          }
         },
       },
 
@@ -1727,6 +1755,8 @@ export function loadSettings() {
       mode: 'reward', // 'reward' (наградой канала — главное) | 'command' (!колесо) | 'off'
       rewardName: 'колесо', // название награды-запуска
       cooldown: 60, // сек между вращениями одного юзера
+      // сообщение в чат с результатом: от бота или от стримера, свой текст, можно после остановки колеса
+      chat: { enabled: true, from: 'bot', template: '', afterSpin: false },
       items: [
         { label: '💥 мимо', weight: 50 },
         { label: '🎊 приз', weight: 25 },

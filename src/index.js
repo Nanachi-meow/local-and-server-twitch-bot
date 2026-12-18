@@ -4,7 +4,7 @@ import { AuthManager, SCOPES } from './twitch/auth.js';
 import { BroadcasterAuth } from './twitch/broadcaster-auth.js';
 import { Helix, HelixError, sanitizeChatColor } from './twitch/helix.js';
 import { EventSocket } from './twitch/eventsub.js';
-import { CommandEngine, isAccessRole, DEFAULT_OFF_BUILTINS, loadSettings, mergeTts, mergeEventList } from './bot/commands.js';
+import { CommandEngine, isAccessRole, DEFAULT_OFF_BUILTINS, loadSettings, mergeTts, mergeEventList, WHEEL_SPIN_MS } from './bot/commands.js';
 import { EventProcessor } from './bot/events.js';
 import { TimerRunner, normalizeTimer } from './bot/timers.js';
 import { ModuleManager, MODULE_TWITCH_EVENTS } from './bot/modules.js';
@@ -134,7 +134,9 @@ const modules = new ModuleManager({
   broadcasterHelix: helixBc,     // Helix-клиент с токеном стримера
 });
 commands.setModules(modules);
-broadcaster.extraScopes = () => modules.wantedBroadcasterScopes(); // вход стримера просит и то, что нужно модулям
+commands.wheelSay = (broadcasterId, text) => wheelSay(broadcasterId, text); // !колесо пишет результат от бота или стримера
+// вход стримера просит и то, что нужно модулям, и право писать в чат, если рулетка пишет от стримера
+broadcaster.extraScopes = () => [...modules.wantedBroadcasterScopes(), ...(settings.wheel?.chat?.from === 'streamer' ? ['user:write:chat'] : [])];
 // модуль заказал/отпустил событие Twitch (channel.moderate…) — пересобираем подписки, если бот запущен
 modules.onTwitchEventsChanged = async () => {
   if (!state.running) return;
@@ -429,9 +431,9 @@ async function onWheelRedemption(event) {
   const byName = String(event?.user_name ?? '') || login;
   const broadcasterId = String(event?.broadcaster_user_id ?? '');
   const sayToChat = async (text) => {
-    if (!broadcasterId || !auth.tokens?.userId) return;
+    if (!broadcasterId) return;
     try {
-      await helix.sendMessage({ broadcasterId, senderId: auth.tokens.userId, text: `@${login}, ${text}`.slice(0, 480) });
+      await wheelSay(broadcasterId, `@${login}, ${text}`);
     } catch { /* чат недоступен — главное колесо */ }
   };
 
@@ -459,7 +461,35 @@ async function onWheelRedemption(event) {
     index: spin.index,
     sectors: spin.sectors,
   });
-  await sayToChat(`🎡 ${spin.picked.label}`);
+  const text = commands.wheelResultText('reward', { user: who, login, label: spin.picked.label });
+  if (!text) return;
+  const send = () => wheelSay(broadcasterId, text).catch(() => { /* чат недоступен — главное колесо */ });
+  // «после остановки колеса»: результат в чате не обгоняет анимацию на оверлее
+  if (cfg.chat?.afterSpin) setTimeout(send, WHEEL_SPIN_MS);
+  else await send();
+}
+
+/**
+ * Сообщение рулетки в чат: от стримера (settings.wheel.chat.from = 'streamer', нужен «Вход как стример»
+ * с правом user:write:chat и только на его канале) или от бота. Не вышло от стримера — пишет бот.
+ */
+async function wheelSay(broadcasterId, text) {
+  const msg = String(text ?? '').slice(0, 480);
+  if (!broadcasterId || !msg) return;
+  if (settings.wheel?.chat?.from === 'streamer') {
+    if (!broadcaster.tokens) broadcaster.load?.();
+    const bcId = broadcaster.tokens?.userId;
+    if (bcId && String(bcId) === String(broadcasterId)) {
+      try {
+        await helixBc.sendMessage({ broadcasterId, senderId: bcId, text: msg });
+        return;
+      } catch (e) {
+        logSystem(`🎡 Рулетка: не вышло написать от стримера (${e.message}) — пишу от бота. Если не хватает прав — сделай повторный «Вход как стример»`, 'warn');
+      }
+    }
+  }
+  if (!auth.tokens?.userId) return;
+  await helix.sendMessage({ broadcasterId, senderId: auth.tokens.userId, text: msg });
 }
 
 /**
@@ -1119,6 +1149,14 @@ const app = {
       if (a.mode !== undefined) cur.mode = ['reward', 'command', 'off'].includes(a.mode) ? a.mode : 'reward';
       if (a.rewardName !== undefined) cur.rewardName = String(a.rewardName).trim().slice(0, 100);
       if (a.cooldown !== undefined) cur.cooldown = Math.max(0, Math.min(3600, Math.round(Number(a.cooldown) || 0)));
+      if (a.chat !== undefined && a.chat !== null && typeof a.chat === 'object') {
+        const c = a.chat;
+        const curC = cur.chat ??= {};
+        if (c.enabled !== undefined) curC.enabled = Boolean(c.enabled);
+        if (c.from !== undefined) curC.from = c.from === 'streamer' ? 'streamer' : 'bot';
+        if (c.template !== undefined) curC.template = String(c.template ?? '').replace(/[\r\n]+/g, ' ').trim().slice(0, 300);
+        if (c.afterSpin !== undefined) curC.afterSpin = Boolean(c.afterSpin);
+      }
       if (Array.isArray(a.items)) {
         cur.items = a.items
           .map((x) => ({

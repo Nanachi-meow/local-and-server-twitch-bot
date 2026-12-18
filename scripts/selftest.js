@@ -482,7 +482,39 @@ ok('доступ: после отката мод снова может', soModBa
   const idxG = fs.readFileSync(new URL('../src/index.js', import.meta.url), 'utf8');
   ok('проводка: события модулей подписываются токеном стримера, права модулей — во входе стримера, смена — пересборка подписок',
     idxG.includes('const modEvents = modules.wantedTwitchEvents()') && idxG.includes('condition: { broadcaster_user_id: own.id, moderator_user_id: bcId }')
-    && idxG.includes('broadcaster.extraScopes = () => modules.wantedBroadcasterScopes()') && idxG.includes('modules.onTwitchEventsChanged = async'));
+    && idxG.includes('broadcaster.extraScopes = () => [...modules.wantedBroadcasterScopes(),') && idxG.includes('modules.onTwitchEventsChanged = async'));
+}
+
+// ---------- 🎡 рулетка: сообщение в чат — от бота или стримера, свой текст, после остановки ----------
+{
+  const { wheelResultText, WHEEL_SPIN_MS, loadSettings: loadW } = await import('../src/bot/commands.js');
+  const v = { user: 'Krolik_nya', login: 'krolik_nya', label: 'Ничего' };
+  ok('рулетка: пустой шаблон — прежние тексты (награда «@ник, 🎡 приз», команда «🎡 Ник крутил(а) колесо → приз»)',
+    wheelResultText({}, 'reward', v) === '@krolik_nya, 🎡 Ничего' && wheelResultText(undefined, 'command', v) === '🎡 Krolik_nya крутил(а) колесо → Ничего');
+  ok('рулетка: свой шаблон с {user} {login} {label}; выключено — null',
+    wheelResultText({ template: '@{user} выбил: {label} ({login})' }, 'reward', v) === '@Krolik_nya выбил: Ничего (krolik_nya)'
+    && wheelResultText({ enabled: false, template: 'x' }, 'reward', v) === null);
+  ok('рулетка: «после остановки» ждёт дольше анимации колеса (5,2 с)', WHEEL_SPIN_MS > 5200 && WHEEL_SPIN_MS < 8000);
+  const wdef = loadW.toString();
+  ok('рулетка: по умолчанию — от бота, старый текст, сразу (поведение не меняется)',
+    wdef.includes("chat: { enabled: true, from: 'bot', template: '', afterSpin: false }"));
+  const idxW = fs.readFileSync(new URL('../src/index.js', import.meta.url), 'utf8');
+  const fnW = idxW.slice(idxW.indexOf('async function wheelSay('), idxW.indexOf('\n}\n', idxW.indexOf('async function wheelSay(')));
+  ok('рулетка: от стримера — токеном стримера и только на его канале, сбой — пишет бот и warn в лог',
+    fnW.includes("settings.wheel?.chat?.from === 'streamer'") && fnW.includes('String(bcId) === String(broadcasterId)')
+    && fnW.includes('helixBc.sendMessage({ broadcasterId, senderId: bcId, text: msg })') && fnW.includes("'warn'")
+    && fnW.trim().endsWith('await helix.sendMessage({ broadcasterId, senderId: auth.tokens.userId, text: msg });'));
+  ok('рулетка: от стримера — вход стримера просит user:write:chat; !колесо и награда идут через wheelSay',
+    idxW.includes("settings.wheel?.chat?.from === 'streamer' ? ['user:write:chat'] : []")
+    && idxW.includes('commands.wheelSay = (broadcasterId, text) => wheelSay(broadcasterId, text)')
+    && idxW.includes("commands.wheelResultText('reward'") && idxW.includes('if (cfg.chat?.afterSpin) setTimeout(send, WHEEL_SPIN_MS)'));
+  ok('рулетка: сохранение chat — от кого только bot/streamer, текст в одну строку ≤300',
+    idxW.includes("curC.from = c.from === 'streamer' ? 'streamer' : 'bot'") && idxW.includes(".replace(/[\\r\\n]+/g, ' ').trim().slice(0, 300)"));
+  const htmlW = fs.readFileSync(new URL('../src/public/index.html', import.meta.url), 'utf8');
+  const appW2 = fs.readFileSync(new URL('../src/public/app.js', import.meta.url), 'utf8');
+  ok('рулетка: в панели — галочка, «от кого», текст, «после остановки»; грузятся и сохраняются',
+    ['wh-chat-on', 'wh-chat-from', 'wh-chat-template', 'wh-chat-after'].every((id) => htmlW.includes(`id="${id}"`) && appW2.includes(`$('#${id}')`))
+    && appW2.includes("from: $('#wh-chat-from').value"));
 }
 
 // ---------- 🧹 модуль follower-cleaner: чистка фолловеров-ботов (блок+разблок) ----------

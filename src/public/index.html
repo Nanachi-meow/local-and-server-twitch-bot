@@ -812,6 +812,19 @@
             <label>название награды на Twitch <input type="text" id="wh-reward" maxlength="100" placeholder="колесо" /></label>
             <label>кулдаун на юзера, мин <input type="number" id="wh-cooldown" min="0" max="60" style="width:70px" /></label>
           </div>
+          <h3>💬 Сообщение в чат</h3>
+          <div class="evcard">
+            <label><input type="checkbox" id="wh-chat-on" /> писать результат в чат</label>
+            <label>от кого
+              <select id="wh-chat-from">
+                <option value="bot">от бота</option>
+                <option value="streamer">от стримера</option>
+              </select>
+            </label>
+            <label>текст <input type="text" id="wh-chat-template" class="wide" maxlength="300" placeholder="@{user} выбил: {label}" /></label>
+            <label><input type="checkbox" id="wh-chat-after" /> после остановки колеса (не спойлерить)</label>
+            <p class="hint">{user} — имя, {login} — логин, {label} — что выпало. Пустой текст — как раньше («@ник, 🎡 приз»). «От стримера» — нужен «Вход как стример»; после смены сделай повторный вход (право писать в чат). Не вышло от стримера — напишет бот.</p>
+          </div>
           <h3>Варианты</h3>
           <table class="cmds" id="wh-table">
             <thead><tr><th>Вариант</th><th>Вес / шанс</th><th>Цвет</th><th></th></tr></thead>
