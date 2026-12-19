@@ -37,7 +37,7 @@ function fmtDuration(ms) {
   const s = Math.floor(ms / 1000);
   const h = Math.floor(s / 3600);
   const m = Math.floor((s % 3600) / 60);
-  return h ? `${h}ч ${m}м` : `${m}м ${s % 60}с`;
+  return h ? `${h}ч ${m}м ${s % 60}с` : `${m}м ${s % 60}с`;
 }
 
 let toastTimer = null;
