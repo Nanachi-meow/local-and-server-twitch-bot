@@ -175,9 +175,12 @@ function handleHash() {
     banner.textContent = `❌ ${hash.slice(5)}`;
     banner.className = 'banner err';
   }
-  setTimeout(() => banner.classList.add('hidden'), 15000);
+  // закрывается сам через 8 сек, или кликом (✕ справа)
+  banner.title = 'нажми, чтобы закрыть';
+  setTimeout(() => banner.classList.add('hidden'), 8000);
   history.replaceState(null, '', location.pathname);
 }
+$('#banner')?.addEventListener('click', () => $('#banner').classList.add('hidden'));
 
 // ---------------- логи ----------------
 
