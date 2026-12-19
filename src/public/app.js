@@ -1170,19 +1170,19 @@ function ceRefreshChecks() {
     say(cmdPreviewText(d.response, vars));
   }
   const chance = Number(d.chance ?? 100);
+  // пояснения — в ⓘ у заголовка превью (не текстом в интерфейсе)
   box.querySelector('.ce-preview').innerHTML = `
     <div class="ce-pv-title">💬 в чате будет:</div>
+    <p class="hint">${d.needsTarget ? `без @ника бот ответит: «укажи ник: ${esc(shownTrigger)} @ник»<br>` : ''}можно и ответом (reply) на чужое сообщение: <code>${esc(shownTrigger)}</code> без @ника — цель {target} = автор того сообщения<br>образцы {uptime}, {game}, {random} и т.п. — примерные значения</p>
     <div class="ce-pv"><b>${esc(vars.user)}:</b> ${esc(shownTrigger)} @кто-то</div>
     ${lines.join('')}
-    ${d.needsTarget ? `<div class="hint">без @ника бот ответит: «укажи ник: ${esc(shownTrigger)} @ник»</div>` : ''}
-    <div class="hint">💬 можно и ответом (reply) на чужое сообщение: <code>${esc(shownTrigger)}</code> без @ника — цель {target} = автор того сообщения</div>
-    ${chance < 100 ? `<div class="hint">отвечает с шансом ${esc(chance)}%</div>` : ''}
-    <div class="hint">образцы: {uptime}, {game}, {random} и т.п. — примерные значения</div>`;
+    ${chance < 100 ? `<div class="hint">отвечает с шансом ${esc(chance)}%</div>` : ''}`;
+  // ошибки показываем только после попытки сохранить — свежая пустая команда не орёт красным
   box.querySelector('.ce-msgs').innerHTML = [
-    ...v.errors.map((m) => `<div class="ce-msg err">⛔ ${esc(m)}</div>`),
+    ...(ceState.triedSave ? v.errors.map((m) => `<div class="ce-msg err">⛔ ${esc(m)}</div>`) : []),
     ...v.warnings.map((m) => `<div class="ce-msg warn">⚠ ${esc(m)}</div>`),
   ].join('');
-  box.querySelector('.ce-save').disabled = v.errors.length > 0;
+  box.querySelector('.ce-save').disabled = Boolean(ceState.triedSave) && v.errors.length > 0;
 }
 
 function ceTouched() {
@@ -1314,7 +1314,12 @@ $('#ce-editor').addEventListener('click', async (e) => {
 async function ceSave() {
   const d = ceCollect();
   const v = cmdValidate(d, ceCtx());
-  if (v.errors.length) { toast(v.errors[0], true); return; }
+  if (v.errors.length) {
+    ceState.triedSave = true; // с этого момента ошибки видны и обновляются вживую
+    ceRefreshChecks();
+    toast(v.errors[0], true);
+    return;
+  }
   const body = {
     ...d,
     name: d.name,
