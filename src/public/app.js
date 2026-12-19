@@ -7694,6 +7694,8 @@ const HINT_OF = new WeakMap(); // значок ⓘ → его абзац
 
 function hintSkip(p) {
   if (p.id || p.classList.contains('keep') || !p.textContent.trim()) return true;
+  // «Благодарности» и контакты — это содержимое, а не пояснения: остаются текстом
+  if (p.closest('#sub-settings-credits')) return true;
   const d = p.closest('details');
   return Boolean(d && /📖/.test(d.querySelector(':scope > summary')?.textContent || ''));
 }
