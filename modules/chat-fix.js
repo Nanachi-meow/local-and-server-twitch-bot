@@ -3,17 +3,19 @@
 /**
  * chat-fix — сам следит за чатом и помогает с двумя вещами (каждая включается отдельно):
  *
- *   ⌨ Раскладка: написали «ghbdtn rfr ltkf» → бот: «@ник: привет как дела».
+ *   ⌨ Раскладка: написали «ghbdtn rfr ltkf» → бот ответом на сообщение: «привет как дела».
  *     Работает и в обратную сторону («руддщ» → «hello»). Бот исправляет, только когда
  *     уверен: слово после перевода раскладки должно быть в списке частых слов или
  *     выглядеть как явный набор не в той раскладке (нет гласных, «;», «[» посреди слова).
  *     Смайлы (Twitch-эмоуты), упоминания и ссылки не трогаются.
  *
- *   🌐 Перевод: сообщение на другом языке (по умолчанию английском) → бот:
- *     «@ник (en > ru): перевод». Языки задаются в настройках: «с каких» (коды через
+ *   🌐 Перевод: сообщение на другом языке → бот ответом на сообщение:
+ *     «[de]→[ru]: перевод». Языки задаются в настройках: «с каких» (коды через
  *     запятую или * — с любого) и «на какой». Переводит Google Translate (бесплатный
  *     адрес без ключа) — текст сообщения уходит в Google. Кириллические сообщения
  *     не переводятся (на них запрос не тратится).
+ *
+ *   !tr en доброе утро — перевод по запросу на указанный язык (без кода: кириллица → en).
  *
  * Свои сообщения бота, команды (начинаются с «!») и ники из списка «игнор» пропускаются.
  * Общий лимит ответов в минуту на канал — чтобы бот не заспамил чат.
@@ -144,6 +146,48 @@ export function parseGoogle(body) {
 
 const norm = (t) => String(t ?? '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
 
+/** Запрос в Google Translate → { text, from } | null (ошибки — в лог модуля). */
+async function googleTranslate(api, text, to) {
+  const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${encodeURIComponent(to)}&dt=t&q=${encodeURIComponent(String(text).slice(0, 500))}`;
+  let r;
+  try { r = await api.fetch(url, { timeoutMs: 8000 }); } catch (e) {
+    api.log(`🌐 перевод не удался: ${e?.message ?? e}`, 'warn');
+    return null;
+  }
+  if (!r || r.status !== 200) {
+    api.log(`🌐 перевод не удался: HTTP ${r?.status ?? '?'}`, 'warn');
+    return null;
+  }
+  return parseGoogle(r.body);
+}
+
+/**
+ * Старые значения по умолчанию (до ответов веткой): настройки модуля сохраняются целиком,
+ * поэтому у тех, кто включал модуль раньше, лежат прежние дефолты. Их читаем как новые;
+ * изменённые руками значения не трогаем.
+ */
+const LEGACY_DEFAULTS = {
+  шаблонРаскладки: ['@{user}: {text}', '{text}'],
+  шаблонПеревода: ['@{user} ({from} > {to}): {text}', '[{from}]→[{to}]: {text}'],
+  переводС: ['en', '*'],
+};
+export function effectiveSettings(st) {
+  const out = { ...(st ?? {}) };
+  for (const [k, [oldV, newV]] of Object.entries(LEGACY_DEFAULTS)) if (out[k] === oldV) out[k] = newV;
+  return out;
+}
+
+/** «!tr en доброе утро» → { to: 'en', text }. Без кода языка: кириллица → en, иначе язык «на» из настроек. */
+export function parseTrArgs(args, fallbackTo = 'ru') {
+  const a = (Array.isArray(args) ? args : []).map(String);
+  if (a.length && LANG_RE.test(a[0]) && a.length > 1) return { to: a[0].toLowerCase(), text: a.slice(1).join(' ').trim() };
+  const text = a.join(' ').trim();
+  if (!text) return { to: null, text: '' };
+  const cyr = (text.match(/\p{Script=Cyrillic}/gu) ?? []).length;
+  const letters = (text.match(/\p{L}/gu) ?? []).length;
+  return { to: cyr * 2 >= letters ? 'en' : fallbackTo, text };
+}
+
 // ---------- модуль ----------
 const recent = new Map(); // канал → [время ответа, …] за последнюю минуту
 
@@ -164,23 +208,25 @@ let botId = null;
 
 export default {
   name: 'chat-fix',
-  description: '⌨ исправляет раскладку (ghbdtn → привет) и 🌐 переводит сообщения на другом языке — сам, без команд',
+  description: '⌨ исправляет раскладку (ghbdtn → привет), 🌐 сам переводит сообщения на другом языке, !tr en текст — перевод по запросу',
   enabled: false,
 
   settings: {
     раскладка: true,
     перевод: true,
-    переводС: 'en',
+    ответом: true,
+    переводС: '*',
     переводНа: 'ru',
     минБукв: 6,
     лимитВМинуту: 10,
     игнор: 'nightbot, streamelements, moobot, fossabot, wizebot',
-    шаблонРаскладки: '@{user}: {text}',
-    шаблонПеревода: '@{user} ({from} > {to}): {text}',
+    шаблонРаскладки: '{text}',
+    шаблонПеревода: '[{from}]→[{to}]: {text}',
   },
   settingsMeta: {
     раскладка: { label: '⌨ исправлять раскладку', type: 'bool' },
     перевод: { label: '🌐 переводить сообщения', type: 'bool' },
+    ответом: { label: '↩ отвечать веткой (reply) на сообщение', type: 'bool', hint: 'выключено — новым сообщением с @ником впереди' },
     переводС: { label: 'переводить с языков', hint: 'коды через запятую (en, de, uk…), * — с любого' },
     переводНа: { label: 'переводить на язык', hint: 'код языка: ru, en, uk…' },
     минБукв: { label: 'перевод: минимум букв в сообщении', type: 'number', hint: 'короткие «gg», «lol» не переводятся' },
@@ -188,6 +234,26 @@ export default {
     игнор: { label: 'не трогать ники', hint: 'через запятую (другие боты и т.п.)' },
     шаблонРаскладки: { label: 'ответ: раскладка', hint: '{user} — ник, {text} — исправленный текст' },
     шаблонПеревода: { label: 'ответ: перевод', hint: '{user}, {from}, {to}, {text}' },
+  },
+
+  commands: {
+    // !tr <язык> <текст> — перевод по запросу, ответом на сообщение
+    tr: Object.assign(async (session, args, api) => {
+      const st = effectiveSettings(api.settings);
+      const fallback = (parseLangs(st.переводНа) ?? ['ru'])[0];
+      const { to, text } = parseTrArgs(args, fallback);
+      const reply = session?.messageId ? { replyTo: session.messageId } : {};
+      if (!text) {
+        await api.say('как пользоваться: !tr en доброе утро (язык — код: en, de, ja, uk…)', reply);
+        return;
+      }
+      const tr = await googleTranslate(api, text, to);
+      if (!tr) { await api.say('не получилось перевести, попробуй ещё раз', reply); return; }
+      const from = (tr.from || '?').split('-')[0];
+      await api.say(fill(st.шаблонПеревода || '[{from}]→[{to}]: {text}', {
+        user: session?.displayName || session?.login || '', from, to, text: tr.text,
+      }).slice(0, 480), reply);
+    }, { cooldown: 3 }),
   },
 
   async start(api) {
@@ -199,7 +265,7 @@ export default {
 
   events: {
     'chat.message': async (m, api) => {
-      const st = api.settings ?? {};
+      const st = effectiveSettings(api.settings);
       const wantLayout = st.раскладка !== false;
       const wantTr = st.перевод !== false;
       if (!wantLayout && !wantTr) return;
@@ -220,6 +286,13 @@ export default {
       const user = String(m?.chatter_user_name || login);
       const channel = String(m?.broadcaster_user_login || api.channel || '');
       const limit = Math.max(1, Math.min(60, Number(st.лимитВМинуту) || 10));
+      // ответ веткой на сообщение (как у JeetBot); без reply — @ник впереди, если шаблон его не пишет сам
+      const asReply = st.ответом !== false && m?.message_id;
+      const send = (tpl, vars) => {
+        let text = fill(tpl, vars);
+        if (!asReply && !/\{user\}/.test(tpl)) text = `@${user} ${text}`;
+        return api.say(text.slice(0, 480), asReply ? { channel, replyTo: m.message_id } : { channel });
+      };
 
       const lay = detectLayout(plain);
       if (lay) {
@@ -228,7 +301,7 @@ export default {
         if (!wantLayout) return;
         const fixed = fixLayoutText(frags, lay.dir);
         if (fixed && norm(fixed) !== norm(full) && allowSend(channel, limit)) {
-          await api.say(fill(st.шаблонРаскладки || '@{user}: {text}', { user, text: fixed }).slice(0, 480), { channel });
+          await send(st.шаблонРаскладки || '{text}', { user, text: fixed });
         }
         return;
       }
@@ -245,24 +318,14 @@ export default {
       const allowed = parseLangs(st.переводС);
       // перевод — фоном: конвейер чата не ждёт сеть
       void (async () => {
-        const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${encodeURIComponent(to)}&dt=t&q=${encodeURIComponent(plain.slice(0, 500))}`;
-        let r;
-        try { r = await api.fetch(url, { timeoutMs: 8000 }); } catch (e) {
-          api.log(`🌐 перевод не удался: ${e?.message ?? e}`, 'warn');
-          return;
-        }
-        if (!r || r.status !== 200) {
-          api.log(`🌐 перевод не удался: HTTP ${r?.status ?? '?'}`, 'warn');
-          return;
-        }
-        const tr = parseGoogle(r.body);
+        const tr = await googleTranslate(api, plain, to);
         if (!tr) return;
         const from = tr.from.split('-')[0];
         if (!from || from === to.split('-')[0]) return;
         if (allowed && !allowed.some((a) => a.split('-')[0] === from)) return;
         if (norm(tr.text) === norm(plain)) return;
         if (!allowSend(channel, limit)) return;
-        await api.say(fill(st.шаблонПеревода || '@{user} ({from} > {to}): {text}', { user, from, to, text: tr.text }).slice(0, 480), { channel });
+        await send(st.шаблонПеревода || '[{from}]→[{to}]: {text}', { user, from, to, text: tr.text });
       })().catch((e) => api.log(`🌐 перевод: ${e?.message ?? e}`, 'warn'));
     },
   },

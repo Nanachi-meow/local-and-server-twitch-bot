@@ -542,10 +542,14 @@ export class ModuleManager {
       // ---------- чат ----------
       get channel() { return chLogin; },
       channels: () => (self.channels?.list() ?? []),
-      say: async (text, { channel } = {}) => {
+      say: async (text, { channel, replyTo } = {}) => {
         const ch = resolve(channel);
         if (!ch || !text) return;
-        await self.helix.sendMessage({ broadcasterId: ch.id, senderId: self.auth.tokens?.userId, text: clip(text) });
+        // replyTo — message_id сообщения чата: ответ уходит веткой (reply) на него
+        await self.helix.sendMessage({
+          broadcasterId: ch.id, senderId: self.auth.tokens?.userId, text: clip(text),
+          replyParentMessageId: replyTo ? String(replyTo) : null,
+        });
         self.logs.events.push({ kind: `модуль ${modName}`, channel: ch.login, text: clip(text).slice(0, 200) });
       },
       announce: async (text, { color = 'purple', channel } = {}) => {

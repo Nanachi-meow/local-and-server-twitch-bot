@@ -365,18 +365,21 @@ ok('доступ: после отката мод снова может', soModBa
   });
   const msg = (text, login = 'vasya', extra = {}) => ({
     broadcaster_user_login: 'krolik_nya', chatter_user_id: '7', chatter_user_login: login, chatter_user_name: login === 'vasya' ? 'Vasya' : login,
-    message: { text, fragments: [{ type: 'text', text }] }, ...extra,
+    message_id: 'msg-1', message: { text, fragments: [{ type: 'text', text }] }, ...extra,
   });
   const flush = () => new Promise((r) => setTimeout(r, 20));
   const hook = fix.events['chat.message'];
 
   await hook(msg('ghbdtn rfr ltkf'), apiC());
-  ok('chat-fix: раскладка — ответ «@ник: текст» в тот же канал, переводчик не зовётся',
-    said.at(-1)?.text === '@Vasya: привет как дела' && said.at(-1)?.opts.channel === 'krolik_nya' && fetched.length === 0);
+  ok('chat-fix: раскладка — ответ веткой на сообщение в тот же канал, переводчик не зовётся',
+    said.at(-1)?.text === 'привет как дела' && said.at(-1)?.opts.channel === 'krolik_nya' && said.at(-1)?.opts.replyTo === 'msg-1' && fetched.length === 0);
 
   await hook(msg('how is everyone doing'), apiC()); await flush();
-  ok('chat-fix: перевод — «@ник (en > ru): …», запрос на ru',
-    said.at(-1)?.text === '@Vasya (en > ru): как дела у всех' && /tl=ru/.test(fetched.at(-1)) && /sl=auto/.test(fetched.at(-1)));
+  ok('chat-fix: перевод — «[en]→[ru]: …» веткой на сообщение, запрос на ru',
+    said.at(-1)?.text === '[en]→[ru]: как дела у всех' && said.at(-1)?.opts.replyTo === 'msg-1' && /tl=ru/.test(fetched.at(-1)) && /sl=auto/.test(fetched.at(-1)));
+  await hook(msg('how is everyone doing'), apiC({ ответом: false })); await flush();
+  ok('chat-fix: «ответом» выключен — новое сообщение с @ником впереди, без reply',
+    said.at(-1)?.text === '@Vasya [en]→[ru]: как дела у всех' && !said.at(-1)?.opts.replyTo);
 
   let n = said.length; let f = fetched.length;
   await hook(msg('всем привет, как дела?'), apiC()); await flush();
@@ -394,10 +397,11 @@ ok('доступ: после отката мод снова может', soModBa
   ok('chat-fix: перевод выключен — в Google не ходим', said.length === n && fetched.length === f);
 
   gResp = { status: 200, body: '[[["как дела у всех","wie geht es allen",null]],null,"de"]' };
-  await hook(msg('wie geht es allen heute'), apiC()); await flush();
+  await hook(msg('wie geht es allen heute'), apiC({ переводС: 'en, uk' })); await flush();
   ok('chat-fix: язык не из списка «с каких» — молчим', said.length === n);
   await hook(msg('wie geht es allen heute'), apiC({ переводС: '*', переводНа: 'en' })); await flush();
-  ok('chat-fix: * — с любого, язык «на» настраивается', said.at(-1)?.text === '@Vasya (de > en): как дела у всех' && /tl=en/.test(fetched.at(-1)));
+  ok('chat-fix: * — с любого (по умолчанию), язык «на» настраивается', fix.settings.переводС === '*'
+    && said.at(-1)?.text === '[de]→[en]: как дела у всех' && /tl=en/.test(fetched.at(-1)));
 
   n = said.length;
   gResp = { status: 200, body: '[[["how is everyone doing","how is everyone doing",null]],null,"ru"]' };
@@ -416,6 +420,25 @@ ok('доступ: после отката мод снова может', soModBa
   n = said.length;
   await hook({ ...msg('Kappa'), message: { text: 'Kappa', fragments: [{ type: 'emote', text: 'Kappa' }] } }, apiC()); await flush();
   ok('chat-fix: сообщение из одних смайлов — мимо', said.length === n);
+
+  // старые дефолты (настройки сохраняются целиком) читаются как новые, свои — не трогаются
+  const eff = cf.effectiveSettings({ шаблонПеревода: '@{user} ({from} > {to}): {text}', шаблонРаскладки: '@{user}: {text}', переводС: 'en' });
+  const own = cf.effectiveSettings({ шаблонПеревода: 'мой {text}', переводС: 'de, en' });
+  ok('chat-fix: старые дефолты → новые (ответ веткой, [de]→[ru], с любого), свои значения как есть',
+    eff.шаблонПеревода === '[{from}]→[{to}]: {text}' && eff.шаблонРаскладки === '{text}' && eff.переводС === '*'
+    && own.шаблонПеревода === 'мой {text}' && own.переводС === 'de, en');
+
+  // !tr
+  ok('chat-fix: !tr разбирает язык и текст', JSON.stringify(cf.parseTrArgs(['en', 'доброе', 'утро'])) === '{"to":"en","text":"доброе утро"}'
+    && cf.parseTrArgs(['доброе', 'утро']).to === 'en' && cf.parseTrArgs(['good', 'morning'], 'ru').to === 'ru'
+    && cf.parseTrArgs([]).text === '' && cf.parseTrArgs(['en']).text === 'en');
+  gResp = { status: 200, body: '[[["Good morning","доброе утро",null]],null,"ru"]' };
+  await fix.commands.tr({ messageId: 'm-9', login: 'vasya', displayName: 'Vasya' }, ['en', 'доброе', 'утро'], apiC());
+  ok('chat-fix: !tr en доброе утро → «[ru]→[en]: Good morning» веткой на сообщение, запрос на en',
+    said.at(-1)?.text === '[ru]→[en]: Good morning' && said.at(-1)?.opts.replyTo === 'm-9' && /tl=en/.test(fetched.at(-1))
+    && fix.commands.tr.cooldown === 3);
+  await fix.commands.tr({ messageId: 'm-10', login: 'vasya' }, [], apiC());
+  ok('chat-fix: !tr без текста — подсказка, как пользоваться', /!tr en/.test(said.at(-1)?.text) && said.at(-1)?.opts.replyTo === 'm-10');
 }
 
 // ---------- 🛡 модуль mod-guard и доп. события Twitch для модулей ----------
