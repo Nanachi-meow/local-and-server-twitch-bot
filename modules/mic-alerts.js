@@ -142,13 +142,15 @@ const PAGE = `<!DOCTYPE html>
 </head>
 <body>
 <h1>🎙 Алерты в микрофон</h1>
-<div class="hint">Держи вкладку открытой. Звуки выбранных алертов играют в устройство ниже (например «CABLE Input» виртуального кабеля). Какие алерты — галочки модуля <b>mic-alerts</b> в панели → 🧩 Модули.</div>
+<div class="hint">Держи вкладку открытой. Звуки выбранных алертов играют в устройство ниже (например «CABLE Input» виртуального кабеля).</div>
 <div class="row">
   <button id="start">▶ Включить</button>
   <select id="dev" disabled><option>сначала нажми «Включить»</option></select>
   <button id="test" class="ghost" disabled>🔔 Тест</button>
 </div>
 <div id="status" class="hint">не запущено: браузер не даёт играть звук без клика по странице</div>
+<h2 style="font-size:16px;margin:18px 0 0">⚙ Что играть</h2>
+<div id="settings" data-module-settings="mic-alerts"></div>
 <div id="log"></div>
 <script>
 'use strict';
@@ -379,9 +381,12 @@ $('start').addEventListener('click', async function () {
   pump();
 });
 
+// галки поменяли здесь или в панели — сразу перечитать, что играть
+$('settings').addEventListener('module-settings', loadCfg);
 loadCfg();
 connect();
 </script>
+<script src="/module-settings.js"></script>
 </body>
 </html>`;
 

@@ -330,6 +330,15 @@ ok('доступ: после отката мод снова может', soModBa
     /\.rp-row label\.hint:has\(> input\[type='checkbox'\]\)[^{]*\{[^}]*flex-direction: row/.test(cssR));
 }
 
+// ---------- ⚙ настройки модуля на его странице (module-settings.js) ----------
+{
+  const srv = fs.readFileSync(new URL('../src/server.js', import.meta.url), 'utf8');
+  const mic = (await import('../modules/mic-alerts.js')).default;
+  ok('module-settings.js отдаётся как статика и подключён на странице mic-alerts',
+    srv.includes("'/module-settings.js'") && fs.existsSync(new URL('../src/public/module-settings.js', import.meta.url))
+    && mic.pages[''].includes('data-module-settings="mic-alerts"') && mic.pages[''].includes('/module-settings.js'));
+}
+
 // ---------- 🖥 трей: аккуратное выключение через /api/actions/shutdown ----------
 {
   const trayPs = fs.readFileSync(new URL('./tray.ps1', import.meta.url), 'utf8');

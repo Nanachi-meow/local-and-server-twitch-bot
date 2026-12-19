@@ -31,6 +31,7 @@ const STATIC = {
   '/goal-render.js': { file: 'goal-render.js', type: 'text/javascript; charset=utf-8' }, // 🎯 общий рендер виджета цели (страница /goal + редактор панели) // 🗣 отдельная страница «озвучка чата Silero» (только звук, своя аудиодорожка в OBS)
   '/sr-player.js': { file: 'sr-player.js', type: 'text/javascript; charset=utf-8' }, // надпись «сейчас играет» в оверлее
   '/editor-engine.js': { file: 'editor-engine.js', type: 'text/javascript; charset=utf-8' }, // движок редакторов раскладки (как у плеера музыки)
+  '/module-settings.js': { file: 'module-settings.js', type: 'text/javascript; charset=utf-8' }, // ⚙ настройки модуля на его странице (синхронно с панелью)
   '/da-render.js': { file: 'da-render.js', type: 'text/javascript; charset=utf-8' }, // 💰 общая логика алертов донатов (оверлей + панель + сервер)
 };
 

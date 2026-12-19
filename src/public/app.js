@@ -6980,6 +6980,22 @@ async function loadModules() {
   }).join('') || '<p class="hint keep">Модулей нет. Кинь .js-файл в папку modules/ (формат — в README) или правь example.js.</p>';
 }
 
+// синхронизация с настройками на страницах модулей (/m/<модуль>, module-settings.js):
+// пока вкладка модулей на экране — подтягиваем раз в 5 сек, если тут ничего не правят
+const modDirty = new Set();
+$('#modules-list').addEventListener('input', (e) => {
+  const item = e.target.closest('.rp-item[data-name]');
+  if (item && e.target.classList.contains('m-set')) modDirty.add(item.dataset.name);
+});
+function modulesSyncTick() {
+  const box = $('#modules-list');
+  if (document.hidden || !box || !box.offsetParent) return; // вкладка не видна
+  if (modDirty.size || box.contains(document.activeElement)) return; // не перетираем правку
+  loadModules().catch(() => {});
+}
+setInterval(modulesSyncTick, 5000);
+window.addEventListener('focus', modulesSyncTick);
+
 $('#modules-reload').addEventListener('click', async () => {
   try {
     await api('/api/actions/modulesreload', { method: 'POST', body: '{}' });
@@ -7031,6 +7047,7 @@ $('#modules-list').addEventListener('click', async (e) => {
   });
   try {
     await api('/api/modules', { method: 'PUT', body: JSON.stringify({ name: item.dataset.name, settings }) });
+    modDirty.delete(item.dataset.name);
     toast('Настройки модуля сохранены ✅');
     loadModules();
   } catch (err) { toast(err.message, true); }
