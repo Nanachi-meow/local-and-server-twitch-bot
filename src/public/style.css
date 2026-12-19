@@ -1110,7 +1110,7 @@ button.act.a-open { display: block; max-width: 100%; overflow: hidden; text-over
 .hint-tip {
   position: fixed; z-index: 10000; max-width: 380px; padding: 8px 11px; border-radius: 8px;
   background: #1b1724; border: 1px solid var(--accent); color: var(--text);
-  font-size: 12.5px; line-height: 1.45; box-shadow: 0 6px 24px rgba(0,0,0,.5); pointer-events: none;
+  font-size: 12.5px; line-height: 1.45; box-shadow: 0 6px 24px rgba(0,0,0,.5);
 }
 .hint-tip.hidden { display: none; }
 .hint-tip code { font-size: 12px; }

@@ -7696,6 +7696,8 @@ document.body.appendChild(hintTip);
 function hintSkip(p) {
   // .keep — пустые списки/ошибки/«ничего не нашлось»: это не подсказка, а состояние
   if (p.id || p.classList.contains('keep') || !p.textContent.trim()) return true;
+  // со ссылками/кнопками/полями — это не пояснение, а часть интерфейса: оставляем на виду
+  if (p.querySelector('a, button, input, select, textarea, label')) return true;
   const d = p.closest('details');
   return Boolean(d && /📖/.test(d.querySelector(':scope > summary')?.textContent || ''));
 }
@@ -7747,10 +7749,17 @@ function hintShow(icon) {
   hintTip.style.left = `${x}px`;
   hintTip.style.top = `${y}px`;
 }
-const hintHide = () => hintTip.classList.add('hidden');
+// прячем с задержкой: курсор успевает перейти со значка на всплывашку (там можно выделить текст)
+let hintHideTimer = null;
+const hintKeep = () => { clearTimeout(hintHideTimer); hintHideTimer = null; };
+const hintHide = () => { hintKeep(); hintTip.classList.add('hidden'); };
 document.addEventListener('mouseover', (e) => {
   const i = e.target.closest?.('.hint-i');
-  if (i) hintShow(i); else if (!e.target.closest?.('.hint-tip')) hintHide();
+  if (i) { hintKeep(); hintShow(i); return; }
+  if (e.target.closest?.('.hint-tip')) { hintKeep(); return; }
+  if (!hintTip.classList.contains('hidden') && !hintHideTimer) {
+    hintHideTimer = setTimeout(() => { hintHideTimer = null; hintTip.classList.add('hidden'); }, 250);
+  }
 });
 document.addEventListener('focusin', (e) => { if (e.target.classList?.contains('hint-i')) hintShow(e.target); });
 document.addEventListener('focusout', (e) => { if (e.target.classList?.contains('hint-i')) hintHide(); });
