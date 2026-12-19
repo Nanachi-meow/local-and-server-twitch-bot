@@ -144,14 +144,17 @@ const AVATAR_URL_CACHE = new Map();
 
 /** Логика /api/avatar без HTTP (для самотеста): по санитайзнутому логину даёт CDN-URL аватара или null.
  *  Хелик подменяется объектом с getUserByLogin — метод-подмена, сеть не трогаем. */
-export async function resolveAvatarUrl({ helix }, login) {
+export async function resolveAvatarUrl({ helix }, login, kind = 'avatar') {
   if (!login) return null;
-  const hit = AVATAR_URL_CACHE.get(login);
+  // kind=banner — офлайн-баннер канала (его же берёт оверлей-виджет шатаута как «баннер»)
+  const field = kind === 'banner' ? 'offline_image_url' : 'profile_image_url';
+  const key = `${field}:${login}`;
+  const hit = AVATAR_URL_CACHE.get(key);
   if (hit) return hit;
   const user = helix?.getUserByLogin ? await helix.getUserByLogin(login).catch(() => null) : null;
-  const raw = user?.profile_image_url;
+  const raw = user?.[field];
   const url = typeof raw === 'string' && raw.startsWith('https://') ? raw : null;
-  if (url) AVATAR_URL_CACHE.set(login, url);
+  if (url) AVATAR_URL_CACHE.set(key, url);
   return url;
 }
 
@@ -584,7 +587,8 @@ export function createHttpServer({ app }) {
     // панель скрывает битую <img> через onerror, наружу ошибку не палит ----------
     if (route === '/api/avatar' && req.method === 'GET') {
       const login = sanitizeAvatarLogin(u.searchParams.get('login'));
-      const url = login ? await resolveAvatarUrl(app, login) : null;
+      const kind = u.searchParams.get('kind') === 'banner' ? 'banner' : 'avatar';
+      const url = login ? await resolveAvatarUrl(app, login, kind) : null;
       if (url) send(res, 302, '', { Location: url, 'Cache-Control': 'public, max-age=86400' });
       else send(res, 404, '');
       return;

@@ -464,7 +464,7 @@ export class EventProcessor {
     const login = String(m?.chatter_user_login || '').toLowerCase();
     if (!login || login === this.auth.tokens?.login) return;
     const entry = cfg.users.find((u) => String(u?.login || '').toLowerCase() === login);
-    if (!entry) return;
+    if (!entry || entry.off) return; // выключенный в списке — молчим
     await this.autoShoutoutFor(bId, entry);
   }
 
@@ -503,7 +503,7 @@ export class EventProcessor {
     }
 
     // 2) строка с кастомным текстом
-    const template = (String(entry?.text || '').trim()) || cfg.defaultTemplate
+    const template = (entry?.textOff ? '' : String(entry?.text || '').trim()) || cfg.defaultTemplate
       || 'Стример {target} у нас в чате! Поддержим: twitch.tv/{target_login} ❤️';
     const text = renderTemplate(template, {
       channel,

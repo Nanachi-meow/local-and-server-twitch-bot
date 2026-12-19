@@ -1799,22 +1799,72 @@ function renderAso() {
   $('#aso-default').value = a.defaultTemplate ?? '';
   asoLoad(window.__settings?.shoutoutOverlay);
   const body = $('#aso-body');
-  const users = a.users ?? [];
-  if (!users.length) {
-    body.innerHTML = '<tr><td colspan="3" class="hint">Список пуст — добавь стримеров ниже</td></tr>';
+  const all = a.users ?? [];
+  const onCount = all.filter((u) => !u.off).length;
+  $('#aso-count').textContent = all.length ? `· ${all.length} в списке, включено ${onCount}` : '';
+  const q = String($('#aso-search')?.value || '').trim().toLowerCase();
+  const users = q ? all.filter((u) => u.login.includes(q.replace(/^@/, '')) || String(u.text || '').toLowerCase().includes(q)) : all;
+  if (!all.length) {
+    body.innerHTML = '<tr><td colspan="4" class="hint">Список пуст — добавь стримеров ниже</td></tr>';
     return;
   }
+  if (!users.length) {
+    body.innerHTML = '<tr><td colspan="4" class="hint">Никого не нашлось</td></tr>';
+    return;
+  }
+  const def = String(a.defaultTemplate || '').trim();
   renderRows(body, users, (u) => `
-    <tr data-login="${esc(u.login)}">
-      <td class="cellname"><b>@${esc(u.login)}</b></td>
-      <td class="cellresp"><input class="aso-text" value="${esc(u.text || '')}" maxlength="400" /></td>
-      <td>
+    <tr data-login="${esc(u.login)}" class="${u.off ? 'aso-off' : ''}">
+      <td class="cellname"><div class="aso-who">
+        <img class="aso-ava" alt="" loading="lazy" src="/api/avatar?login=${encodeURIComponent(u.login)}" />
+        <a href="https://twitch.tv/${encodeURIComponent(u.login)}" target="_blank" rel="noopener"><b>@${esc(u.login)}</b></a>
+      </div></td>
+      <td><label class="aso-switch" title="${u.off ? 'выключен — автошатаута не будет' : 'включён'}"><input type="checkbox" class="aso-on" ${u.off ? '' : 'checked'} /><span></span></label></td>
+      <td class="cellresp"><div class="aso-textcell">
+        <label title="выключи — пойдёт текст по умолчанию, свой текст сохранится"><input type="checkbox" class="aso-textuse" ${u.textOff ? '' : 'checked'} /> свой</label>
+        <input class="aso-text ${u.textOff ? 'aso-text-off' : ''}" value="${esc(u.text || '')}" maxlength="400" placeholder="${esc(def ? 'по умолчанию: ' + def : 'текст по умолчанию')}" />
+      </div></td>
+      <td class="aso-actions">
         <button class="act aso-test" title="проверить прямо сейчас">Тест</button>
-        <button class="act aso-save-row" title="сохранить текст">💾</button>
-        <button class="act ghost aso-del" title="убрать из списка">🗑</button>
+        <button class="act aso-save-row" title="сохранить текст (или Enter в поле)">💾</button>
+        <button class="act ghost aso-del" title="убрать из списка насовсем">🗑</button>
       </td>
     </tr>`);
 }
+
+// битая аватарка (юзер не найден / бот не залогинен) — просто пустой кружок
+$('#aso-body').addEventListener('error', (e) => {
+  if (e.target?.classList?.contains('aso-ava')) e.target.style.visibility = 'hidden';
+}, true);
+
+// поиск по списку — только перерисовка, без сохранения
+$('#aso-search')?.addEventListener('input', () => renderAso());
+
+// тумблер «вкл» и галка «свой текст» сохраняются сразу
+$('#aso-body').addEventListener('change', async (e) => {
+  const row = e.target.closest('tr[data-login]');
+  if (!row) return;
+  const login = row.dataset.login;
+  let patch = null;
+  if (e.target.classList.contains('aso-on')) patch = { off: !e.target.checked };
+  else if (e.target.classList.contains('aso-textuse')) patch = { textOff: !e.target.checked };
+  if (!patch) return;
+  // напечатанный, но не сохранённый текст в этой строке не теряем
+  const text = row.querySelector('.aso-text')?.value;
+  const users = currentAsoUsers().map((u) => (u.login === login ? { ...u, ...patch, ...(text !== undefined ? { text } : {}) } : u));
+  try {
+    await putSettings({ autoShoutouts: { users } });
+    if ('off' in patch) toast(patch.off ? `@${login} выключен — автошатаута не будет` : `@${login} снова включён ✅`);
+    else toast(patch.textOff ? `@${login}: пойдёт текст по умолчанию` : `@${login}: снова свой текст ✅`);
+  } catch (err) { toast(err.message, true); renderAso(); }
+});
+
+// Enter в поле текста = 💾
+$('#aso-body').addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter' || !e.target.classList.contains('aso-text')) return;
+  e.preventDefault();
+  e.target.closest('tr')?.querySelector('.aso-save-row')?.click();
+});
 
 function currentAsoUsers() {
   return (window.__settings?.autoShoutouts?.users ?? []).map((u) => ({ ...u }));
@@ -6313,8 +6363,38 @@ function asoNorm(raw) {
 
 function asoK() { const s = $('#aso-stage'); return s ? s.clientWidth / 1920 : 0.25; }
 
+// превью раскладки — на тебе самой: твой ник, аватарка и баннер с твоего канала (для наглядности)
+function asoPreviewLogin() {
+  const st = window.__state;
+  return String(st?.broadcaster?.login || st?.config?.channels?.[0] || '').toLowerCase().replace(/^@/, '');
+}
 function asoText() {
-  return window.__settings?.autoShoutouts?.defaultTemplate || 'Стример {target} у нас в чате! Поддержим: twitch.tv/{target_login} ❤️';
+  const tpl = window.__settings?.autoShoutouts?.defaultTemplate || 'Стример {target} у нас в чате! Поддержим: twitch.tv/{target_login} ❤️';
+  const login = asoPreviewLogin();
+  if (!login) return tpl;
+  return tpl.replaceAll('{target}', login).replaceAll('{target_login}', login)
+    .replaceAll('{user}', login).replaceAll('{channel}', login);
+}
+// картинка с канала в мок объекта; нет логина/картинки — остаётся смайлик-заглушка
+function asoChannelPic(div, kind, fallback, api, o) {
+  const login = asoPreviewLogin();
+  const showFallback = () => {
+    div.style.backgroundImage = '';
+    div.innerHTML = fallback;
+    div.style.alignItems = 'center';
+    div.style.justifyContent = 'center';
+    div.style.fontSize = `${Math.min(o.w, o.h) * api.k() * 0.5}px`;
+  };
+  if (!login) { showFallback(); return; }
+  const url = `/api/avatar?login=${encodeURIComponent(login)}${kind === 'banner' ? '&kind=banner' : ''}`;
+  div.innerHTML = '';
+  div.style.backgroundImage = `url("${url}")`;
+  div.style.backgroundSize = 'cover';
+  div.style.backgroundPosition = 'center';
+  // проверка, что картинка вообще есть (баннера у канала может не быть)
+  const probe = new Image();
+  probe.onerror = () => { if (div.isConnected) showFallback(); };
+  probe.src = url;
 }
 
 // фокус-гарды полей: общий хелпер eeBindNum живёт рядом с deferEditorInternalPaste
@@ -6336,11 +6416,8 @@ const asoEngine = EditorEngine.create({
     avatar: {
       label: '👤 аватар',
       render: (o, div, api) => asoMockBase(o, div, api, () => {
-        div.style.background = 'rgba(139, 92, 246, .25)';
-        div.innerHTML = '🧑';
-        div.style.alignItems = 'center';
-        div.style.justifyContent = 'center';
-        div.style.fontSize = `${Math.min(o.w, o.h) * api.k() * 0.5}px`;
+        div.style.backgroundColor = 'rgba(139, 92, 246, .25)';
+        asoChannelPic(div, 'avatar', '🧑', api, o);
       }),
       resize: (o, s, dx) => { // аватар — всегда квадрат (h = w), как в самописном aso
         o.w = Math.round(Math.max(20, Math.min(2500, s.w + dx)));
@@ -6353,11 +6430,8 @@ const asoEngine = EditorEngine.create({
     banner: {
       label: '🏞 баннер',
       render: (o, div, api) => asoMockBase(o, div, api, () => {
-        div.style.background = 'rgba(139, 92, 246, .18)';
-        div.innerHTML = '🏞';
-        div.style.alignItems = 'center';
-        div.style.justifyContent = 'center';
-        div.style.fontSize = `${Math.min(o.w, o.h) * api.k() * 0.5}px`;
+        div.style.backgroundColor = 'rgba(139, 92, 246, .18)';
+        asoChannelPic(div, 'banner', '🏞', api, o);
       }),
       props: (o) => asoPropsPlain(o),
       bind: (o, api) => asoCommonBind(o, api),

@@ -557,9 +557,13 @@
         </div>
       </div>
       <div class="card">
-        <h2>👥 Список стримеров</h2>
-        <table class="cmds">
-          <thead><tr><th>Ник</th><th>Свой текст (пусто = текст по умолчанию)</th><th></th></tr></thead>
+        <h2>👥 Список стримеров <span class="hint" id="aso-count"></span></h2>
+        <div class="row aso-tools">
+          <input id="aso-search" placeholder="🔍 найти по нику или тексту" maxlength="60" />
+          <span class="hint">тумблер — человек вкл/выкл (без удаления) · галка «свой» — его текст или текст по умолчанию</span>
+        </div>
+        <table class="cmds aso-table">
+          <thead><tr><th>Ник</th><th>Вкл</th><th>Свой текст (пусто или без галки = текст по умолчанию)</th><th></th></tr></thead>
           <tbody id="aso-body"></tbody>
         </table>
         <h3>Добавить</h3>

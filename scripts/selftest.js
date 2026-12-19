@@ -1550,6 +1550,27 @@ ok('шатаут-оверлей: аватар передаётся (гиф ил�
 ok('шатаут-оверлей: баннер канала передаётся', soOv.some((s) => s.includes('"banner"')));
 overlaySo.clients.clear();
 
+// автошатауты: человек выключен тумблером / «свой текст» выключен
+{
+  const sentOff = []; const soOffCalls = [];
+  const helixOff = { ...fakeHelixSo, sendMessage: async (b) => { sentOff.push(b); return { message_id: 'm' }; }, shoutout: async (q) => { soOffCalls.push(q); return {}; } };
+  const offSettings = {
+    events: {},
+    autoShoutouts: {
+      enabled: true, cooldownMinutes: 240, defaultTemplate: 'дефолт {target_login}',
+      users: [
+        { login: 'sleepy', text: 'свой для sleepy', off: true },
+        { login: 'plain', text: 'свой для plain', textOff: true },
+      ],
+    },
+  };
+  const pOff = new EventProcessor({ helix: helixOff, auth: fakeAuth, logs, settings: offSettings, state: { counters: {} }, channels: registry });
+  await pOff.onChatMessage({ broadcaster_user_id: '200', chatter_user_id: '56', chatter_user_login: 'sleepy', chatter_user_name: 'Sleepy', message: { text: 'привет' }, badges: [] });
+  ok('автошатаут: выключенный тумблером человек не триггерит ни карточку, ни текст', sentOff.length === 0 && soOffCalls.length === 0);
+  await pOff.onChatMessage({ broadcaster_user_id: '200', chatter_user_id: '57', chatter_user_login: 'plain', chatter_user_name: 'Plain', message: { text: 'привет' }, badges: [] });
+  ok('автошатаут: «свой текст» выключен → идёт текст по умолчанию', sentOff.at(-1)?.text === 'дефолт plain');
+}
+
 // ---------- «Слово дня»: выбирается само — самое частое слово чата ----------
 const wodSettings = {
   events: {},
@@ -2456,6 +2477,7 @@ ok('event list: mergeEventList частичный патч держит size, м
   const st = { autoShoutouts: { defaultTemplate: 'дефолт {target}', users: [{ login: 'vasya', text: 'личный {target}' }, { login: 'petya', text: '' }] } };
   ok('!so: личный текст из списка автошатаутов, иначе дефолт автошатаутов, иначе заводской',
     soTemplateFor(st, '@Vasya') === 'личный {target}' && soTemplateFor(st, 'petya') === 'дефолт {target}'
+    && soTemplateFor({ autoShoutouts: { defaultTemplate: 'дефолт {target}', users: [{ login: 'vasya', text: 'личный', textOff: true }] } }, 'vasya') === 'дефолт {target}'
     && soTemplateFor(st, 'kto') === 'дефолт {target}' && soTemplateFor({}, 'x') === ASO_DEFAULT_TEMPLATE);
   ok('!so: миграция — изменённый шаблон !so переезжает в пустой/заводской дефолт автошатаутов, свой дефолт не перетирается',
     soMigratedTemplate({ so: { template: 'мой !so' } }) === 'мой !so'
@@ -4235,6 +4257,11 @@ ok('obs: ошибка переключения подсказывает дост
   const nf3 = await resolveAvatarUrl({ helix: avHelixNull }, 'avghostnobody'); // провал НЕ кешируется — хелик зовётся снова
   ok('аватар: юзер не найден / хелик недоступен → null (роут отдаёт тихий 404), провал в кеше не оседает',
     nf1 === null && nf2 === null && nf3 === null && avNullCalls === 2); // второй заход в хелик = провал не закеширован
+  const BN_CDN = 'https://static-cdn.jtvnw.net/jtv_user_pictures/mock-channel_offline_image.png';
+  const bnHelix = { async getUserByLogin(l) { return { login: l, profile_image_url: AV_CDN, offline_image_url: BN_CDN }; } };
+  const bn = await resolveAvatarUrl({ helix: bnHelix }, 'bnmocktester', 'banner');
+  const av = await resolveAvatarUrl({ helix: bnHelix }, 'bnmocktester');
+  ok('аватар: kind=banner отдаёт офлайн-баннер канала, кеш баннера и аватара не путается', bn === BN_CDN && av === AV_CDN);
 
   // ---------- DNS-rebinding: разрешённые Host, чужие — 403 (№12) ----------
   ok('host: localhost / 127.0.0.1 / [::1] с любым портом — легальны',
@@ -5550,6 +5577,10 @@ ok('obs: ошибка переключения подсказывает дост
   const asoDupe = normalizeAutoShoutoutUsers([{ login: '@Alpha', text: ' a ' }, { login: 'alpha' }, { login: '', text: 'x' }]);
   ok('автошатауты: @/регистр/пустые логины/дубли чистятся как раньше',
     asoDupe.length === 1 && asoDupe[0].login === 'alpha' && asoDupe[0].text === 'a');
+  const asoFlags = normalizeAutoShoutoutUsers([{ login: 'a', text: 't', off: 1, textOff: 'yes' }, { login: 'b', text: 't', off: false }]);
+  ok('автошатауты: флаги off/textOff сохраняются, выключенные флаги в запись не попадают (старая форма)',
+    asoFlags[0].off === true && asoFlags[0].textOff === true && asoFlags[0].text === 't'
+    && !('off' in asoFlags[1]) && !('textOff' in asoFlags[1]));
   const asoCap = normalizeAutoShoutoutUsers(Array.from({ length: 650 }, (_, i) => ({ login: `u${i}` })));
   ok('автошатауты: анти-дурак кап 500 на месте (простыня в 650 режется)', asoCap.length === 500);
   const aso501 = normalizeAutoShoutoutUsers(Array.from({ length: 501 }, (_, i) => ({ login: `v${i}` })));

@@ -109,7 +109,8 @@ export function soTemplateFor(settings, login) {
   const want = String(login ?? '').trim().toLowerCase().replace(/^@/, '');
   const aso = settings?.autoShoutouts ?? {};
   const entry = (Array.isArray(aso.users) ? aso.users : []).find((u) => String(u?.login ?? '').toLowerCase() === want);
-  return String(entry?.text || '').trim() || String(aso.defaultTemplate || '').trim() || ASO_DEFAULT_TEMPLATE;
+  const own = entry?.textOff ? '' : String(entry?.text || '').trim(); // «свой текст» выключен → дефолт
+  return own || String(aso.defaultTemplate || '').trim() || ASO_DEFAULT_TEMPLATE;
 }
 
 /**

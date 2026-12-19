@@ -287,6 +287,9 @@ export function normalizeAutoShoutoutUsers(users) {
     .map((u) => ({
       login: String(u?.login || '').trim().toLowerCase().replace(/^@/, '').slice(0, 40),
       text: String(u?.text || '').trim().slice(0, 400),
+      // флаги пишем только когда включены — старые записи не меняют форму
+      ...(u?.off ? { off: true } : {}),           // человек выключен: из списка не удаляем, но автошатаута нет
+      ...(u?.textOff ? { textOff: true } : {}),   // свой текст выключен: идёт текст по умолчанию (сам текст хранится)
     }))
     .filter((u) => u.login && !seen.has(u.login) && seen.add(u.login));
 }
