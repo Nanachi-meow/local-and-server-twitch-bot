@@ -8,16 +8,16 @@ import { BROADCASTER_TOKENS_FILE, loadJson, saveJson } from '../store.js';
  *  channel:read:redemptions — видеть списания наград канала (EventSub channel points).
  *  user:read:chat — читать чат (базовый скоуп чтения от имени зрителя).
  *  moderator:read:moderators — список модераторов канала для !модеры.
- *  channel:manage:channel — 🤖 агент: смена категории/названия (PATCH /channels).
  *  clips:edit — 🤖 агент и модуль 🎬 clip: клип с эфира (POST /clips).
- *  channel:manage:broadcast — 🤖 агент: стрим-маркеры (POST /streams/markers).
+ *  channel:manage:broadcast — 🤖 агент: смена категории/названия (PATCH /channels) и
+ *    стрим-маркеры (POST /streams/markers). Скоупа «channel:manage:channel» у Twitch
+ *    нет — id.twitch.tv отвечает на него 400 «invalid scope», вход стримером ломается.
  */
 export const BROADCASTER_SCOPES = [
   'channel:read:redemptions',
   'channel:manage:redemptions', // отмена списания — возврат баллов зрителю при отказе заказа
   'user:read:chat',
   'moderator:read:moderators',
-  'channel:manage:channel',
   'clips:edit',
   'channel:manage:clips', // клип из записи (POST /videos/clips) — модуль 🎬 clip
   'channel:manage:broadcast',

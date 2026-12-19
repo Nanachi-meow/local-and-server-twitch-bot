@@ -330,6 +330,15 @@ ok('доступ: после отката мод снова может', soModBa
     /\.rp-row label\.hint:has\(> input\[type='checkbox'\]\)[^{]*\{[^}]*flex-direction: row/.test(cssR));
 }
 
+// ---------- скоупы входа стримером: только настоящие скоупы Twitch ----------
+{
+  const { BROADCASTER_SCOPES } = await import('../src/twitch/broadcaster-auth.js');
+  // channel:manage:channel у Twitch не существует → id.twitch.tv: 400 invalid scope, вход ломается
+  ok('вход стримером: нет несуществующего скоупа channel:manage:channel, смена названия/категории — channel:manage:broadcast',
+    !BROADCASTER_SCOPES.includes('channel:manage:channel') && BROADCASTER_SCOPES.includes('channel:manage:broadcast')
+    && BROADCASTER_SCOPES.every((s) => /^[a-z_]+(:[a-z_]+)+$/.test(s)));
+}
+
 // ---------- ⌨🌐 модуль chat-fix: раскладка и перевод сами ----------
 {
   const cf = await import('../modules/chat-fix.js');
@@ -5994,7 +6003,7 @@ ok('obs: ошибка переключения подсказывает дост
   };
   const catDeps = {
     helix: catHelix, helixBc: catBc,
-    broadcasterAuth: { tokens: { userId: '100', scopes: ['user:read:chat', 'channel:manage:channel', 'clips:edit'] } },
+    broadcasterAuth: { tokens: { userId: '100', scopes: ['user:read:chat', 'channel:manage:broadcast', 'clips:edit'] } },
     auth: at, live: { snapshot: () => ({ mychannel: { live: true, title: 'т', game: 'g', durationMs: 60000 } }), isLive: () => true },
     channels: { list: () => [{ id: '100', login: 'mychannel' }], loginOf: () => 'mychannel' },
     songs: null, obs: { status: 'off' }, commands: {}, processor: {}, donaTimer: {}, quotes: {},

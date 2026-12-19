@@ -1078,7 +1078,7 @@ export class ChatAgent {
     const data = undo.data ?? {};
     switch (undo.type) {
       case 'category': {
-        const gate = this._needBroadcaster('channel:manage:channel');
+        const gate = this._needBroadcaster('channel:manage:broadcast');
         if (gate) throw new Error(gate);
         if (!data.oldGameId) throw new Error('старая категория неизвестна');
         await this.helixBc.call('PATCH', '/channels', {
@@ -1088,7 +1088,7 @@ export class ChatAgent {
         return `категория восстановлена: «${data.oldGameName ?? data.oldGameId}»`;
       }
       case 'title': {
-        const gate = this._needBroadcaster('channel:manage:channel');
+        const gate = this._needBroadcaster('channel:manage:broadcast');
         if (gate) throw new Error(gate);
         const title = sanitizeTitle(data.oldTitle);
         if (!title) throw new Error('старое название неизвестно');
@@ -1361,7 +1361,7 @@ export function buildAgentTools(deps = {}) {
       async handler(args, ctx) {
         const name = String(args?.name ?? '').trim();
         if (!name) return { ok: false, text: 'укажи название категории' };
-        const gate = needStreamer('channel:manage:channel');
+        const gate = needStreamer('channel:manage:broadcast');
         if (gate) return { ok: false, text: gate };
         const { broadcasterId } = chan(ctx);
         const old = await channelInfo(broadcasterId);
@@ -1410,7 +1410,7 @@ export function buildAgentTools(deps = {}) {
       async handler(args, ctx) {
         const title = sanitizeTitle(args?.title);
         if (!title) return { ok: false, text: 'укажи название' };
-        const gate = needStreamer('channel:manage:channel');
+        const gate = needStreamer('channel:manage:broadcast');
         if (gate) return { ok: false, text: gate };
         const { broadcasterId } = chan(ctx);
         const old = await channelInfo(broadcasterId);
