@@ -53,11 +53,58 @@ function Remove-StaleByList([string]$listPath, [string]$root) {
 }
 
 # ---------- останавливаем бота, если он запущен из этой папки ----------
+# $windowed — бот в окне start-bot.bat: окно само дождётся конца обновления и
+# перезапустит бота в себе же (флаг + замок в data\). Иначе — откроем новое окно.
 $running = @()
+$windowed = @()
 try {
-  $running = Get-CimInstance Win32_Process -Filter "Name='node.exe'" -ErrorAction SilentlyContinue |
-    Where-Object { $_.CommandLine -and $_.CommandLine.Contains($botDir) }
+  Get-CimInstance Win32_Process -Filter "Name='node.exe'" -ErrorAction SilentlyContinue | ForEach-Object {
+    $cl = $_.CommandLine
+    if (-not $cl) { return }
+    if ($cl.ToLower().Contains($botDir.ToLower())) { $running += $_; return }
+    if ($cl -like '*src\index.js*') {
+      $parent = Get-CimInstance Win32_Process -Filter "ProcessId=$($_.ParentProcessId)" -ErrorAction SilentlyContinue
+      if ($parent -and $parent.CommandLine -and $parent.CommandLine.ToLower().Contains($botDir.ToLower())) {
+        $running += $_
+        if ($parent.CommandLine -like '*run-bot.ps1*') { $windowed += $_ }
+      }
+    }
+  }
 } catch {}
+# бот, запущенный прошлыми версиями update.ps1 «скрыто» (node src\index.js без пути и без
+# живого родителя), по командной строке не узнать — ищем node, который слушает порт панели
+try {
+  $port = 8080
+  try { $cfgPort = (Get-Content (Join-Path $botDir 'config.json') -Raw -Encoding UTF8 | ConvertFrom-Json).port; if ($cfgPort) { $port = [int]$cfgPort } } catch {}
+  Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue | ForEach-Object {
+    $owner = Get-CimInstance Win32_Process -Filter "ProcessId=$($_.OwningProcess)" -ErrorAction SilentlyContinue
+    if ($owner -and $owner.Name -eq 'node.exe' -and $owner.CommandLine -like '*src\index.js*' -and -not ($running | Where-Object { $_.ProcessId -eq $owner.ProcessId })) {
+      $running += $owner
+    }
+  }
+} catch {}
+
+$dataDir = Join-Path $botDir 'data'
+$restartFlag = Join-Path $dataDir '.restart-after-update'
+$updateLock = Join-Path $dataDir '.update-lock'
+if ($windowed) {
+  New-Item -ItemType Directory -Path $dataDir -Force | Out-Null
+  Set-Content -Path $updateLock -Value 'updating' -Encoding UTF8
+  Set-Content -Path $restartFlag -Value 'restart' -Encoding UTF8
+}
+# что бы ни случилось дальше — замок снимаем, иначе окно бота будет ждать
+trap { if ($updateLock) { Remove-Item $updateLock -Force -ErrorAction SilentlyContinue }; break }
+
+function Restart-Bot {
+  if ($windowed) {
+    Remove-Item $updateLock -Force -ErrorAction SilentlyContinue
+    Write-Host 'Бот перезапустится сам в своём окне. Панель: http://localhost:8080' -ForegroundColor Cyan
+  } elseif ($running) {
+    Start-Process -FilePath (Join-Path $botDir 'start-bot.bat') -ArgumentList '-NoBrowser' -WorkingDirectory $botDir
+    Write-Host 'Бот запущен обратно в новом окне. Панель: http://localhost:8080' -ForegroundColor Cyan
+  }
+}
+
 if ($running) {
   Write-Host 'Останавливаю бота на время обновления…'
   $running | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
@@ -74,7 +121,7 @@ if (Test-Path (Join-Path $botDir '.git')) {
   } else {
     Remove-StaleByList (Join-Path $botDir 'update-removed.txt') $botDir
     Write-Host 'Готово ✅ (данные в data/ и config.json не затронуты — они под gitignore)' -ForegroundColor Green
-    if ($running) { Start-Process node -ArgumentList 'src\index.js' -WorkingDirectory $botDir -WindowStyle Hidden; Write-Host 'Бот запущен обратно (скрыто, без окна).' }
+    Restart-Bot
     exit 0
   }
 }
@@ -122,8 +169,7 @@ Write-Host "Обновлено: v$localVersion → v$newVersion ✅" -Foreground
 Write-Host 'Твои данные целы: config.json, data/ (токены, настройки, баллы, цитаты), overlay-media/ — не тронуты.'
 
 if ($running) {
-  Start-Process node -ArgumentList 'src\index.js' -WorkingDirectory $botDir -WindowStyle Hidden
-  Write-Host 'Бот запущен обратно (скрыто, без окна). Панель: http://localhost:8080' -ForegroundColor Cyan
+  Restart-Bot
 } else {
   Write-Host 'Бот не был запущен — запусти его как обычно (start-bot.bat или node src\index.js).' -ForegroundColor Cyan
 }
