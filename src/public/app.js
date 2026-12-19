@@ -175,12 +175,13 @@ function handleHash() {
     banner.textContent = `❌ ${hash.slice(5)}`;
     banner.className = 'banner err';
   }
-  // закрывается сам через 8 сек, или кликом (✕ справа)
+  // закрывается кликом (✕ справа) или сам: успех — через 8 сек, ошибка — через 20 (чтобы успеть прочитать)
   banner.title = 'нажми, чтобы закрыть';
-  setTimeout(() => banner.classList.add('hidden'), 8000);
+  setTimeout(() => banner.classList.add('hidden'), banner.classList.contains('err') ? 20000 : 8000);
   history.replaceState(null, '', location.pathname);
 }
 $('#banner')?.addEventListener('click', () => $('#banner').classList.add('hidden'));
+$('#toast')?.addEventListener('click', () => { clearTimeout(toastTimer); $('#toast').classList.add('hidden'); });
 
 // ---------------- логи ----------------
 

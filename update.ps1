@@ -53,8 +53,8 @@ function Remove-StaleByList([string]$listPath, [string]$root) {
 }
 
 # ---------- останавливаем бота, если он запущен из этой папки ----------
-# $windowed — бот в окне start-bot.bat: окно само дождётся конца обновления и
-# перезапустит бота в себе же (флаг + замок в data\). Иначе — откроем новое окно.
+# $windowed — бот под треем start-bot.bat: трей сам дождётся конца обновления и
+# перезапустит бота (флаг + замок в data\). Иначе — запустим start-bot.bat заново.
 $running = @()
 $windowed = @()
 try {
@@ -66,7 +66,6 @@ try {
       $parent = Get-CimInstance Win32_Process -Filter "ProcessId=$($_.ParentProcessId)" -ErrorAction SilentlyContinue
       if ($parent -and $parent.CommandLine -and $parent.CommandLine.ToLower().Contains($botDir.ToLower())) {
         $running += $_
-        if ($parent.CommandLine -like '*run-bot.ps1*') { $windowed += $_ }
       }
     }
   }
@@ -85,6 +84,12 @@ try {
 } catch {}
 
 $dataDir = Join-Path $botDir 'data'
+# трей жив? (pid в data\.tray.pid, и это действительно наш tray.ps1)
+try {
+  $trayPid = [int](Get-Content (Join-Path $dataDir '.tray.pid') -ErrorAction Stop | Select-Object -First 1)
+  $trayProc = Get-CimInstance Win32_Process -Filter "ProcessId=$trayPid" -ErrorAction SilentlyContinue
+  if ($trayProc -and $trayProc.CommandLine -like '*tray.ps1*' -and $running) { $windowed = $running }
+} catch {}
 $restartFlag = Join-Path $dataDir '.restart-after-update'
 $updateLock = Join-Path $dataDir '.update-lock'
 if ($windowed) {
@@ -98,10 +103,10 @@ trap { if ($updateLock) { Remove-Item $updateLock -Force -ErrorAction SilentlyCo
 function Restart-Bot {
   if ($windowed) {
     Remove-Item $updateLock -Force -ErrorAction SilentlyContinue
-    Write-Host 'Бот перезапустится сам в своём окне. Панель: http://localhost:8080' -ForegroundColor Cyan
+    Write-Host 'Бот перезапустится сам (иконка в трее). Панель: http://localhost:8080' -ForegroundColor Cyan
   } elseif ($running) {
     Start-Process -FilePath (Join-Path $botDir 'start-bot.bat') -ArgumentList '-NoBrowser' -WorkingDirectory $botDir
-    Write-Host 'Бот запущен обратно в новом окне. Панель: http://localhost:8080' -ForegroundColor Cyan
+    Write-Host 'Бот запущен обратно (иконка в трее). Панель: http://localhost:8080' -ForegroundColor Cyan
   }
 }
 

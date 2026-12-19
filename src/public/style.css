@@ -1120,3 +1120,4 @@ p.hint.hint-pop code { font-size: 12px; }
 #banner { cursor: pointer; position: relative; padding-right: 34px; }
 #banner::after { content: '✕'; position: absolute; right: 12px; top: 50%; transform: translateY(-50%); opacity: .6; }
 #banner:hover::after { opacity: 1; }
+#toast { cursor: pointer; }

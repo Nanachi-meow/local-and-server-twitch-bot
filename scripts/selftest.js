@@ -330,6 +330,17 @@ ok('доступ: после отката мод снова может', soModBa
     /\.rp-row label\.hint:has\(> input\[type='checkbox'\]\)[^{]*\{[^}]*flex-direction: row/.test(cssR));
 }
 
+// ---------- 🖥 трей: аккуратное выключение через /api/actions/shutdown ----------
+{
+  const trayPs = fs.readFileSync(new URL('./tray.ps1', import.meta.url), 'utf8');
+  const indexJs = fs.readFileSync(new URL('../src/index.js', import.meta.url), 'utf8');
+  const updPs = fs.readFileSync(new URL('../update.ps1', import.meta.url), 'utf8');
+  ok('трей: выключает через POST /api/actions/shutdown, в index.js есть такое действие',
+    trayPs.includes('/api/actions/shutdown') && /case 'shutdown':/.test(indexJs));
+  ok('update.ps1 больше не запускает бота скрыто (-WindowStyle Hidden для node)',
+    !/Start-Process node[^\n]*-WindowStyle Hidden/.test(updPs));
+}
+
 // ---------- скоупы входа стримером: только настоящие скоупы Twitch ----------
 {
   const { BROADCASTER_SCOPES } = await import('../src/twitch/broadcaster-auth.js');

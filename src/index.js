@@ -1428,6 +1428,11 @@ const app = {
         await processor.test(kind, {}, { broadcasterId: ch.id });
         return { tested: kind, channel: ch.login };
       }
+      case 'shutdown': {
+        // ⏹ аккуратное выключение (трей / панель): ответ уходит, потом сохраняемся и выходим
+        setTimeout(() => { shutdown(); }, 300);
+        return { stopping: true };
+      }
       case 'autosotest': {
         requireRuntime();
         const ch = resolveChannel();
