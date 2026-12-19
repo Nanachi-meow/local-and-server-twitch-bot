@@ -527,7 +527,7 @@ window.EditorEngine = (() => {
       if (selSet.size > 1) {
         const o = objects[sel];
         propsEl.innerHTML = `
-          <p class="hint">выделено: ${selSet.size} — тащатся вместе, магнит считается по тому, за который взялся</p>
+          <p class="hint keep">выделено: ${selSet.size} — тащатся вместе, магнит считается по тому, за который взялся</p>
           <label>прозрачность всем
             <div class="am-sound-row"><input type="range" class="ee-op" min="0" max="100" value="${o?.opacity ?? 100}" /><span class="hint ee-op-val">${o?.opacity ?? 100}%</span></div>
           </label>

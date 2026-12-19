@@ -1098,3 +1098,20 @@ button.act.a-open { display: block; max-width: 100%; overflow: hidden; text-over
 .aso-switch span::before { content: ''; position: absolute; width: 14px; height: 14px; left: 3px; top: 3px; border-radius: 50%; background: #ddd; transition: transform .15s; }
 .aso-switch input:checked + span { background: var(--accent); }
 .aso-switch input:checked + span::before { transform: translateX(16px); background: #fff; }
+
+/* ⓘ подсказки по наведению (вместо пояснительных абзацев в интерфейсе) */
+.hint-i {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 16px; height: 16px; margin-left: 6px; border-radius: 50%;
+  font-size: 12px; line-height: 1; font-weight: 400; color: var(--muted, #9a94a6);
+  cursor: help; vertical-align: middle; user-select: none; flex: none;
+}
+.hint-i:hover, .hint-i:focus { color: var(--accent); outline: none; }
+.hint-tip {
+  position: fixed; z-index: 10000; max-width: 380px; padding: 8px 11px; border-radius: 8px;
+  background: #1b1724; border: 1px solid var(--accent); color: var(--text);
+  font-size: 12.5px; line-height: 1.45; box-shadow: 0 6px 24px rgba(0,0,0,.5); pointer-events: none;
+}
+.hint-tip.hidden { display: none; }
+.hint-tip code { font-size: 12px; }
+.aso-table .aso-text.aso-text-off { text-decoration: none; }

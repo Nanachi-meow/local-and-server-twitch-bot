@@ -230,7 +230,7 @@
         <h2>🎉 Реакции на события</h2>
         <p class="hint">Режим «текст» — обычное сообщение бота (можно сразу закрепить на 20 минут). Режим «анонс» — цветное системное объявление (закреп недоступен). «Закреп» заменит текущий закреп канала. Внутри каждой карточки — кнопка «⚙ Алерт»: что всплывает на оверлее (медиа, звук, громкость). Файлы для алертов — ниже, карточка «📁 Файлы алертов».</p>
         <details class="guide-box">
-          <summary><b>📖 Какие флаги-переменные можно писать в шаблонах? (нажми — покажу)</b></summary>
+          <summary><b>📖 Какие флаги-переменные можно писать в шаблонах?</b></summary>
           <div class="guide-body">
             <p class="hint">Флаг — это слово в фигурных скобках. Бот сам подставит вместо него данные события: ник, число зрителей и т.д. Работают и в тексте чата, и в тексте плашки алерта.</p>
             <table class="cmds">
@@ -560,10 +560,11 @@
         <h2>👥 Список стримеров <span class="hint" id="aso-count"></span></h2>
         <div class="row aso-tools">
           <input id="aso-search" placeholder="🔍 найти по нику или тексту" maxlength="60" />
-          <span class="hint">тумблер — человек вкл/выкл (без удаления) · галка «свой» — его текст или текст по умолчанию</span>
+          <button class="act ghost" id="aso-all-on" title="включить или выключить автошатаут сразу всем в списке">Выключить всех</button>
+          <button class="act ghost" id="aso-all-text" title="всем: свой текст или текст по умолчанию (свои тексты не стираются)">Свой текст: выключить всем</button>
         </div>
         <table class="cmds aso-table">
-          <thead><tr><th>Ник</th><th>Вкл</th><th>Свой текст (пусто или без галки = текст по умолчанию)</th><th></th></tr></thead>
+          <thead><tr><th>Ник</th><th title="выключенный остаётся в списке, но автошатаута ему нет">Вкл</th><th title="галка снята или поле пустое — пойдёт текст по умолчанию">Свой текст</th><th></th></tr></thead>
           <tbody id="aso-body"></tbody>
         </table>
         <h3>Добавить</h3>
@@ -574,7 +575,7 @@
         </div>
       </div>
       <details class="guide-box">
-        <summary><b>📺 Оверлей-виджет шатаута: аватар + текст (нажми — редактор раскладки)</b></summary>
+        <summary><b>📺 Оверлей-виджет шатаута: аватар + текст</b></summary>
         <div class="guide-body">
           <p class="hint">При срабатывании шатаута (авто или <code>!so</code>) на оверлее всплывает плашка: аватарка стримера (гиф — анимируется) и текст шатаута. Раскладка та же, что у плеера музыки: тащи объекты мышкой, уголок — размер, shift+клик и рамка — выделение, ctrl+z/y/c/x/v, магнитное прилипание.</p>
           <div class="rp-row" style="margin-bottom:8px">
@@ -1454,7 +1455,7 @@
             <label><input type="checkbox" id="dn-da-on" /> опрос включён</label>
 
             <details class="guide-box">
-              <summary><b>📖 Как подключить DonationAlerts? (нажми — покажу гайд)</b></summary>
+              <summary><b>📖 Как подключить DonationAlerts?</b></summary>
               <div class="guide-body">
                 <ol>
                   <li>DonationAlerts перешёл на полный OAuth — старые API-ключи больше <b>не работают</b>. Открой <a href="https://www.donationalerts.com/application/clients" target="_blank" style="text-decoration:underline"><b>donationalerts.com → кабинет → приложения</b></a> и создай приложение (или открой существующее — Redirect URI можно добавить/изменить и после создания, в настройках приложения).</li>
@@ -1541,7 +1542,7 @@
           <h3>2. Вход в Telegram</h3>
           <p class="hint" id="tts-account">…</p>
           <details class="guide-box">
-            <summary><b>📖 Где взять api_id и api_hash? (нажми — покажу гайд)</b></summary>
+            <summary><b>📖 Где взять api_id и api_hash?</b></summary>
             <div class="guide-body">
               <ol>
                 <li>Открой <a href="https://my.telegram.org/apps" target="_blank" rel="noreferrer" style="text-decoration:underline"><b>my.telegram.org → API development tools</b></a> и войди <u>тем аккаунтом, который будет озвучивать</u> (отдельным, не основным).</li>
@@ -1652,7 +1653,7 @@
         <h2>🔌 Приложение и канал</h2>
 
         <details class="guide-box">
-          <summary><b>📖 Где взять Client ID и Client Secret? (нажми — покажу гайд)</b></summary>
+          <summary><b>📖 Где взять Client ID и Client Secret?</b></summary>
           <div class="guide-body">
             <ol>
               <li>Открой <a href="https://dev.twitch.tv/console/apps" target="_blank" style="text-decoration:underline"><b>dev.twitch.tv/console/apps</b></a> (залогинься под своим <u>личным</u> аккаунтом Twitch). Если нет доступа — подтверди телефон в <a href="https://www.twitch.tv/settings/security" target="_blank" style="text-decoration:underline">настройках безопасности Twitch</a>.</li>
@@ -1697,7 +1698,7 @@
         </div>
 
         <details class="guide-box">
-          <summary><b>📖 Как войти под ботом? (нажми — покажу гайд)</b></summary>
+          <summary><b>📖 Как войти под ботом?</b></summary>
           <div class="guide-body">
             <ol>
               <li><b>⚠️ Главное:</b> токен выдаётся тому, кто залогинен в Twitch в этом браузере. Если в обычном окне залогинен ты — открой <b>инкогнито</b> (Chrome: <code>Ctrl+Shift+N</code>).</li>

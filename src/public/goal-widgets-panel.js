@@ -100,7 +100,7 @@
           <div class="gcw-form">${w.fields.map((f) => `<label class="hint" title="${esc(f.hint ?? '')}">${f.type === 'checkbox' ? fieldInput(w.name, f, w.values[f.key], w.files) + ' ' + esc(f.label) : `${esc(f.label)} ${fieldInput(w.name, f, w.values[f.key], w.files)}`}</label>`).join('')}</div>
           <div class="gcw-actions"><button class="act gcw-save">💾 Сохранить настройки</button><button class="act ghost gcw-defaults" title="вернуть значения по умолчанию из объявления виджета">↺ по умолчанию</button></div>
         </details>`
-      : '<p class="hint">Настроек не объявлено (блок <code>goal-widget-settings</code> в index.html — см. инструкцию).</p>';
+      : '<p class="hint keep">Настроек не объявлено (блок <code>goal-widget-settings</code> в index.html — см. инструкцию).</p>';
     return `
       <div class="evcard gcw-item" data-name="${esc(w.name)}">
         <div class="gcw-head"><b>🧩 ${esc(w.name)}</b>${w.title ? `<span class="hint">«${esc(w.title)}»</span>` : ''}<span class="hint">${w.files.length} файл(ов), ${(w.size / MB).toFixed(2)} МБ</span>${st.overlayWidget === w.name ? '<span class="chip">на общем оверлее</span>' : ''}</div>
@@ -121,7 +121,7 @@
     if (!st) return;
     const L = st.limits;
     $c('#gcw-limits').textContent = `Лимиты: файл до ${L.fileBytes / MB} МБ, виджет до ${L.widgetBytes / MB} МБ, до ${L.widgets} виджетов. Типы: ${OK_EXT.join(' ')}.`;
-    $c('#gcw-list').innerHTML = st.widgets.length ? st.widgets.map(itemHtml).join('') : '<p class="hint">Своих виджетов пока нет.</p>';
+    $c('#gcw-list').innerHTML = st.widgets.length ? st.widgets.map(itemHtml).join('') : '<p class="hint keep">Своих виджетов пока нет.</p>';
     const sel = $c('#gcw-overlay');
     sel.innerHTML = `<option value="">встроенный виджет (редактор дизайна выше)</option>${st.widgets.map((w) => `<option value="${esc(w.name)}"${w.name === st.overlayWidget ? ' selected' : ''}>🧩 ${esc(w.name)}</option>`).join('')}`;
     if (document.activeElement?.closest?.('.gcw-rates') == null) {

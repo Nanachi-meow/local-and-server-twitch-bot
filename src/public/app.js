@@ -911,7 +911,7 @@ function ceRenderList() {
       <span class="ce-acc" title="кому можно">${esc(accessSummary(c.allow, c.level))}</span>
       <label class="ce-onoff" title="включена"><input type="checkbox" class="ce-toggle" ${on ? 'checked' : ''} /></label>
     </div>`;
-  }).join('') || `<p class="hint">${__cmdCache.length ? 'Ничего не нашлось 🤷' : 'Пока нет кастомных команд — нажми «+ Новая команда» 👆'}</p>`;
+  }).join('') || `<p class="hint keep">${__cmdCache.length ? 'Ничего не нашлось 🤷' : 'Пока нет кастомных команд — нажми «+ Новая команда» 👆'}</p>`;
 }
 
 $('#ce-search').addEventListener('input', ceRenderList);
@@ -1802,6 +1802,10 @@ function renderAso() {
   const all = a.users ?? [];
   const onCount = all.filter((u) => !u.off).length;
   $('#aso-count').textContent = all.length ? `· ${all.length} в списке, включено ${onCount}` : '';
+  // массовые кнопки: подпись по текущему состоянию
+  $('#aso-all-on').textContent = onCount ? 'Выключить всех' : 'Включить всех';
+  $('#aso-all-text').textContent = all.some((u) => !u.textOff) ? 'Свой текст: выключить всем' : 'Свой текст: включить всем';
+  $('#aso-all-on').disabled = $('#aso-all-text').disabled = !all.length;
   const q = String($('#aso-search')?.value || '').trim().toLowerCase();
   const users = q ? all.filter((u) => u.login.includes(q.replace(/^@/, '')) || String(u.text || '').toLowerCase().includes(q)) : all;
   if (!all.length) {
@@ -1812,7 +1816,6 @@ function renderAso() {
     body.innerHTML = '<tr><td colspan="4" class="hint">Никого не нашлось</td></tr>';
     return;
   }
-  const def = String(a.defaultTemplate || '').trim();
   renderRows(body, users, (u) => `
     <tr data-login="${esc(u.login)}" class="${u.off ? 'aso-off' : ''}">
       <td class="cellname"><div class="aso-who">
@@ -1821,8 +1824,8 @@ function renderAso() {
       </div></td>
       <td><label class="aso-switch" title="${u.off ? 'выключен — автошатаута не будет' : 'включён'}"><input type="checkbox" class="aso-on" ${u.off ? '' : 'checked'} /><span></span></label></td>
       <td class="cellresp"><div class="aso-textcell">
-        <label title="выключи — пойдёт текст по умолчанию, свой текст сохранится"><input type="checkbox" class="aso-textuse" ${u.textOff ? '' : 'checked'} /> свой</label>
-        <input class="aso-text ${u.textOff ? 'aso-text-off' : ''}" value="${esc(u.text || '')}" maxlength="400" placeholder="${esc(def ? 'по умолчанию: ' + def : 'текст по умолчанию')}" />
+        <label title="свой текст: сними галку — пойдёт текст по умолчанию (свой сохранится)"><input type="checkbox" class="aso-textuse" ${u.textOff ? '' : 'checked'} /></label>
+        <input class="aso-text ${u.textOff ? 'aso-text-off' : ''}" value="${esc(u.text || '')}" maxlength="400" placeholder="свой текст" />
       </div></td>
       <td class="aso-actions">
         <button class="act aso-test" title="проверить прямо сейчас">Тест</button>
@@ -1836,6 +1839,24 @@ function renderAso() {
 $('#aso-body').addEventListener('error', (e) => {
   if (e.target?.classList?.contains('aso-ava')) e.target.style.visibility = 'hidden';
 }, true);
+
+// массово: все вкл/выкл и «свой текст» всем вкл/выкл (напечатанные несохранённые тексты не теряем)
+async function asoBulk(field) {
+  const all = currentAsoUsers();
+  if (!all.length) return;
+  const turnOff = field === 'off' ? all.some((u) => !u.off) : all.some((u) => !u.textOff);
+  const typed = new Map(Array.from(document.querySelectorAll('#aso-body tr[data-login]'))
+    .map((tr) => [tr.dataset.login, tr.querySelector('.aso-text')?.value]));
+  const users = all.map((u) => ({ ...u, [field]: turnOff, ...(typed.get(u.login) !== undefined ? { text: typed.get(u.login) } : {}) }));
+  try {
+    await putSettings({ autoShoutouts: { users } });
+    toast(field === 'off'
+      ? (turnOff ? 'Все выключены' : 'Все включены ✅')
+      : (turnOff ? 'Всем — текст по умолчанию' : 'Всем снова свой текст ✅'));
+  } catch (err) { toast(err.message, true); }
+}
+$('#aso-all-on').addEventListener('click', () => asoBulk('off'));
+$('#aso-all-text').addEventListener('click', () => asoBulk('textOff'));
 
 // поиск по списку — только перерисовка, без сохранения
 $('#aso-search')?.addEventListener('input', () => renderAso());
@@ -2070,7 +2091,7 @@ function tmRenderList() {
       <span class="ce-acc" title="когда пишет">${esc(timerWhen(x))}</span>
       <label class="ce-onoff" title="включён"><input type="checkbox" class="tm-toggle" ${on ? 'checked' : ''} /></label>
     </div>`;
-  }).join('') || `<p class="hint">${items.length ? 'Ничего не нашлось 🤷' : 'Таймеров нет — нажми «+ Новый таймер» 👆'}</p>`;
+  }).join('') || `<p class="hint keep">${items.length ? 'Ничего не нашлось 🤷' : 'Таймеров нет — нажми «+ Новый таймер» 👆'}</p>`;
 }
 
 function currentTimers() {
@@ -2681,7 +2702,7 @@ const ovEngine = EditorEngine.create({
         const w = ovMeta(o);
         const selfSized = OV_SELF_SIZED.has(o.id);
         return `
-          <p class="hint">${w.emoji} <b>${esc(w.label)}</b>${selfSized ? ' — размер коробки живёт в собственном редакторе виджета, здесь — только позиция' : (o.id === 'so' || o.id === 'donateAlerts') ? ' — алерт масштабируется вместе с рамкой: целиком вписывается в неё с сохранением пропорций, по центру. Тяни за край или угол' : ' — рамка задаёт область виджета: тяни за край или угол (shift на углу — с пропорцией)'}. Убрать с оверлея — галка в карточке «🎛 Виджеты на оверлее».</p>
+          <p class="hint keep">${w.emoji} <b>${esc(w.label)}</b>${selfSized ? ' — размер коробки живёт в собственном редакторе виджета, здесь — только позиция' : (o.id === 'so' || o.id === 'donateAlerts') ? ' — алерт масштабируется вместе с рамкой: целиком вписывается в неё с сохранением пропорций, по центру. Тяни за край или угол' : ' — рамка задаёт область виджета: тяни за край или угол (shift на углу — с пропорцией)'}. Убрать с оверлея — галка в карточке «🎛 Виджеты на оверлее».</p>
           <label>позиция, px
             <div class="am-sound-row"><span class="hint">x</span><input type="number" id="ovp-x" value="${Math.round(o.x)}" style="width:90px" /><span class="hint">y</span><input type="number" id="ovp-y" value="${Math.round(o.y)}" style="width:90px" /></div>
           </label>
@@ -5881,7 +5902,7 @@ function renderBlacklist(list) {
     <div class="chips" style="margin-bottom:6px">
       <span class="chip" title="клик — скопировать ссылку" style="cursor:pointer" data-bl-copy="${esc(x.id)}">🚫 ${esc(x.title || `youtu.be/${x.id}`)}</span>
       <button class="act ghost bl-del" data-id="${esc(x.id)}" title="убрать из чёрного списка">✕</button>
-    </div>`).join('') || '<p class="hint">Пусто — заблокированных треков нет. Кнопка 🚫 в очереди добавляет их сюда одним кликом.</p>';
+    </div>`).join('') || '<p class="hint keep">Пусто — заблокированных треков нет. Кнопка 🚫 в очереди добавляет их сюда одним кликом.</p>';
 }
 
 $('#sg-bl-list').addEventListener('click', async (e) => {
@@ -6916,7 +6937,7 @@ async function loadModules() {
         return `<label class="hint"${title}>${label} <select class="m-set" data-key="${esc(k)}" data-kind="select" style="width:170px">${opts}</select></label>`;
       }
       return `<label class="hint"${title}>${label} <input class="m-set" data-key="${esc(k)}" type="${type === 'number' ? 'number' : 'text'}" value="${esc(String(v))}" style="width:170px" /></label>`;
-    }).join('') || '<p class="hint">настроек нет — модуль может объявить их в поле settings</p>';
+    }).join('') || '<p class="hint keep">настроек нет — модуль может объявить их в поле settings</p>';
     return `
     <details class="rp-item" data-name="${esc(m.name)}" ${openNames.has(m.name) ? 'open' : ''}>
       <summary>
@@ -6925,7 +6946,7 @@ async function loadModules() {
         <span class="hint">${esc(m.description || '')}</span>
       </summary>
       <div class="rp-config">
-        ${m.error ? `<p class="hint">💥 ${esc(m.error)}</p>` : `
+        ${m.error ? `<p class="hint keep">💥 ${esc(m.error)}</p>` : `
         <label class="hint">команды: ${m.commands.map((c) => `<code>!${esc(c)}</code>`).join(' ') || '—'}</label>
         <label class="hint">события: ${m.hooks.map((h) => `<code>${esc(h)}</code>`).join(' ') || '—'}</label>
         ${(m.pages ?? []).length ? `<label class="hint">страницы: ${m.pages.map((pg) => {
@@ -6939,7 +6960,7 @@ async function loadModules() {
         </div>`}
       </div>
     </details>`;
-  }).join('') || '<p class="hint">Модулей нет. Кинь .js-файл в папку modules/ (формат — в README) или правь example.js.</p>';
+  }).join('') || '<p class="hint keep">Модулей нет. Кинь .js-файл в папку modules/ (формат — в README) или правь example.js.</p>';
 }
 
 $('#modules-reload').addEventListener('click', async () => {
@@ -7336,9 +7357,9 @@ async function loadMwPending() {
     <button class="act ghost mw-p-delete" data-id="${esc(m.id)}" data-name="${esc(m.name)}">🗑 Удалить</button>
   </div>
 </div>`).join('')
-      : '<p class="hint">Очередь пуста — модули появятся здесь после «модуль да» в чате.</p>';
+      : '<p class="hint keep">Очередь пуста — модули появятся здесь после «модуль да» в чате.</p>';
   } catch (e) {
-    box.innerHTML = `<p class="hint">Список недоступен: ${esc(e.message)}</p>`;
+    box.innerHTML = `<p class="hint keep">Список недоступен: ${esc(e.message)}</p>`;
   }
 }
 $('#mw-pending-reload').addEventListener('click', () => loadMwPending().catch(() => {}));
@@ -7390,9 +7411,9 @@ async function loadAgentJournal() {
   <span class="t">${fmtTime(e.at)}</span><span class="via">[${e.via === 'mcp' ? 'MCP' : 'чат'}]</span>${esc(e.user || '—')} → <span class="tool">${esc(e.tool)}</span>(${esc(args)}) — ${esc(e.result || (e.ok === false ? 'ошибка' : 'готово'))}${undoable ? ` <button class="act ghost a-undo" data-seq="${Number(e.seq) || 0}" data-at="${Number(e.at) || 0}" data-tool="${esc(e.tool)}">↩ Откатить</button>` : ''}${undone ? ' <span class="via">(откачено)</span>' : ''}${codeBlock}
 </div>`;
       }).join('')
-      : '<p class="hint">Журнал пуст — записи появятся, когда агент в чате или внешний MCP-клиент вызовут инструмент.</p>';
+      : '<p class="hint keep">Журнал пуст — записи появятся, когда агент в чате или внешний MCP-клиент вызовут инструмент.</p>';
   } catch (e) {
-    box.innerHTML = `<p class="hint">Журнал недоступен: ${esc(e.message)}</p>`;
+    box.innerHTML = `<p class="hint keep">Журнал недоступен: ${esc(e.message)}</p>`;
   }
 }
 
@@ -7649,6 +7670,79 @@ document.querySelectorAll('.credit-card[data-twitch-login]').forEach((card) => {
   h3.insertBefore(img, h3.firstChild);
 });
 
+// ---------------- ⓘ подсказки по наведению ----------------
+// Пояснительные абзацы <p class="hint"> не висят текстом в интерфейсе: прячем и
+// вешаем значок ⓘ на ближайший заголовок/строку перед ними, текст — во всплывашке.
+// Не трогаем: строки статуса/результата (у них id — их пишет код), пустые,
+// и гайды «📖 …» (их открывают специально, чтобы читать).
+const HINT_HTML = new WeakMap();
+const hintTip = document.createElement('div');
+hintTip.className = 'hint-tip hidden';
+document.body.appendChild(hintTip);
+
+function hintSkip(p) {
+  // .keep — пустые списки/ошибки/«ничего не нашлось»: это не подсказка, а состояние
+  if (p.id || p.classList.contains('keep') || !p.textContent.trim()) return true;
+  const d = p.closest('details');
+  return Boolean(d && /📖/.test(d.querySelector(':scope > summary')?.textContent || ''));
+}
+
+function hintIcon(html) {
+  const i = document.createElement('span');
+  i.className = 'hint-i';
+  i.tabIndex = 0;
+  i.textContent = 'ⓘ';
+  HINT_HTML.set(i, html);
+  return i;
+}
+
+function hintifyOne(p) {
+  p.dataset.hinted = '1';
+  if (hintSkip(p)) return;
+  const html = p.innerHTML;
+  p.style.display = 'none';
+  let prev = p.previousElementSibling;
+  while (prev && (prev.style.display === 'none' || prev.tagName === 'SCRIPT')) prev = prev.previousElementSibling;
+  if (prev) {
+    // уже есть ⓘ в конце этого элемента — дописываем туда же
+    const last = prev.lastElementChild;
+    if (last?.classList.contains('hint-i')) { HINT_HTML.set(last, HINT_HTML.get(last) + '<br><br>' + html); return; }
+    if (/^(INPUT|SELECT|TEXTAREA|BUTTON|IMG|BR|HR|CANVAS|TABLE)$/.test(prev.tagName)) prev.after(hintIcon(html));
+    else prev.appendChild(hintIcon(html));
+    return;
+  }
+  p.before(hintIcon(html)); // первым в блоке — значок на месте абзаца
+}
+
+function hintify(root) {
+  if (root.matches?.('p.hint:not([data-hinted])')) hintifyOne(root);
+  root.querySelectorAll?.('p.hint:not([data-hinted])').forEach(hintifyOne);
+}
+hintify(document.body);
+new MutationObserver((muts) => {
+  for (const m of muts) for (const n of m.addedNodes) if (n.nodeType === 1) hintify(n);
+}).observe(document.body, { childList: true, subtree: true });
+
+function hintShow(icon) {
+  hintTip.innerHTML = HINT_HTML.get(icon) || '';
+  hintTip.classList.remove('hidden');
+  const r = icon.getBoundingClientRect();
+  const w = hintTip.offsetWidth, h = hintTip.offsetHeight;
+  let x = Math.min(window.innerWidth - w - 8, Math.max(8, r.left + r.width / 2 - w / 2));
+  let y = r.bottom + 6;
+  if (y + h > window.innerHeight - 8) y = Math.max(8, r.top - h - 6);
+  hintTip.style.left = `${x}px`;
+  hintTip.style.top = `${y}px`;
+}
+const hintHide = () => hintTip.classList.add('hidden');
+document.addEventListener('mouseover', (e) => {
+  const i = e.target.closest?.('.hint-i');
+  if (i) hintShow(i); else if (!e.target.closest?.('.hint-tip')) hintHide();
+});
+document.addEventListener('focusin', (e) => { if (e.target.classList?.contains('hint-i')) hintShow(e.target); });
+document.addEventListener('focusout', (e) => { if (e.target.classList?.contains('hint-i')) hintHide(); });
+window.addEventListener('scroll', hintHide, true);
+
 poll();
 setInterval(poll, 2000);
 
@@ -7820,7 +7914,7 @@ function daRender() {
   const collapsed = daCollapsed();
   let html = '';
   if (!alerts.length) {
-    html = '<p class="hint">Алертов нет — донаты проходят тихо, таймер донатона работает как раньше. Создай первый: «＋ Новый алерт».</p>';
+    html = '<p class="hint keep">Алертов нет — донаты проходят тихо, таймер донатона работает как раньше. Создай первый: «＋ Новый алерт».</p>';
   } else if (!named) {
     html = alerts.map(daItemHtml).join('');
   } else {
@@ -7846,7 +7940,7 @@ function daRender() {
         <button class="act ghost da-pdel" title="удалить заготовку">🗑</button>
       </div>
     </div>`).join('')
-    : '<p class="hint">Заготовок нет: «🗂 в заготовку» в карточке алерта снимет раскладку для повторного использования.</p>';
+    : '<p class="hint keep">Заготовок нет: «🗂 в заготовку» в карточке алерта снимет раскладку для повторного использования.</p>';
 
   const tgt = $('#da-import-target');
   if (tgt) {
@@ -8861,7 +8955,7 @@ function daAnimRowHtml(phase, a) {
 function daRenderAnimTab() {
   const list = daObj.objects.filter((o) => o.type !== 'sound');
   const pane = $('#da-tab-anim');
-  if (!list.length) { pane.innerHTML = '<p class="hint">На сцене нет объектов для анимации.</p>'; return; }
+  if (!list.length) { pane.innerHTML = '<p class="hint keep">На сцене нет объектов для анимации.</p>'; return; }
   const selObj = daEngine.selected();
   if (!list.some((o) => o.id === daAnimSel)) daAnimSel = (selObj && selObj.type !== 'sound' ? selObj.id : null) ?? list[0].id;
   const o = list.find((x) => x.id === daAnimSel);
@@ -9266,7 +9360,7 @@ function goalCardHtml(g, st, now) {
       </div>
       <details class="goal-hist"${goalHistOpen.has(g.id) ? ' open' : ''}>
         <summary class="hint">📜 история (${(g.history ?? []).length}${(g.history ?? []).length > 50 ? ', последние 50' : ''})</summary>
-        ${hist.length ? `<ul>${hist.map((h) => `<li>${esc(goalWhen(h.at))} <span class="${h.delta >= 0 ? 'plus' : 'minus'}">${h.delta >= 0 ? '+' : '−'}${GR.fmtRub(Math.abs(h.delta))} ₽</span> · ${GR.goalSourceLabel(h.source)}${h.user ? ` · ${esc(h.user)}` : ''}</li>`).join('')}</ul>` : '<p class="hint">пока пусто</p>'}
+        ${hist.length ? `<ul>${hist.map((h) => `<li>${esc(goalWhen(h.at))} <span class="${h.delta >= 0 ? 'plus' : 'minus'}">${h.delta >= 0 ? '+' : '−'}${GR.fmtRub(Math.abs(h.delta))} ₽</span> · ${GR.goalSourceLabel(h.source)}${h.user ? ` · ${esc(h.user)}` : ''}</li>`).join('')}</ul>` : '<p class="hint keep">пока пусто</p>'}
       </details>
     </div>`;
 }
@@ -9293,7 +9387,7 @@ function goalsRender() {
   const typed = new Map([...document.querySelectorAll('#goal-list .goal-item')].map((el) => [el.dataset.id, el.querySelector('.goal-adj-amt')?.value ?? '']));
   $('#goal-list').innerHTML = st.goals.length
     ? st.goals.map((g) => goalCardHtml(g, st, now)).join('')
-    : '<p class="hint">Целей нет — «＋ Добавить цель». Без цели донаты идут как раньше: таймер и алерты не меняются.</p>';
+    : '<p class="hint keep">Целей нет — «＋ Добавить цель». Без цели донаты идут как раньше: таймер и алерты не меняются.</p>';
   for (const el of document.querySelectorAll('#goal-list .goal-item')) {
     const v = typed.get(el.dataset.id);
     if (v) el.querySelector('.goal-adj-amt').value = v;
@@ -9862,7 +9956,7 @@ function gdMsRender() {
         <input type="number" class="gd-ms-a" min="1" step="1" value="${esc(m.amount)}" title="сумма, ₽" />
         <input type="text" class="gd-ms-l" maxlength="40" value="${esc(m.label)}" placeholder="подпись (пусто — сумма)" style="width:220px" />
         <button class="act ghost gd-ms-del" title="удалить веху">🗑</button></div>`).join('')
-    : '<p class="hint">Вех нет.</p>';
+    : '<p class="hint keep">Вех нет.</p>';
 }
 function gdMsCommit() {
   gdEd.milestones = GR ? GR.normalizeGoalMilestones(gdEd.milestones) : gdEd.milestones;

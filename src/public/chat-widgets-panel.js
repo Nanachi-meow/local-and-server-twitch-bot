@@ -105,7 +105,7 @@
     $c('#ccw-enabled').checked = st.enabled;
     const tpl = $c('#ccw-template');
     if (!tpl.options.length) tpl.innerHTML = st.templates.map((t) => `<option value="${esc(t.id)}">${esc(t.label)}</option>`).join('');
-    $c('#ccw-list').innerHTML = st.widgets.length ? st.widgets.map(itemHtml).join('') : '<p class="hint">Своих виджетов пока нет — создай из шаблона.</p>';
+    $c('#ccw-list').innerHTML = st.widgets.length ? st.widgets.map(itemHtml).join('') : '<p class="hint keep">Своих виджетов пока нет — создай из шаблона.</p>';
     $c('#ccw-overlay').innerHTML = `<option value="">встроенный чат-виджет (конструктор выше)</option>${st.widgets.map((w) => `<option value="${esc(w.name)}"${w.name === st.overlayCustom ? ' selected' : ''}>🧩 ${esc(w.name)}</option>`).join('')}`;
   }
 
@@ -496,7 +496,7 @@
   function renderForm() {
     const box = ed.modal.querySelector('#ccw-ed-form');
     const fields = (ed.w.fields ?? []).filter((f) => f.type !== 'hidden');
-    if (!fields.length) { box.innerHTML = '<p class="hint">Полей нет. Объяви их на вкладке «Поля» — формат как в StreamElements (см. инструкцию).</p>'; return; }
+    if (!fields.length) { box.innerHTML = '<p class="hint keep">Полей нет. Объяви их на вкладке «Поля» — формат как в StreamElements (см. инструкцию).</p>'; return; }
     const groups = new Map();
     for (const f of fields) {
       const g = f.group || '';
