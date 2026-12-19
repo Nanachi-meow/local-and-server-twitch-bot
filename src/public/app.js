@@ -1804,8 +1804,9 @@ function renderAso() {
   $('#aso-count').textContent = all.length ? `· ${all.length} в списке, включено ${onCount}` : '';
   // массовые кнопки: подпись по текущему состоянию
   $('#aso-all-on').textContent = onCount ? 'Выключить всех' : 'Включить всех';
-  $('#aso-all-text').textContent = all.some((u) => !u.textOff) ? 'Свой текст: выключить всем' : 'Свой текст: включить всем';
-  $('#aso-all-on').disabled = $('#aso-all-text').disabled = !all.length;
+  $('#aso-all-text').textContent = all.some(asoOwnText) ? 'Свой текст: выключить всем' : 'Свой текст: включить всем';
+  $('#aso-all-on').disabled = !all.length;
+  $('#aso-all-text').disabled = !all.some((u) => String(u.text || '').trim());
   const q = String($('#aso-search')?.value || '').trim().toLowerCase();
   const users = q ? all.filter((u) => u.login.includes(q.replace(/^@/, '')) || String(u.text || '').toLowerCase().includes(q)) : all;
   if (!all.length) {
@@ -1824,8 +1825,8 @@ function renderAso() {
       </div></td>
       <td><label class="aso-switch" title="${u.off ? 'выключен — автошатаута не будет' : 'включён'}"><input type="checkbox" class="aso-on" ${u.off ? '' : 'checked'} /><span></span></label></td>
       <td class="cellresp"><div class="aso-textcell">
-        <label title="свой текст: сними галку — пойдёт текст по умолчанию (свой сохранится)"><input type="checkbox" class="aso-textuse" ${u.textOff ? '' : 'checked'} /></label>
-        <input class="aso-text ${u.textOff ? 'aso-text-off' : ''}" value="${esc(u.text || '')}" maxlength="400" placeholder="свой текст" />
+        <label title="${String(u.text || '').trim() ? 'свой текст: сними галку — пойдёт текст по умолчанию (свой сохранится)' : 'своего текста нет — идёт текст по умолчанию'}"><input type="checkbox" class="aso-textuse" ${asoOwnText(u) ? 'checked' : ''} ${String(u.text || '').trim() ? '' : 'disabled'} /></label>
+        <input class="aso-text ${asoOwnText(u) || !String(u.text || '').trim() ? '' : 'aso-text-off'}" value="${esc(u.text || '')}" maxlength="400" placeholder="свой текст" />
       </div></td>
       <td class="aso-actions">
         <button class="act aso-test" title="проверить прямо сейчас">Тест</button>
@@ -1844,7 +1845,7 @@ $('#aso-body').addEventListener('error', (e) => {
 async function asoBulk(field) {
   const all = currentAsoUsers();
   if (!all.length) return;
-  const turnOff = field === 'off' ? all.some((u) => !u.off) : all.some((u) => !u.textOff);
+  const turnOff = field === 'off' ? all.some((u) => !u.off) : all.some(asoOwnText);
   const typed = new Map(Array.from(document.querySelectorAll('#aso-body tr[data-login]'))
     .map((tr) => [tr.dataset.login, tr.querySelector('.aso-text')?.value]));
   const users = all.map((u) => ({ ...u, [field]: turnOff, ...(typed.get(u.login) !== undefined ? { text: typed.get(u.login) } : {}) }));
@@ -1886,6 +1887,11 @@ $('#aso-body').addEventListener('keydown', (e) => {
   e.preventDefault();
   e.target.closest('tr')?.querySelector('.aso-save-row')?.click();
 });
+
+/** «Свой текст» реально работает: текст есть и галка не снята. Пустой текст — всегда по умолчанию. */
+function asoOwnText(u) {
+  return Boolean(String(u?.text || '').trim()) && !u?.textOff;
+}
 
 function currentAsoUsers() {
   return (window.__settings?.autoShoutouts?.users ?? []).map((u) => ({ ...u }));
@@ -1982,7 +1988,9 @@ $('#aso-body').addEventListener('click', async (e) => {
       toast('Убрано 🗑');
     } else if (e.target.classList.contains('aso-save-row')) {
       const text = row.querySelector('.aso-text').value;
-      const users = currentAsoUsers().map((u) => (u.login === login ? { ...u, text } : u));
+      // вписала текст туда, где было пусто, — значит хочет его: галка «свой» включается сама
+      const users = currentAsoUsers().map((u) => (u.login === login
+        ? { ...u, text, ...(!String(u.text || '').trim() && text.trim() ? { textOff: false } : {}) } : u));
       await putSettings({ autoShoutouts: { users } });
       toast('Текст сохранён ✅');
     } else if (e.target.classList.contains('aso-test')) {
