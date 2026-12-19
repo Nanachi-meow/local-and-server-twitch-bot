@@ -7685,48 +7685,38 @@ document.querySelectorAll('.credit-card[data-twitch-login]').forEach((card) => {
 
 // ---------------- ⓘ подсказки по наведению ----------------
 // Пояснительные абзацы <p class="hint"> не висят текстом в интерфейсе: прячем и
-// вешаем значок ⓘ на ближайший заголовок/строку перед ними, текст — во всплывашке.
+// вешаем значок ⓘ на ближайший заголовок/строку перед ними. При наведении сам
+// абзац всплывает поверх (остаётся на своём месте в DOM — ссылки и кнопки в нём
+// работают как раньше), в него можно завести курсор и нажать.
 // Не трогаем: строки статуса/результата (у них id — их пишет код), пустые,
-// и гайды «📖 …» (их открывают специально, чтобы читать).
-const HINT_HTML = new WeakMap();
-const hintTip = document.createElement('div');
-hintTip.className = 'hint-tip hidden';
-document.body.appendChild(hintTip);
+// .keep (пустые списки/ошибки) и гайды «📖 …» (их открывают специально).
+const HINT_OF = new WeakMap(); // значок ⓘ → его абзац
 
 function hintSkip(p) {
-  // .keep — пустые списки/ошибки/«ничего не нашлось»: это не подсказка, а состояние
   if (p.id || p.classList.contains('keep') || !p.textContent.trim()) return true;
-  // со ссылками/кнопками/полями — это не пояснение, а часть интерфейса: оставляем на виду
-  if (p.querySelector('a, button, input, select, textarea, label')) return true;
   const d = p.closest('details');
   return Boolean(d && /📖/.test(d.querySelector(':scope > summary')?.textContent || ''));
 }
 
-function hintIcon(html) {
+function hintIcon(p) {
   const i = document.createElement('span');
   i.className = 'hint-i';
   i.tabIndex = 0;
   i.textContent = 'ⓘ';
-  HINT_HTML.set(i, html);
+  HINT_OF.set(i, p);
   return i;
 }
 
 function hintifyOne(p) {
   p.dataset.hinted = '1';
   if (hintSkip(p)) return;
-  const html = p.innerHTML;
-  p.style.display = 'none';
+  p.classList.add('hint-hidden');
   let prev = p.previousElementSibling;
-  while (prev && (prev.style.display === 'none' || prev.tagName === 'SCRIPT')) prev = prev.previousElementSibling;
-  if (prev) {
-    // уже есть ⓘ в конце этого элемента — дописываем туда же
-    const last = prev.lastElementChild;
-    if (last?.classList.contains('hint-i')) { HINT_HTML.set(last, HINT_HTML.get(last) + '<br><br>' + html); return; }
-    if (/^(INPUT|SELECT|TEXTAREA|BUTTON|IMG|BR|HR|CANVAS|TABLE)$/.test(prev.tagName)) prev.after(hintIcon(html));
-    else prev.appendChild(hintIcon(html));
-    return;
-  }
-  p.before(hintIcon(html)); // первым в блоке — значок на месте абзаца
+  while (prev && (prev.classList.contains('hint-hidden') || prev.style.display === 'none' || prev.tagName === 'SCRIPT')) prev = prev.previousElementSibling;
+  const icon = hintIcon(p);
+  if (!prev) { p.before(icon); return; } // первым в блоке — значок на месте абзаца
+  if (/^(INPUT|SELECT|TEXTAREA|BUTTON|IMG|BR|HR|CANVAS|TABLE)$/.test(prev.tagName)) prev.after(icon);
+  else prev.appendChild(icon);
 }
 
 function hintify(root) {
@@ -7738,32 +7728,39 @@ new MutationObserver((muts) => {
   for (const m of muts) for (const n of m.addedNodes) if (n.nodeType === 1) hintify(n);
 }).observe(document.body, { childList: true, subtree: true });
 
-function hintShow(icon) {
-  hintTip.innerHTML = HINT_HTML.get(icon) || '';
-  hintTip.classList.remove('hidden');
-  const r = icon.getBoundingClientRect();
-  const w = hintTip.offsetWidth, h = hintTip.offsetHeight;
-  let x = Math.min(window.innerWidth - w - 8, Math.max(8, r.left + r.width / 2 - w / 2));
-  let y = r.bottom + 6;
-  if (y + h > window.innerHeight - 8) y = Math.max(8, r.top - h - 6);
-  hintTip.style.left = `${x}px`;
-  hintTip.style.top = `${y}px`;
-}
-// прячем с задержкой: курсор успевает перейти со значка на всплывашку (там можно выделить текст)
+let hintOpen = null; // открытый абзац
 let hintHideTimer = null;
 const hintKeep = () => { clearTimeout(hintHideTimer); hintHideTimer = null; };
-const hintHide = () => { hintKeep(); hintTip.classList.add('hidden'); };
+function hintHide() {
+  hintKeep();
+  if (hintOpen) { hintOpen.classList.remove('hint-pop'); hintOpen = null; }
+}
+function hintShow(icon) {
+  const p = HINT_OF.get(icon);
+  if (!p || !p.isConnected) return;
+  if (hintOpen && hintOpen !== p) hintHide();
+  hintOpen = p;
+  p.classList.add('hint-pop');
+  const r = icon.getBoundingClientRect();
+  const w = p.offsetWidth, h = p.offsetHeight;
+  const x = Math.min(window.innerWidth - w - 8, Math.max(8, r.left + r.width / 2 - w / 2));
+  let y = r.bottom + 6;
+  if (y + h > window.innerHeight - 8) y = Math.max(8, r.top - h - 6);
+  p.style.left = `${x}px`;
+  p.style.top = `${y}px`;
+}
+// прячем с задержкой: курсор успевает перейти со значка на всплывашку и нажать ссылку/кнопку
 document.addEventListener('mouseover', (e) => {
   const i = e.target.closest?.('.hint-i');
   if (i) { hintKeep(); hintShow(i); return; }
-  if (e.target.closest?.('.hint-tip')) { hintKeep(); return; }
-  if (!hintTip.classList.contains('hidden') && !hintHideTimer) {
-    hintHideTimer = setTimeout(() => { hintHideTimer = null; hintTip.classList.add('hidden'); }, 250);
-  }
+  if (hintOpen && hintOpen.contains(e.target)) { hintKeep(); return; }
+  if (hintOpen && !hintHideTimer) hintHideTimer = setTimeout(hintHide, 300);
 });
-document.addEventListener('focusin', (e) => { if (e.target.classList?.contains('hint-i')) hintShow(e.target); });
-document.addEventListener('focusout', (e) => { if (e.target.classList?.contains('hint-i')) hintHide(); });
-window.addEventListener('scroll', hintHide, true);
+document.addEventListener('focusin', (e) => {
+  if (e.target.classList?.contains('hint-i')) { hintKeep(); hintShow(e.target); }
+  else if (hintOpen && !hintOpen.contains(e.target)) hintHide();
+});
+window.addEventListener('scroll', (e) => { if (!hintOpen?.contains(e.target)) hintHide(); }, true);
 
 poll();
 setInterval(poll, 2000);
