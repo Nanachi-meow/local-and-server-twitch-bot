@@ -1871,6 +1871,7 @@ export function loadSettings() {
         perUser: 2,      // максимум треков юзера в очереди подряд
         volume: 60,      // громкость плеера (0–100) — применяется в /music
         nowTemplate: '♪ {title} — заказал {by}', // что показывать на оверлее
+        requestsOverPlaylist: true, // заказы зрителей играют раньше треков плейлиста стримера (нет — чередуются)
         requestMode: 'command', // 'command' (через !ср) | 'reward' (наградой за баллы) | 'both' (наградой и командой)
         rewardName: '',        // название награды-заказа (для requestMode='reward')
         commandCooldown: 0,    // сек между заказами одного зрителя (0 = без кулдауна)

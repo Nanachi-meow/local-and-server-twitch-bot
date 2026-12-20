@@ -3,9 +3,19 @@
 import { loadJson, saveJson } from '../store.js';
 import { SONGS_FILE } from '../store.js';
 import { overlay } from './alerts.js';
-import { httpGet } from './proxy.js';
+import { httpGet, httpRequest } from './proxy.js';
 
 const VID_RE = /^[A-Za-z0-9_-]{11}$/;
+
+/** Перемешанные индексы 0..n-1 (Фишер–Йетс). */
+function shuffled(n) {
+  const a = [...Array(n).keys()];
+  for (let i = n - 1; i > 0; i -= 1) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
 
 /** Тест-треки плеера: первая попытка рикроллит, дальше — Bad Apple (счётчик навсегда в data/songs.json). */
 const TEST_TRACKS = {
@@ -79,21 +89,95 @@ async function fetchVideoInfo(videoId, proxy, fetcher = httpGet) {
   return { title, author, duration, viewCount };
 }
 
+/** ID плейлиста из ссылки (list=…) или голый ID (PL…/OL…/UU…/FL…/LL…/RD…). */
+export function parsePlaylistId(input) {
+  const raw = String(input || '').trim();
+  if (!raw) return null;
+  const m = raw.match(/[?&]list=([A-Za-z0-9_-]{10,64})/);
+  if (m) return m[1];
+  return /^(?:PL|OL|UU|FL|LL|RD|OLAK5uy_)[A-Za-z0-9_-]{8,62}$/.test(raw) ? raw : null;
+}
+
+/** «3:55» / «1:02:03» → секунды (0 — не поняли). */
+function lengthTextSec(t) {
+  const parts = String(t || '').trim().split(':').map((x) => Number(x));
+  if (!parts.length || parts.some((n) => !Number.isFinite(n))) return 0;
+  return parts.reduce((acc, n) => acc * 60 + n, 0);
+}
+
+/** Текст из { simpleText } | { runs: [{ text }] }. */
+function ytText(o) {
+  if (!o) return '';
+  if (typeof o.simpleText === 'string') return o.simpleText;
+  if (Array.isArray(o.runs)) return o.runs.map((r) => r?.text ?? '').join('');
+  return '';
+}
+
+/**
+ * Треки плейлиста YouTube без API-ключа: innertube /next (панель плейлиста на странице
+ * просмотра) отдаёт до 200 треков за раз; следующий кусок — запрос от последнего трека.
+ * Удалённые/приватные/стримы (без длины) пропускаются. → { title, items: [{ id, title, author, duration }] }
+ */
+export async function fetchPlaylist(listId, proxy, request = httpRequest, max = 1000) {
+  const context = { client: { clientName: 'WEB', clientVersion: '2.20241201.00.00', hl: 'ru', gl: 'RU' } };
+  const items = new Map();
+  let title = '';
+  let total = 0;
+  let from = null; // { videoId, playlistIndex } — откуда просить следующий кусок
+  for (let step = 0; step < 12; step += 1) {
+    const r = await request('https://www.youtube.com/youtubei/v1/next', {
+      proxy,
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ context, playlistId: listId, ...(from ?? {}) }),
+      timeoutMs: 30_000,
+      maxBytes: 24 * 1024 * 1024,
+    });
+    if (r.status !== 200) throw new Error(`YouTube ответил HTTP ${r.status}`);
+    let pl;
+    try { pl = JSON.parse(r.body)?.contents?.twoColumnWatchNextResults?.playlist?.playlist; } catch { throw new Error('YouTube прислал неожиданный ответ'); }
+    if (!pl) throw new Error('плейлист не найден — он приватный или ссылка битая');
+    title ||= String(pl.title || '');
+    total ||= Number(pl.totalVideos) || 0;
+    const list = Array.isArray(pl.contents) ? pl.contents : [];
+    let added = 0;
+    let lastPos = null;
+    list.forEach((c, i) => {
+      const v = c?.playlistPanelVideoRenderer;
+      if (!v?.videoId) return;
+      const idx = Number(ytText(v.indexText));
+      lastPos = { videoId: v.videoId, playlistIndex: Number.isInteger(idx) && idx > 0 ? idx - 1 : i };
+      if (items.has(v.videoId)) return;
+      const duration = lengthTextSec(ytText(v.lengthText));
+      if (!duration) return; // удалённое/приватное/стрим
+      items.set(v.videoId, { id: v.videoId, title: ytText(v.title), author: ytText(v.shortBylineText), duration });
+      added += 1;
+    });
+    // конец: новых нет / дошли до последнего номера / лимит
+    if (!added || !lastPos || items.size >= max || (total && (items.size >= total || lastPos.playlistIndex + 1 >= total))) break;
+    from = lastPos;
+  }
+  return { title, total, items: [...items.values()].slice(0, max) };
+}
+
 /**
  * Очередь заказов музыки: хранение в data/songs.json, события в оверлей (kind 'sr'),
  * деньги/economy — на стороне команд (points), менеджер только про очередь.
  * Пушит события: op: 'update' (очередь/текущая изменилась), 'play', 'stop', 'pause', 'resume'.
  */
 export class SongsManager {
-  constructor({ logs, settings, dataFile = SONGS_FILE, fetcher = httpGet }) {
+  constructor({ logs, settings, dataFile = SONGS_FILE, fetcher = httpGet, requester = httpRequest }) {
     this.logs = logs;
     this.settings = settings; // живой объект настроек (songs*, proxy*)
     this.dataFile = dataFile;
     this.fetcher = fetcher;
+    this.requester = requester; // POST-запросы (плейлисты YouTube)
     const stored = loadJson(this.dataFile, null) ?? {};
     this.queue = Array.isArray(stored.queue) ? stored.queue : [];
     this.history = Array.isArray(stored.history) ? stored.history : [];
     this.current = stored.current ?? null;
+    // 📃 фоновый плейлист стримера: { listId, title, items, order, pos, active, shuffle }
+    this.playlist = stored.playlist && Array.isArray(stored.playlist.items) ? stored.playlist : null;
     // пауза НЕ переживает рестарт: плеер в OBS после перезапуска стартует с нуля,
     // а застрявшее «на паузе» из прошлой сессии требовало ручного «Продолжить»
     // (симптом «музыку постоянно надо включать заново»)
@@ -114,6 +198,7 @@ export class SongsManager {
         queue: this.queue,
         history: this.history.slice(-50),
         current: this.current,
+        playlist: this.playlist,
         paused: this.paused,
         testCount: this.testCount || 0,
       });
@@ -137,6 +222,7 @@ export class SongsManager {
       volume: this.cfg().volume ?? 60,
       nowTemplate: this.cfg().nowTemplate || '♪ {title} (заказ {by})',
       playerCfg: this.cfg().playerCfg ?? null,
+      playlist: this.playlistInfo(),
     };
   }
 
@@ -221,8 +307,12 @@ export class SongsManager {
     return { song, position };
   }
 
-  /** Видео закончилось (сообщает плеер с /music). */
-  ended() {
+  /**
+   * Видео закончилось (сообщает плеер с /music). id — какое именно: запоздалый
+   * «ended» от прошлого трека (или ошибка видео после скипа) не скипает новый.
+   */
+  ended(id = null) {
+    if (id && this.current && this.current.id !== String(id)) return { stale: true };
     this.testing = null; // смена трека в эфире гасит тест
     if (!this.current) {
       this._emit('stop'); // пустая очередь: всё равно сообщаем — плеер сбрасывает UI
@@ -230,7 +320,7 @@ export class SongsManager {
     }
     this.history.push(this.current);
     this._dirty = true;
-    const next = this.queue.shift();
+    const next = this._pickNext(this.current);
     this.current = next ?? null;
     this.saveNow();
     if (next) this._emit('play');
@@ -274,6 +364,7 @@ export class SongsManager {
       this.current = null;
       this.queue = [];
       this.paused = false;
+      if (this.playlist) this.playlist.active = false; // стоп гасит и плейлист
       if (this.testing) { this.testing = null; this._emitTest('stop'); }
       this._dirty = true;
       this.saveNow();
@@ -290,6 +381,92 @@ export class SongsManager {
     const i = Number(index);
     if (!Number.isInteger(i) || i < 0 || i >= this.queue.length) return { error: 'нет такого номера в очереди' };
     this.queue.splice(i, 1);
+    this._dirty = true;
+    this.saveNow();
+    this._emit('update');
+    return { ok: true };
+  }
+
+  // ---------------- 📃 плейлист стримера ----------------
+
+  /**
+   * Следующий трек после prev: заказы зрителей или плейлист.
+   * requestsOverPlaylist (дефолт да): заказ всегда раньше следующего трека плейлиста;
+   * нет — чередуются: заказ, трек плейлиста, заказ…
+   */
+  _pickNext(prev) {
+    const pl = this.playlist;
+    if (!pl?.active || !pl.items?.length) return this.queue.shift() ?? null;
+    const requestsFirst = this.cfg().requestsOverPlaylist !== false;
+    if (this.queue.length && (requestsFirst || !prev || prev.playlist)) return this.queue.shift();
+    return this._playlistTake() ?? this.queue.shift() ?? null;
+  }
+
+  /** Взять следующий трек плейлиста (по кругу; ЧС пропускаем). */
+  _playlistTake() {
+    const pl = this.playlist;
+    if (!pl?.active || !pl.items?.length) return null;
+    const n = pl.items.length;
+    if (!Array.isArray(pl.order) || pl.order.length !== n) pl.order = [...Array(n).keys()];
+    for (let tries = 0; tries < n; tries += 1) {
+      if (pl.pos >= n) {
+        pl.pos = 0;
+        if (pl.shuffle) pl.order = shuffled(n); // новый круг — новый порядок
+      }
+      const it = pl.items[pl.order[pl.pos]];
+      pl.pos += 1;
+      if (!it || this.blacklistHas(it.id)) continue;
+      return { ...it, by: '', byName: 'плейлист', playlist: true, at: Date.now() };
+    }
+    return null;
+  }
+
+  /** Коротко о плейлисте для панели/оверлея (без списка треков). */
+  playlistInfo() {
+    const pl = this.playlist;
+    if (!pl) return null;
+    return { listId: pl.listId, title: pl.title, count: pl.items?.length ?? 0, active: Boolean(pl.active), shuffle: Boolean(pl.shuffle) };
+  }
+
+  /** ▶ Загрузить плейлист по ссылке и включить. Ничего не играет — стартует сразу. */
+  async playlistStart(url, { shuffle = false } = {}) {
+    if (!this.cfg().enabled) return { error: 'музыка выключена' };
+    const listId = parsePlaylistId(url);
+    if (!listId) return { error: 'не вижу плейлист в ссылке — нужна ссылка с list=…' };
+    let data;
+    try {
+      data = await fetchPlaylist(listId, this.settings?.proxy, this.requester);
+    } catch (e) {
+      return { error: `не смогла загрузить плейлист: ${e.message}` };
+    }
+    if (!data.items.length) return { error: 'в плейлисте нет доступных видео' };
+    const n = data.items.length;
+    this.playlist = {
+      listId,
+      title: data.title || listId,
+      items: data.items,
+      order: shuffle ? shuffled(n) : [...Array(n).keys()],
+      pos: 0,
+      active: true,
+      shuffle: Boolean(shuffle),
+    };
+    this._dirty = true;
+    if (!this.current) {
+      this.testing = null;
+      this.current = this._playlistTake();
+      this.saveNow();
+      this._emit(this.current ? 'play' : 'update');
+    } else {
+      this.saveNow();
+      this._emit('update');
+    }
+    return { title: this.playlist.title, count: n, total: data.total };
+  }
+
+  /** ⏹ Выключить плейлист: текущий трек доигрывает, дальше — только заказы. */
+  playlistStop() {
+    if (!this.playlist?.active) return { error: 'плейлист и так выключен' };
+    this.playlist.active = false;
     this._dirty = true;
     this.saveNow();
     this._emit('update');
@@ -322,7 +499,7 @@ export class SongsManager {
     if (qi >= 0) { this.queue.splice(qi, 1); this._dirty = true; }
     // играет сейчас — скипаем
     const wasCurrent = this.current?.id === id;
-    if (wasCurrent) this.current = this.queue.shift() ?? null;
+    if (wasCurrent) this.current = this._pickNext(this.current);
     if (qi >= 0 || wasCurrent) {
       this.saveNow();
       this._emit(wasCurrent ? 'play' : 'update');

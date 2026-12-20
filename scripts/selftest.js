@@ -1299,6 +1299,66 @@ ok('музыка: чс — удаление', !blDel.error && !sm.blacklistHas('
 const blBad = await sm.blacklistAdd('не-ссылка');
 ok('музыка: чс — не-ссылка отклоняется', Boolean(blBad.error));
 
+// ---------- музыка: 📃 плейлист стримера ----------
+{
+  const { parsePlaylistId } = await import('../src/bot/songs.js');
+  ok('плейлист: id из ссылки', parsePlaylistId('https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PLabcdefghij123&index=2') === 'PLabcdefghij123'
+    && parsePlaylistId('PLabcdefghij123') === 'PLabcdefghij123' && parsePlaylistId('https://youtu.be/dQw4w9WgXcQ') === null);
+  const panel = (id, n, len) => ({ playlistPanelVideoRenderer: { videoId: id, indexText: { simpleText: String(n) }, title: { simpleText: `T ${id}` }, shortBylineText: { runs: [{ text: 'A' }] }, ...(len ? { lengthText: { simpleText: len } } : {}) } });
+  let plCalls = 0;
+  const fakeReq = async (url, o) => {
+    plCalls += 1;
+    if (!String(url).includes('/youtubei/v1/next') || o.method !== 'POST') return { status: 400, body: '' };
+    return { status: 200, body: JSON.stringify({ contents: { twoColumnWatchNextResults: { playlist: { playlist: {
+      title: 'Мой плейлист', totalVideos: 3,
+      contents: [panel('plAAAAAAAA1', 1, '3:00'), panel('plBBBBBBBB2', 2, null), panel('plCCCCCCCC3', 3, '1:02:03')],
+    } } } } }) };
+  };
+  const plSet = { songs: { enabled: true, maxLenSec: 600, perUser: 2 } };
+  const plFile = path.join(process.env.BOT_DATA_DIR, 'songs-pl.json');
+  const pm = new SongsManager({ logs, settings: plSet, dataFile: plFile, fetcher: fakeFetcher, requester: fakeReq });
+  const st0 = await pm.playlistStart('https://www.youtube.com/playlist?list=PLabcdefghij123');
+  ok('плейлист: загрузился, трек без длины пропущен', !st0.error && st0.count === 2 && st0.title === 'Мой плейлист' && plCalls === 1);
+  ok('плейлист: стартует сразу, если ничего не играет', pm.current?.id === 'plAAAAAAAA1' && pm.current.playlist === true && pm.current.duration === 180);
+  ok('плейлист: в state есть сводка без списка треков', pm.state().playlist?.count === 2 && pm.state().playlist.active === true && !('items' in pm.state().playlist));
+  await pm.add({ videoId: 'reqAAAAAAA1', by: 'u1', byName: 'U1' });
+  ok('плейлист: заказ не прерывает текущий трек', pm.current?.id === 'plAAAAAAAA1' && pm.queue.length === 1);
+  ok('плейлист: запоздалый ended чужого трека игнорируется', pm.ended('someoldtrk1').stale === true && pm.current?.id === 'plAAAAAAAA1');
+  pm.ended('plAAAAAAAA1');
+  ok('плейлист: заказ зрителя раньше плейлиста', pm.current?.id === 'reqAAAAAAA1' && !pm.current.playlist);
+  pm.ended();
+  ok('плейлист: очередь пуста — снова плейлист', pm.current?.id === 'plCCCCCCCC3' && pm.current.duration === 3723);
+  pm.ended();
+  ok('плейлист: по кругу', pm.current?.id === 'plAAAAAAAA1');
+  // чередование
+  plSet.songs.requestsOverPlaylist = false;
+  await pm.add({ videoId: 'reqBBBBBBB2', by: 'u2', byName: 'U2' });
+  await pm.add({ videoId: 'reqCCCCCCC3', by: 'u3', byName: 'U3' });
+  pm.ended();
+  ok('плейлист: чередование — после плейлиста заказ', pm.current?.id === 'reqBBBBBBB2');
+  pm.ended();
+  ok('плейлист: чередование — после заказа трек плейлиста', pm.current?.playlist === true && pm.queue.length === 1);
+  pm.ended();
+  ok('плейлист: чередование — снова заказ', pm.current?.id === 'reqCCCCCCC3');
+  pm.saveNow();
+  const plStored = JSON.parse(fs.readFileSync(plFile, 'utf8'));
+  ok('плейлист: сохраняется в файл', plStored.playlist?.items?.length === 2 && plStored.playlist.active === true);
+  const pm2 = new SongsManager({ logs, settings: plSet, dataFile: plFile, fetcher: fakeFetcher, requester: fakeReq });
+  ok('плейлист: переживает рестарт', pm2.playlistInfo()?.active === true && pm2.playlist.items.length === 2);
+  ok('плейлист: выключение', !pm.playlistStop().error && pm.playlistStop().error);
+  pm.ended();
+  ok('плейлист: выключен — после заказа тишина', pm.current === null);
+  const badPl = await pm.playlistStart('https://youtu.be/dQw4w9WgXcQ');
+  ok('плейлист: ссылка без list= отклоняется', Boolean(badPl.error) && plCalls === 1);
+  await pm.playlistStart('PLabcdefghij123', { shuffle: true });
+  pm.control('stop');
+  ok('плейлист: ⏹ Стоп гасит и плейлист', pm.playlist.active === false && pm.current === null);
+  const srp = fs.readFileSync(new URL('../src/public/sr-player.js', import.meta.url), 'utf8');
+  ok('плеер: ошибка видео скипает, ended с id', srp.includes('onError') && /op: 'ended', id: lastVideoId/.test(srp));
+  const idxHtml = fs.readFileSync(new URL('../src/public/index.html', import.meta.url), 'utf8');
+  ok('панель: карточка плейлиста', ['sg-pl-url', 'sg-pl-start', 'sg-pl-stop', 'sg-pl-shuffle', 'sg-pl-reqfirst'].every((id) => idxHtml.includes(`id="${id}"`)));
+}
+
 // чс выкидывает трек из очереди
 await sm.add({ videoId: 'zzzz3333333', by: 'Vova', byName: 'Vova' });
 ok('музыка: трек в очереди перед блокировкой', sm.queue.some((s) => s.id === 'zzzz3333333'));

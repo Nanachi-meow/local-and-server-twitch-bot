@@ -38,6 +38,7 @@ export function mergeSongs(cur, a, ctx = {}, warnings = []) {
   if (a.perUser !== undefined) cur.perUser = Math.max(1, Math.min(10, Number(a.perUser) || 2));
   if (a.volume !== undefined) cur.volume = Math.max(0, Math.min(100, Math.round(Number(a.volume) || 0)));
   if (a.nowTemplate !== undefined) cur.nowTemplate = String(a.nowTemplate).slice(0, 200);
+  if (a.requestsOverPlaylist !== undefined) cur.requestsOverPlaylist = Boolean(a.requestsOverPlaylist);
   // способ заказов + ограничения + доступ
   // способ приёма заказов: command | reward | both (наградой и командой).
   // Мусор не применяется и НЕ молча превращается в дефолт — прежнее значение

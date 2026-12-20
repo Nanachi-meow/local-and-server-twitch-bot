@@ -30,7 +30,9 @@
     const el = document.getElementById('sr-now');
     if (!el) return;
     if (!current) { el.classList.add('hidden'); return; }
-    const text = nowTemplate
+    // трек из плейлиста стримера — без «заказал …»
+    const tpl = current.playlist ? nowTemplate.replace(/\s*(?:[—–\-|·(]\s*)?[^{}—–\-|·(]*\{by\}\)?/, '') : nowTemplate;
+    const text = tpl
       .replaceAll('{title}', current.title || '')
       .replaceAll('{by}', current.byName || current.by || '')
       .replaceAll('{author}', current.author || '')
@@ -59,14 +61,19 @@
         events: {
           onReady: () => { if (current) playCurrent(); },
           onStateChange: (e) => {
-            if (e.data === YT.PlayerState.ENDED) {
-              fetch('/api/songs', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ op: 'ended' }) })
-                .then((r) => r.json()).catch(() => {});
-            }
+            if (e.data === YT.PlayerState.ENDED) reportEnded();
           },
+          // видео не играет (запрещено встраивание/удалено/регион) — скипаем, а не висим
+          onError: () => { setTimeout(reportEnded, 1500); },
         },
       });
     };
+  }
+
+  function reportEnded() {
+    // id — чтобы запоздалый сигнал прошлого трека не скипнул следующий
+    fetch('/api/songs', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ op: 'ended', id: lastVideoId }) })
+      .then((r) => r.json()).catch(() => {});
   }
 
   function playCurrent() {

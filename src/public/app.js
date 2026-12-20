@@ -5736,8 +5736,9 @@ function __sgApplyState(st) {
   if (!st) return;
   __songsPaused = Boolean(st.paused);
   __songsTesting = false; // «sr»-событие = реальный трек, теста больше нет
+  sgPlaylistStatus(st.playlist);
   $('#sg-current').innerHTML = st.current
-    ? `▶ <b>${esc(st.current.title)}</b> — заказал ${esc(st.current.byName || st.current.by)}${st.paused ? ' · <b>на паузе</b>' : ''}`
+    ? `▶ <b>${esc(st.current.title)}</b> — ${st.current.playlist ? '📃 из плейлиста' : `заказал ${esc(st.current.byName || st.current.by)}`}${st.paused ? ' · <b>на паузе</b>' : ''}`
     : 'Ничего не играет';
   // очередь: текущий трек — первой строкой с пометкой «сейчас играет» (его нельзя
   // «убрать из очереди» — есть Скип), следующие — с позициями, как их называют
@@ -5748,7 +5749,7 @@ function __sgApplyState(st) {
     <tr class="sg-now-row" title="сейчас играет">
       <td>▶</td>
       <td class="cellresp"><span class="sg-title-link" data-id="${esc(st.current.id)}" title="клик — скопировать ссылку">${esc(st.current.title)}</span></td>
-      <td class="cellname">${sgDonMark(st.current)}${esc(st.current.byName || st.current.by)}</td>
+      <td class="cellname">${st.current.playlist ? '📃 плейлист' : `${sgDonMark(st.current)}${esc(st.current.byName || st.current.by)}`}</td>
       <td>
         <button class="act ghost sg-bl" data-id="${esc(st.current.id)}" data-title="${esc(st.current.title)}" title="в чёрный список (и скипнуть)">🚫</button>
       </td>
@@ -5872,6 +5873,7 @@ async function loadSongsTab() {
   fill('sg-maxlen-min', 'value', Math.round((s.maxLenSec ?? 600) / 60));
   fill('sg-minviews', 'value', String(s.minViews ?? 0));
   fill('sg-template', 'value', String(s.nowTemplate ?? '♪ {title} — заказал {by}'));
+  fill('sg-pl-reqfirst', 'checked', s.requestsOverPlaylist !== false);
   // правила заказов
   fill('sg-mode', 'value', String(s.requestMode ?? 'command'));
   fill('sg-reward-name', 'value', String(s.rewardName ?? ''));
@@ -5975,6 +5977,50 @@ $('#sg-save').addEventListener('click', async () => {
       nowTemplate: $('#sg-template').value,
     });
     toast('Настройки музыки сохранены ✅');
+  } catch (e) { toast(e.message, true); }
+});
+
+// ---------- 📃 плейлист стримера ----------
+function sgPlaylistStatus(pl) {
+  const el = $('#sg-pl-status');
+  if (!el) return;
+  if (!pl) { el.textContent = ''; return; }
+  el.textContent = `${pl.active ? '▶ играет' : '⏹ выключен'}: «${pl.title}» — ${pl.count} трек(ов)${pl.shuffle ? ' · вперемешку' : ''}`;
+  const shuf = $('#sg-pl-shuffle');
+  if (shuf && document.activeElement !== shuf) shuf.checked = Boolean(pl.shuffle);
+}
+
+$('#sg-pl-start').addEventListener('click', async () => {
+  const url = $('#sg-pl-url').value.trim();
+  if (!url) { toast('Вставь ссылку на плейлист YouTube', true); return; }
+  const btn = $('#sg-pl-start');
+  btn.disabled = true;
+  $('#sg-pl-status').textContent = '⏳ загружаю плейлист…';
+  try {
+    const r = await api('/api/actions/srplaylist', { method: 'POST', body: JSON.stringify({ url, shuffle: $('#sg-pl-shuffle').checked }) });
+    toast(`📃 Плейлист «${r.title}»: ${r.count} трек(ов)`);
+    $('#sg-pl-url').value = '';
+    __sgApplyState(await api('/api/songs'));
+  } catch (e) {
+    toast(e.message, true);
+    $('#sg-pl-status').textContent = '';
+    api('/api/songs').then(__sgApplyState).catch(() => {});
+  } finally { btn.disabled = false; }
+});
+
+$('#sg-pl-stop').addEventListener('click', async () => {
+  try {
+    await api('/api/actions/srplaylistoff', { method: 'POST', body: '{}' });
+    toast('📃 Плейлист выключен — дальше только заказы');
+    __sgApplyState(await api('/api/songs'));
+  } catch (e) { toast(e.message, true); }
+});
+
+$('#sg-pl-reqfirst').addEventListener('change', async () => {
+  if (!(await ensureSgHydrated())) { toast('Форма ещё не загрузилась с сервера — секунду', true); return; }
+  try {
+    await putSongsDiff({ requestsOverPlaylist: $('#sg-pl-reqfirst').checked });
+    toast($('#sg-pl-reqfirst').checked ? 'Заказы зрителей — раньше плейлиста ✅' : 'Заказы и плейлист чередуются ✅');
   } catch (e) { toast(e.message, true); }
 });
 
@@ -6133,7 +6179,8 @@ function plpK() { const s = $('#plp-stage'); return s ? s.clientWidth / 1920 : 0
 
 function plpMarqueeText() {
   const cur = window.__songsState?.current;
-  if (cur) return (window.__settings?.songs?.nowTemplate || '♪ {title} — заказал {by}')
+  const tpl = window.__settings?.songs?.nowTemplate || '♪ {title} — заказал {by}';
+  if (cur) return (cur.playlist ? tpl.replace(/\s*(?:[—–\-|·(]\s*)?[^{}—–\-|·(]*\{by\}\)?/, '') : tpl)
     .replaceAll('{title}', cur.title || '')
     .replaceAll('{by}', cur.byName || cur.by || '')
     .replaceAll('{author}', cur.author || '');

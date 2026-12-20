@@ -756,7 +756,7 @@ export function createHttpServer({ app }) {
       const op = String(body?.op || '');
       // 'ended' и 'hello' звонит плеер с /music; остальное — панель
       let r;
-      if (op === 'ended') r = app.songs.ended();
+      if (op === 'ended') r = app.songs.ended(body?.id ? String(body.id) : null);
       else if (op === 'remove') r = app.songs.removeAt(body.index);
       else if (op === 'hello') r = { ok: true };
       else if (op === 'test') r = app.songs.test();

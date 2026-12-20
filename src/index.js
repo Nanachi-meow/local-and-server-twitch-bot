@@ -1656,6 +1656,16 @@ const app = {
         if (r.error) throw new Error(r.error);
         return { next: Boolean(r.next) };
       }
+      case 'srplaylist': { // 📃 включить плейлист YouTube (только из панели — для стримера)
+        const r = await songs.playlistStart(String(body.url || ''), { shuffle: Boolean(body.shuffle) });
+        if (r.error) throw new Error(r.error);
+        return r;
+      }
+      case 'srplaylistoff': { // 📃 выключить плейлист
+        const r = songs.playlistStop();
+        if (r.error) throw new Error(r.error);
+        return r;
+      }
       case 'srclear': { // очистить очередь из панели
         return songs.clear();
       }

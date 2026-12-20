@@ -724,6 +724,17 @@
             <input id="sg-bl-add" class="wide" placeholder="вставь ссылку YouTube…" />
             <button class="act" id="sg-bl-add-btn">🚫 Заблокировать</button>
           </div>
+          <h2>📃 Плейлист стримера</h2>
+          <div class="evcard">
+            <div class="addrow">
+              <input id="sg-pl-url" class="wide" placeholder="ссылка на плейлист YouTube…" title="ссылка с list=… — плейлист должен быть открытым или доступным по ссылке" />
+              <button class="act" id="sg-pl-start" title="загрузить плейлист и играть его, пока нет заказов">▶ Включить</button>
+              <button class="act ghost" id="sg-pl-stop" title="выключить: текущий трек доиграет, дальше — только заказы">⏹</button>
+            </div>
+            <label class="hint" title="треки плейлиста в случайном порядке, на каждом круге — новый"><input type="checkbox" id="sg-pl-shuffle" /> перемешать</label>
+            <label class="hint" title="вкл — заказ зрителя играет сразу после текущего трека, раньше плейлиста; выкл — заказы и треки плейлиста чередуются по одному"><input type="checkbox" id="sg-pl-reqfirst" /> заказы зрителей — выше плейлиста</label>
+            <p id="sg-pl-status" class="hint"></p>
+          </div>
           <h2>📋 Очередь и текущий трек</h2>
           <div id="sg-current" class="hint">Ничего не играет</div>
           <table class="cmds">
