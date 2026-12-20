@@ -48,6 +48,10 @@ import {
 } from './config.js';
 import { SETTINGS_FILE, saveJson, DONATIMER_BACKUP_FILE, GOALS_FILE } from './store.js';
 import { createRequire } from 'node:module';
+// значок в трее при любом способе запуска (Windows; из start-bot.bat — уже в трее)
+import { ensureTray } from './tray-hook.js';
+import { ROOT as TRAY_ROOT, DATA_DIR as TRAY_DATA_DIR } from './store.js';
+ensureTray({ root: TRAY_ROOT, dataDir: TRAY_DATA_DIR });
 import fs from 'node:fs';
 
 // версия — единственный источник правды package.json (его же читает апдейтер и GitHub)

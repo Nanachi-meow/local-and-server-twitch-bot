@@ -350,6 +350,28 @@ ok('доступ: после отката мод снова может', soModBa
     !/Start-Process node[^\n]*-WindowStyle Hidden/.test(updPs));
 }
 
+// ---------- 🖥 трей при любом способе запуска (src/tray-hook.js) ----------
+{
+  const { ensureTray, trayAlive } = await import('../src/tray-hook.js');
+  const trayPs = fs.readFileSync(new URL('./tray.ps1', import.meta.url), 'utf8');
+  const indexJs = fs.readFileSync(new URL('../src/index.js', import.meta.url), 'utf8');
+  const tdir = fs.mkdtempSync(path.join(os.tmpdir(), 'tray-'));
+  ok('трей-хук: не Windows — ничего не делает', ensureTray({ root: tdir, dataDir: tdir, platform: 'linux', env: {} }).skipped === true);
+  ok('трей-хук: запущен из трея (BOT_TRAY=1) — ничего не делает',
+    ensureTray({ root: tdir, dataDir: tdir, platform: 'win32', env: { BOT_TRAY: '1' } }).skipped === true && !fs.existsSync(path.join(tdir, '.tray-adopt')));
+  ok('трей-хук: BOT_NO_TRAY=1 — выключено', ensureTray({ root: tdir, dataDir: tdir, platform: 'win32', env: { BOT_NO_TRAY: '1' } }).skipped === true);
+  ok('трей-хук: нет .tray.pid — трея нет', trayAlive(tdir) === false);
+  fs.writeFileSync(path.join(tdir, '.tray.pid'), String(process.pid));
+  ok('трей-хук: pid жив, но это не powershell — трея нет', trayAlive(tdir, { exec: () => '"node.exe","123","Console","1","50 000 K"' }) === false);
+  ok('трей-хук: pid жив и это powershell — трей есть', trayAlive(tdir, { exec: () => '"powershell.exe","123","Console","1","90 000 K"' }) === true);
+  fs.writeFileSync(path.join(tdir, '.tray.pid'), '999999999');
+  ok('трей-хук: мёртвый pid — трея нет', trayAlive(tdir) === false);
+  fs.rmSync(tdir, { recursive: true, force: true });
+  ok('трей: умеет подхватывать чужой node (-Adopt, .tray-adopt), своему ставит BOT_TRAY',
+    /\[int\]\$Adopt/.test(trayPs) && trayPs.includes('.tray-adopt') && trayPs.includes("$env:BOT_TRAY = '1'") && /function Adopt-Bot/.test(trayPs));
+  ok('index.js при старте зовёт ensureTray', /import \{ ensureTray \} from '\.\/tray-hook\.js'/.test(indexJs) && /ensureTray\(\{ root:/.test(indexJs));
+}
+
 // ---------- скоупы входа стримером: только настоящие скоупы Twitch ----------
 {
   const { BROADCASTER_SCOPES } = await import('../src/twitch/broadcaster-auth.js');
