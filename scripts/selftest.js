@@ -369,6 +369,8 @@ ok('доступ: после отката мод снова может', soModBa
   fs.rmSync(tdir, { recursive: true, force: true });
   ok('трей: умеет подхватывать чужой node (-Adopt, .tray-adopt), своему ставит BOT_TRAY',
     /\[int\]\$Adopt/.test(trayPs) && trayPs.includes('.tray-adopt') && trayPs.includes("$env:BOT_TRAY = '1'") && /function Adopt-Bot/.test(trayPs));
+  // New-Object T($a, 'x' + $y): запятая сильнее плюса → лишний аргумент, мьютекс трея не создавался
+  ok('трей: New-Object без «+» внутри списка аргументов', !trayPs.split('\n').some((l) => /^\s*[^#]*New-Object\s+[\w.]+\([^)]*,[^)]*\+/.test(l)));
   ok('index.js при старте зовёт ensureTray', /import \{ ensureTray \} from '\.\/tray-hook\.js'/.test(indexJs) && /ensureTray\(\{ root:/.test(indexJs));
 }
 

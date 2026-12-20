@@ -31,7 +31,9 @@ function Show-Console {
 }
 
 # второй запуск, когда трей уже есть: просто показать логи и панель
-$mutex = New-Object System.Threading.Mutex($false, 'Local\TwitchBotTray_' + ($botDir.ToLower() -replace '[^a-z0-9]', '_'))
+# имя считаем заранее: в New-Object T($false, 'a' + $b) запятая сильнее плюса — уходило 3 аргумента
+$mutexName = 'Local\TwitchBotTray_' + ($botDir.ToLower() -replace '[^a-z0-9]', '_')
+$mutex = [System.Threading.Mutex]::new($false, $mutexName)
 if (-not $mutex.WaitOne(0)) {
   if ($Adopt -gt 0) { exit 0 }   # трей уже есть — он сам подхватит бота через .tray-adopt
   Show-Console
