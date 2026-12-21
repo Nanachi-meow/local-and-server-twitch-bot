@@ -4258,6 +4258,7 @@ ok('obs: ошибка переключения подсказывает дост
 
   ok('чат-виджет: роль стримера по id', chatRole(mkMsg({ chatter_user_id: '1' }), '1') === 'broadcaster');
   ok('чат-виджет: роль мода по бейджу', chatRole(mkMsg({ badges: [{ set_id: 'moderator' }] }), '1') === 'mod');
+  ok('чат-виджет: главный модер (lead_moderator) = мод', chatRole(mkMsg({ badges: [{ set_id: 'lead_moderator' }] }), '1') === 'mod');
   ok('чат-виджет: роль vip по бейджу', chatRole(mkMsg({ badges: [{ set_id: 'vip' }] }), '1') === 'vip');
   ok('чат-виджет: founder считается сабом', chatRole(mkMsg({ badges: [{ set_id: 'founder' }] }), '1') === 'sub');
   ok('чат-виджет: обычный зритель → all', chatRole(mkMsg(), '1') === 'all');

@@ -328,7 +328,7 @@ export function agentUserAllowed(user, cfg, broadcasterId) {
   const isStreamer = (user?.userId && broadcasterId && String(user.userId) === String(broadcasterId))
     || sets.has('broadcaster');
   if (isStreamer) return u.streamer !== false; // дефолт: стримеру можно всегда
-  if (sets.has('moderator') && u.mods) return true;
+  if ((sets.has('moderator') || sets.has('lead_moderator')) && u.mods) return true;
   if (sets.has('vip') && u.vips) return true;
   if ((sets.has('subscriber') || sets.has('founder')) && u.subs) return true;
   // фоловеры по бейджам не видны — вызывающий спросит Twitch (isFollower) сам

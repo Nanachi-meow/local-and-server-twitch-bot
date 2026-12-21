@@ -576,7 +576,7 @@ function userLevelBadge(m, broadcasterId) {
   const sets = new Set(badges.map((b) => b.set_id || b.setId || b.id));
   if (m?.chatter_user_id && broadcasterId && String(m.chatter_user_id) === String(broadcasterId)) return 'broadcaster';
   if (sets.has('broadcaster')) return 'broadcaster';
-  if (sets.has('moderator')) return 'mod';
+  if (sets.has('moderator') || sets.has('lead_moderator')) return 'mod';
   if (sets.has('vip')) return 'vip';
   if (sets.has('subscriber') || sets.has('founder')) return 'sub';
   return 'everyone';

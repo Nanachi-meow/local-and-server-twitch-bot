@@ -78,7 +78,7 @@ export function nickTextColor(userColor, chipBg, fallback) {
 }
 
 /** Приоритет бейджей ролей для чипа (subscriber не нужен — саб уже отмечен звёздочкой темы). */
-export const BADGE_PRIORITY = ['broadcaster', 'moderator', 'vip', 'artist'];
+export const BADGE_PRIORITY = ['broadcaster', 'lead_moderator', 'moderator', 'vip', 'artist'];
 
 /** из badges EventSub ([{id}|{set_id}|{setId}]) → топ-2 по приоритету, [{id}]. */
 export function pickBadges(badges = []) {
@@ -152,7 +152,7 @@ export function chatRole(m = {}, broadcasterId = '') {
   if (m?.chatter_user_id && broadcasterId && String(m.chatter_user_id) === String(broadcasterId)) return 'broadcaster';
   const sets = new Set((m?.badges ?? []).map((b) => b?.set_id || b?.setId || b?.id).filter(Boolean));
   if (sets.has('broadcaster')) return 'broadcaster';
-  if (sets.has('moderator')) return 'mod';
+  if (sets.has('moderator') || sets.has('lead_moderator')) return 'mod';
   if (sets.has('vip')) return 'vip';
   if (sets.has('subscriber') || sets.has('founder')) return 'sub';
   return 'all';

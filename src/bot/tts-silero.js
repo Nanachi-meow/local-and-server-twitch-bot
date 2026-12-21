@@ -148,7 +148,7 @@ export function ttsUserLevel(event) {
   if (event?.chatter_user_id && String(event.chatter_user_id) === String(event?.broadcaster_user_id ?? '')) return 4;
   const sets = new Set((Array.isArray(event?.badges) ? event.badges : []).map((b) => b?.set_id));
   if (sets.has('broadcaster')) return 4;
-  if (sets.has('moderator')) return 3;
+  if (sets.has('moderator') || sets.has('lead_moderator')) return 3;
   if (sets.has('vip')) return 2;
   if (sets.has('subscriber') || sets.has('founder')) return 1;
   return 0;

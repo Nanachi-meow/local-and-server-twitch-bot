@@ -186,7 +186,7 @@ export function userLevel(badges = [], userId, broadcasterId) {
   if (userId && broadcasterId && String(userId) === String(broadcasterId)) return 'broadcaster';
   const sets = new Set((badges || []).map((b) => b.set_id || b.setId || b.id));
   if (sets.has('broadcaster')) return 'broadcaster';
-  if (sets.has('moderator')) return 'mod';
+  if (sets.has('moderator') || sets.has('lead_moderator')) return 'mod';
   if (sets.has('vip')) return 'vip';
   if (sets.has('subscriber') || sets.has('founder')) return 'sub';
   return 'everyone';

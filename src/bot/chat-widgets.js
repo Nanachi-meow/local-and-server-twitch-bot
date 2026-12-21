@@ -595,14 +595,14 @@ export function seMessageEvent(msg, { broadcasterId = '' } = {}) {
     'first-msg': '0',
     flags: '',
     id: msg.id,
-    mod: has('moderator') ? '1' : '0',
+    mod: (has('moderator') || has('lead_moderator')) ? '1' : '0',
     'returning-chatter': '0',
     'room-id': String(broadcasterId),
     subscriber: msg.sub ? '1' : '0',
     'tmi-sent-ts': String(msg.time),
     turbo: has('turbo') ? '1' : '0',
     'user-id': msg.userId,
-    'user-type': has('moderator') ? 'mod' : '',
+    'user-type': (has('moderator') || has('lead_moderator')) ? 'mod' : '',
   };
   if (has('vip')) tags.vip = '1';
   if (msg.bits) tags.bits = String(msg.bits);
