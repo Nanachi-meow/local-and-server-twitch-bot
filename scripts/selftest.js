@@ -1449,6 +1449,14 @@ songsSettings.songs.perUser = 2;
   ok('музыка донатом: мердж — поля и клампы, соседи целы', mcur.donateEnabled === true && mcur.donateMinRub === 1 && mcur.donatePriority === true && mcur.perUser === 3);
   mergeSongs(mcur, { donateMinRub: 'мусор' });
   ok('музыка донатом: мердж — мусор в сумме → 100', mcur.donateMinRub === 100);
+  const blCur = {};
+  mergeSongs(blCur, { blacklist: Array.from({ length: 1200 }, (_, i) => ({ id: `v${i}`, title: `t${i}` })) });
+  ok('чёрный список треков: мердж не режет большой список (1200 → 1200)', blCur.blacklist.length === 1200 && blCur.blacklist[1199].id === 'v1199');
+  const blApp = fs.readFileSync(new URL('../src/public/app.js', import.meta.url), 'utf8');
+  const blHtml = fs.readFileSync(new URL('../src/public/index.html', import.meta.url), 'utf8');
+  ok('чёрный список треков: в панели прокрутка, поиск и счётчик',
+    blHtml.includes('id="sg-bl-search"') && blHtml.includes('id="sg-bl-count"') && blHtml.includes('class="bl-list"')
+    && blApp.includes("$('#sg-bl-search')?.addEventListener('input'") && blApp.includes('class="bl-del"'));
 }
 
 // переименование команды заказа (settings.songs.commandName) — синоим «ср»

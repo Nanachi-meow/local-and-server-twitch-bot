@@ -5914,15 +5914,31 @@ function sgSyncModeRows() {
 $('#sg-mode').addEventListener('change', sgSyncModeRows);
 
 /** список чёрного списка: просмотр + копия ссылки + убрать из ЧС */
+let blacklistCache = [];
 function renderBlacklist(list) {
+  blacklistCache = Array.isArray(list) ? list : [];
   const box = $('#sg-bl-list');
   if (!box) return;
-  box.innerHTML = (list || []).map((x) => `
-    <div class="chips" style="margin-bottom:6px">
-      <span class="chip" title="клик — скопировать ссылку" style="cursor:pointer" data-bl-copy="${esc(x.id)}">🚫 ${esc(x.title || `youtu.be/${x.id}`)}</span>
-      <button class="act ghost bl-del" data-id="${esc(x.id)}" title="убрать из чёрного списка">✕</button>
-    </div>`).join('') || '<p class="hint keep">Пусто — заблокированных треков нет. Кнопка 🚫 в очереди добавляет их сюда одним кликом.</p>';
+  const n = blacklistCache.length;
+  const cnt = $('#sg-bl-count');
+  if (cnt) cnt.textContent = n ? `(${n})` : '';
+  const search = $('#sg-bl-search');
+  if (search) search.hidden = n < 6;
+  const q = (search && !search.hidden ? search.value : '').trim().toLowerCase();
+  // свежедобавленные — сверху
+  const shown = blacklistCache.slice().reverse()
+    .filter((x) => !q || String(x.title || '').toLowerCase().includes(q) || String(x.id || '').toLowerCase().includes(q));
+  if (!n) { box.innerHTML = '<p class="hint keep">Пусто — заблокированных треков нет. Кнопка 🚫 в очереди добавляет их сюда одним кликом.</p>'; return; }
+  if (!shown.length) { box.innerHTML = '<p class="hint keep">Ничего не нашлось.</p>'; return; }
+  box.innerHTML = shown.map((x) => {
+    const t = x.title || `youtu.be/${x.id}`;
+    return `<div class="bl-row">
+      <span class="bl-title" title="${esc(t)} — клик: скопировать ссылку" data-bl-copy="${esc(x.id)}">${esc(t)}</span>
+      <button class="bl-del" data-id="${esc(x.id)}" title="убрать из чёрного списка">✕</button>
+    </div>`;
+  }).join('');
 }
+$('#sg-bl-search')?.addEventListener('input', () => renderBlacklist(blacklistCache));
 
 $('#sg-bl-list').addEventListener('click', async (e) => {
   const copy = e.target.closest('[data-bl-copy]');

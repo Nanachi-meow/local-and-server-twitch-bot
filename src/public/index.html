@@ -718,8 +718,9 @@
             <p class="hint">Зритель шлёт донат со ссылкой YouTube в сообщении (DonationAlerts / DonatePay / DonateX). Длина, просмотры и чёрный список проверяются как обычно; роли, кулдаун и лимит «треков подряд» — нет. Деньги бот не вернёт: если трек не подошёл, напишет об этом в чат. Донат без ссылки — обычный донат.</p>
             <div class="row"><button class="act" id="sg-don-save">Сохранить</button></div>
           </div>
-          <h2>🚫 Чёрный список треков</h2>
-          <div id="sg-bl-list"></div>
+          <h2>🚫 Чёрный список треков <span class="bl-count" id="sg-bl-count"></span></h2>
+          <input id="sg-bl-search" class="wide bl-search" placeholder="🔍 поиск по чёрному списку…" title="фильтр по названию или id ролика" hidden />
+          <div id="sg-bl-list" class="bl-list"></div>
           <div class="addrow" style="margin-top:8px">
             <input id="sg-bl-add" class="wide" placeholder="вставь ссылку YouTube…" />
             <button class="act" id="sg-bl-add-btn">🚫 Заблокировать</button>

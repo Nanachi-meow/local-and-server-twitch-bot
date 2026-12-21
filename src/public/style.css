@@ -1121,3 +1121,15 @@ p.hint.hint-pop code { font-size: 12px; }
 #banner::after { content: '✕'; position: absolute; right: 12px; top: 50%; transform: translateY(-50%); opacity: .6; }
 #banner:hover::after { opacity: 1; }
 #toast { cursor: pointer; }
+
+/* чёрный список треков: компактные строки + прокрутка, чтобы сотни треков не растягивали страницу */
+.bl-count { color: var(--muted); font-weight: 400; font-size: .8em; }
+.bl-search { margin: 0 0 6px; }
+.bl-list { max-height: 320px; overflow-y: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--card2); }
+.bl-list:has(> p) { border: 0; background: none; max-height: none; }
+.bl-row { display: flex; align-items: center; gap: 8px; padding: 4px 6px 4px 10px; border-bottom: 1px solid var(--line); font-size: 13px; }
+.bl-row:last-child { border-bottom: 0; }
+.bl-row:hover { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.bl-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; color: var(--text); }
+.bl-del { flex: none; background: none; border: 0; color: var(--muted); cursor: pointer; font-size: 14px; line-height: 1; padding: 4px 6px; border-radius: 6px; }
+.bl-del:hover { color: var(--err); background: color-mix(in srgb, var(--err) 15%, transparent); }

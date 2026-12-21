@@ -83,7 +83,7 @@ export function mergeSongs(cur, a, ctx = {}, warnings = []) {
     cur.blacklist = a.blacklist
       .map((x) => ({ id: String(x?.id || '').slice(0, 20), title: String(x?.title || '').slice(0, 200) }))
       .filter((x) => x.id)
-      .slice(0, 300);
+      .slice(0, 5000);
   }
   // раскладка-оверлей OBS-плеера: объекты (видео/строка/подложка/свои картинки)
   // двигаются/масштабируются в редакторе панели; всё в px сцены 1920×1080
