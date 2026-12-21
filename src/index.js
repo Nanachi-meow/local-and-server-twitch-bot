@@ -1003,6 +1003,7 @@ const app = {
       const cur = settings.autoShoutouts;
       if (a.enabled !== undefined) cur.enabled = Boolean(a.enabled);
       if (a.cooldownMinutes !== undefined) cur.cooldownMinutes = Math.max(1, Math.min(1440, Number(a.cooldownMinutes) || 240));
+      if (a.countSharedChat !== undefined) cur.countSharedChat = Boolean(a.countSharedChat);
       if (a.defaultTemplate !== undefined) cur.defaultTemplate = String(a.defaultTemplate).slice(0, 400);
       if (Array.isArray(a.users)) cur.users = normalizeAutoShoutoutUsers(a.users); // потолок снят: анти-дурак кап 500
     }

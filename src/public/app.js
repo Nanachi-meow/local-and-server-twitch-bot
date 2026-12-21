@@ -1805,6 +1805,7 @@ function renderAso() {
   if (!a) return;
   $('#aso-enabled').checked = Boolean(a.enabled);
   $('#aso-cooldown').value = a.cooldownMinutes ?? 240;
+  $('#aso-shared').checked = Boolean(a.countSharedChat);
   $('#aso-default').value = a.defaultTemplate ?? '';
   asoLoad(window.__settings?.shoutoutOverlay);
   const body = $('#aso-body');
@@ -1964,6 +1965,7 @@ $('#aso-save').addEventListener('click', async () => {
       autoShoutouts: {
         enabled: $('#aso-enabled').checked,
         cooldownMinutes: Number($('#aso-cooldown').value) || 240,
+        countSharedChat: $('#aso-shared').checked,
         defaultTemplate: $('#aso-default').value,
       },
     });

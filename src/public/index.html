@@ -550,6 +550,7 @@
         <p class="hint">Кто-то из списка пишет <u>любое</u> сообщение в канале → бот сам кидает настоящий шатаут Twitch (карточка + кнопка Follow) и пишет строку с текстом. Лимиты Twitch: карточка — раз в 2 минуты на канал, одному человеку — раз в час; поэтому у автошатаутов свой кулдаун (по умолчанию 4 часа). Переменные: <code>{target}</code>, <code>{target_login}</code>, <code>{channel}</code>.</p>
         <div class="evcard">
           <label><input type="checkbox" id="aso-enabled" /> автошатауты включены</label>
+          <label title="общий чат (shared chat) — когда чаты нескольких каналов объединены. Выкл — человек из списка, пишущий из чата другого канала, шатаут не получает; вкл — получает, как будто написал у тебя"><input type="checkbox" id="aso-shared" /> учитывать общий чат</label>
           <label>кулдаун на человека, минут <input type="number" id="aso-cooldown" min="1" max="1440" style="width:90px" /></label>
           <label>текст по умолчанию (если у человека нет своего) — его же пишет команда <code>!so ник</code></label>
           <input type="text" id="aso-default" maxlength="400" />

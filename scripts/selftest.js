@@ -1679,6 +1679,22 @@ ok('автошатаут: текст ушел в чат', sentSo.at(-1)?.text ==
 ok('автошатаут: настоящая карточка через API', soCalls.length === 1 && soCalls[0].fromId === '200' && soCalls[0].toUserId === '55');
 await processor3.onChatMessage({ broadcaster_user_id: '200', chatter_user_id: '55', chatter_user_login: 'friend', chatter_user_name: 'Friend', message: { text: 'ещё сообщение' }, badges: [] });
 ok('автошатаут: кулдаун держит', soCalls.length === 1 && sentSo.length === 1);
+// общий чат: друг пишет из чата другого канала — по умолчанию не считается, с галочкой — считается
+{
+  const shSent = []; const shSo = [];
+  const shHelix = { ...fakeHelixSo, sendMessage: async (b) => { shSent.push(b); return { message_id: 'm' }; }, shoutout: async (q) => { shSo.push(q); return {}; } };
+  const shSettings = { events: {}, autoShoutouts: { enabled: true, cooldownMinutes: 240, defaultTemplate: 'd {target_login}', users: [{ login: 'friend' }] } };
+  const pSh = new EventProcessor({ helix: shHelix, auth: fakeAuth, logs, settings: shSettings, state: { counters: {} }, channels: registry });
+  const shMsg = (src) => ({ broadcaster_user_id: '200', source_broadcaster_user_id: src, chatter_user_id: '55', chatter_user_login: 'friend', chatter_user_name: 'Friend', message: { text: 'привет' }, badges: [] });
+  await pSh.onChatMessage(shMsg('777'));
+  ok('автошатаут: общий чат по умолчанию не учитывается (сообщение из чужого канала сессии)', shSo.length === 0 && shSent.length === 0);
+  await pSh.onChatMessage(shMsg('200'));
+  ok('автошатаут: в общем чате, но написал в НАШЕМ канале — шатаут есть', shSo.length === 1);
+  pSh._autoSo.clear();
+  shSettings.autoShoutouts.countSharedChat = true;
+  await pSh.onChatMessage(shMsg('777'));
+  ok('автошатаут: галочка «учитывать общий чат» — из чужого канала тоже шатаут', shSo.length === 2);
+}
 await processor3.onChatMessage({ broadcaster_user_id: '200', chatter_user_id: '9', chatter_user_login: 'stranger', chatter_user_name: 'Stranger', message: { text: 'привет' }, badges: [] });
 ok('автошатаут: человек не из списка не триггерит', soCalls.length === 1 && sentSo.length === 1);
 await processor3.autoShoutoutFor('200', { login: 'friend', text: '' }, { force: true });

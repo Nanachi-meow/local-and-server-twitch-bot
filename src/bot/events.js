@@ -461,6 +461,10 @@ export class EventProcessor {
     if (!cfg?.enabled || !Array.isArray(cfg?.users) || !cfg.users.length) return;
     const bId = m?.broadcaster_user_id;
     if (!this._isOurChannel(bId)) return;
+    // общий чат (shared chat): сообщение пришло из чата другого канала сессии.
+    // По умолчанию такие не считаем — галочка «учитывать общий чат» включает.
+    const src = m?.source_broadcaster_user_id;
+    if (src && String(src) !== String(bId) && !cfg.countSharedChat) return;
     const login = String(m?.chatter_user_login || '').toLowerCase();
     if (!login || login === this.auth.tokens?.login) return;
     const entry = cfg.users.find((u) => String(u?.login || '').toLowerCase() === login);

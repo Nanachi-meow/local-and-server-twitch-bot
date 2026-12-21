@@ -1681,6 +1681,7 @@ export function loadSettings() {
     autoShoutouts: {
       enabled: true,
       cooldownMinutes: 240,
+      countSharedChat: false, // писавшие из чата другого канала (общий чат) — не триггерят
       defaultTemplate: ASO_DEFAULT_TEMPLATE,
       users: [],
       // миграция: !so раньше жил своим шаблоном. Если его меняли, а дефолт
