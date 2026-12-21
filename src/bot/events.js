@@ -54,8 +54,10 @@ export class EventProcessor {
       stats: (stored.stats && typeof stored.stats === 'object') ? stored.stats : {},
       word: stored.word ?? '',
       count: Number(stored.count) || 0,
+      streamWords: Number(stored.streamWords) || 0, // слов посчитано за текущий стрим (обнуляется на старте эфира)
     };
     this._wodTimer = null;
+    this._wodAnnounced = { word: '', at: 0 }; // последнее объявление «новое слово дня» (антиспам)
   }
 
   setContext(ctx) {
@@ -139,7 +141,7 @@ export class EventProcessor {
       color: sanitizeChatColor(m?.color) || undefined,
     });
     // «Слово дня»: считаем частоты и выбираем самое частое слово чата
-    try { this._trackWordOfDay(m?.message?.text ?? '', m?.chatter_user_login); } catch {}
+    try { this._trackWordOfDay(m?.message?.text ?? '', m?.chatter_user_login, bId); } catch {}
     try {
       // автошатаут: человек из списка написал сообщение → приветственная карточка
       await this.maybeAutoShoutout(m);
@@ -187,7 +189,7 @@ export class EventProcessor {
    * Команды (сообщения с «!»), сообщения бота и игнор-листы (ники/слова) не считаются.
    * Игнор действует только на новые сообщения: уже накопленные частоты не вычищаем.
    */
-  _trackWordOfDay(text, login) {
+  _trackWordOfDay(text, login, broadcasterId = null) {
     const cfg = this.settings?.wordOfDay;
     if (!cfg?.enabled) return;
     if (!text || String(text).startsWith('!')) return;
@@ -200,15 +202,17 @@ export class EventProcessor {
 
     const today = new Date().toISOString().slice(0, 10);
     if (this._wod.date !== today) {
-      // новый день — статистика с нуля
-      this._wod = { date: today, stats: {}, word: '', count: 0 };
+      // новый день — статистика с нуля (счётчик слов стрима живёт дальше: эфир мог перейти через полночь)
+      this._wod = { date: today, stats: {}, word: '', count: 0, streamWords: Number(this._wod.streamWords) || 0 };
     }
 
     const words = String(text).toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) ?? [];
     let changed = false;
+    const prevWord = this._wod.word || '';
     for (const w of words) {
       if (ignoredWords.size && ignoredWords.has(w)) continue;
       this._wod.stats[w] = (this._wod.stats[w] || 0) + 1;
+      this._wod.streamWords = (Number(this._wod.streamWords) || 0) + 1;
       changed = true;
       // обгон по частоте → смена «слова дня»
       if (!this._wod.word || this._wod.stats[w] > (this._wod.stats[this._wod.word] || 0)) {
@@ -217,6 +221,7 @@ export class EventProcessor {
     }
     if (!changed) return;
     this._wod.count = this._wod.stats[this._wod.word] || 0;
+    if (this._wod.word && this._wod.word !== prevWord) this._wodMaybeAnnounce(broadcasterId);
 
     // статистика не растёт бесконечно — держим разумный объём
     const keys = Object.keys(this._wod.stats);
@@ -234,6 +239,30 @@ export class EventProcessor {
     this._wodTimer.unref?.();
   }
 
+  /**
+   * «Новое слово дня» в чат (галочка announce): только когда за стрим набралось больше
+   * announceAfterWords слов (первые слова эфира слово дня скачет постоянно), только в эфире,
+   * то же слово второй раз подряд не объявляем, и не чаще раза в минуту.
+   */
+  _wodMaybeAnnounce(broadcasterId) {
+    const cfg = this.settings?.wordOfDay ?? {};
+    if (!cfg.announce || !broadcasterId || !this._isOurChannel(broadcasterId)) return;
+    const after = Math.max(0, Math.min(10_000, Number(cfg.announceAfterWords ?? 10) || 0));
+    if ((Number(this._wod.streamWords) || 0) <= after) return;
+    if (this.live && typeof this.live.isLive === 'function' && !this.live.isLive(broadcasterId)) return;
+    const word = this._wod.word;
+    const now = Date.now();
+    if (word === this._wodAnnounced.word || now - this._wodAnnounced.at < 60_000) return;
+    this._wodAnnounced = { word, at: now };
+    const channel = this.channels?.loginOf(broadcasterId) ?? this.ctx.channel;
+    const text = renderTemplate(String(cfg.announceText || '').trim() || 'Новое слово дня: {word} 🏆', {
+      channel, word, count: String(this._wod.count || 0),
+    }).slice(0, 480);
+    Promise.resolve(this.helix.sendMessage({ broadcasterId, senderId: this.auth.tokens?.userId, text }))
+      .then(() => this.logs.events.push({ kind: 'слово дня', channel, text }))
+      .catch((e) => this.logs.system.push({ level: 'error', message: `Слово дня: объявление не отправлено — ${e.message}` }));
+  }
+
   _wodSave() {
     try { saveJson(this._wodFile, this._wod); } catch (e) {
       this.logs?.system?.push?.({ level: 'error', message: `Слово дня: не сохранилось — ${e.message}` });
@@ -242,7 +271,7 @@ export class EventProcessor {
 
   /** Сброс статистики (кнопка в панели): слово и счётчик заново наберутся из чата. */
   resetWordOfDay() {
-    this._wod = { date: new Date().toISOString().slice(0, 10), stats: {}, word: '', count: 0 };
+    this._wod = { date: new Date().toISOString().slice(0, 10), stats: {}, word: '', count: 0, streamWords: 0 };
     this._wodSave();
     overlay.push({ kind: 'wordofday', ...this.wodState() });
     return this.wodState();
@@ -386,6 +415,9 @@ export class EventProcessor {
     const bId = e?.broadcaster_user_id;
     if (!this._isOurChannel(bId)) return;
     const channel = this.channels?.loginOf(bId) ?? this.ctx.channel;
+    // «Слово дня»: новый эфир — счётчик слов стрима с нуля (объявления снова ждут первые N слов)
+    this._wod.streamWords = 0;
+    this._wodAnnounced = { word: '', at: 0 };
     if (this.live) {
       // фиксируем в трекере: он дедупит, пишет в ленту и хранит метаданные эфира
       this.live.markOnline(bId, {

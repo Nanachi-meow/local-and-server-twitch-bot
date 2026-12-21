@@ -465,6 +465,12 @@ export function mergeWordOfDay(cur, a) {
   if (a.corner !== undefined) cur.corner = ['top-left', 'top-right', 'bottom-left', 'bottom-right'].includes(a.corner) ? a.corner : 'top-right';
   if (a.ignoredUsers !== undefined) cur.ignoredUsers = String(a.ignoredUsers).slice(0, 500);
   if (a.ignoredWords !== undefined) cur.ignoredWords = String(a.ignoredWords).slice(0, 500);
+  if (a.announce !== undefined) cur.announce = Boolean(a.announce);
+  if (a.announceAfterWords !== undefined) {
+    const n = Math.round(Number(a.announceAfterWords));
+    cur.announceAfterWords = Number.isFinite(n) ? Math.max(0, Math.min(10_000, n)) : 10;
+  }
+  if (a.announceText !== undefined) cur.announceText = String(a.announceText).replace(/[\r\n]+/g, ' ').slice(0, 400);
   if (Array.isArray(a.objects)) {
     const num = (v, min, max, dflt) => {
       const n = Number(v);

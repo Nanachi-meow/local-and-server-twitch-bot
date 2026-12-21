@@ -1765,6 +1765,47 @@ const reset = processorWod.resetWordOfDay();
 ok('слово дня: сброс обнуляет', reset.word === '' && reset.count === 0);
 overlaySo.clients.clear();
 
+// ---------- «Слово дня»: объявление «новое слово дня» в чат после первых N слов стрима ----------
+{
+  const annSent = [];
+  const annHelix = { ...fakeHelixSo, sendMessage: async (b) => { annSent.push(b); return { message_id: 'm' }; } };
+  const annSettings = { events: {}, wordOfDay: { enabled: true, announce: false, announceAfterWords: 10, announceText: 'Новое слово дня: {word} ({count})' } };
+  let annLive = true;
+  const pAnn = new EventProcessor({
+    helix: annHelix, auth: fakeAuth, logs, settings: annSettings, state: { counters: {} }, channels: registry,
+    wodFile: path.join(process.env.BOT_DATA_DIR, 'wordofday-ann-test.json'),
+  });
+  pAnn.live = { isLive: () => annLive, markOnline() {}, markOffline() {} };
+  const say = (text) => pAnn.onChatMessage({ broadcaster_user_id: '200', chatter_user_id: 'a', chatter_user_login: 'girl', chatter_user_name: 'Girl', message: { text } }, { skipCommands: true });
+  const tick = () => new Promise((r) => setImmediate(r));
+  await pAnn.onStreamOnline({ broadcaster_user_id: '200' });
+  pAnn._wod = { date: new Date().toISOString().slice(0, 10), stats: {}, word: '', count: 0, streamWords: 0 };
+  await say('кот кот кот пёс пёс пёс пёс мышь мышь мышь мышь мышь'); await tick();
+  ok('слово дня-объявление: галочка выключена — молчит', annSent.length === 0);
+  annSettings.wordOfDay.announce = true;
+  await pAnn.onStreamOnline({ broadcaster_user_id: '200' });
+  pAnn._wod = { date: new Date().toISOString().slice(0, 10), stats: {}, word: '', count: 0, streamWords: 0 };
+  await say('кот кот кот пёс пёс пёс пёс'); await tick();
+  ok('слово дня-объявление: первые 10 слов стрима — смены не объявляются', annSent.length === 0 && pAnn.wodState().word === 'пёс');
+  await say('мышь мышь мышь мышь мышь'); await tick();
+  ok('слово дня-объявление: после 10 слов смена слова → «Новое слово дня» в чат', annSent.length === 1 && annSent[0].text === 'Новое слово дня: мышь (5)');
+  await say('мышь'); await tick();
+  ok('слово дня-объявление: слово не сменилось — повторно не пишет', annSent.length === 1);
+  await say('пёс пёс пёс'); await tick();
+  ok('слово дня-объявление: антиспам — не чаще раза в минуту', pAnn.wodState().word === 'пёс' && annSent.length === 1);
+  pAnn._wodAnnounced.at = 0;
+  annLive = false;
+  await say('кот кот кот кот кот'); await tick();
+  ok('слово дня-объявление: вне эфира не пишет', pAnn.wodState().word === 'кот' && annSent.length === 1);
+  annLive = true;
+  await pAnn.onStreamOnline({ broadcaster_user_id: '200' });
+  ok('слово дня-объявление: старт эфира обнуляет счётчик слов стрима', pAnn._wod.streamWords === 0);
+  const { mergeWordOfDay: mWod } = await import('../src/bot/settings-merge.js');
+  const wCur = {};
+  mWod(wCur, { announce: 1, announceAfterWords: '-5', announceText: 'а\nб' });
+  ok('слово дня-объявление: мердж — клампы и текст в одну строку', wCur.announce === true && wCur.announceAfterWords === 0 && wCur.announceText === 'а б');
+}
+
 // ---------- «Слово дня»: игнор-листы (ники и слова не участвуют в гонке) ----------
 const { wodIgnoreSet } = await import('../src/bot/events.js');
 {

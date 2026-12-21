@@ -1065,6 +1065,11 @@
             <label>игнорируемые слова (через запятую) <input type="text" id="wod-ignored-words" class="wide" placeholder="кек, лол" /></label>
             <p class="hint">не учитывать сообщения этих юзеров / эти слова в гонке за слово дня; счётчики до включения игнора не вычищаются</p>
           </div>
+          <div class="evcard" style="margin-top:10px">
+            <label title="когда слово дня сменилось, бот пишет об этом в чат. Только в эфире; одно и то же слово дважды подряд не объявляется, не чаще раза в минуту"><input type="checkbox" id="wod-announce" /> писать в чат «новое слово дня»</label>
+            <label title="в начале стрима слово дня скачет на каждом сообщении — объявления начинаются только после этого количества слов за стрим (счётчик обнуляется на старте эфира)">после первых слов за стрим <input type="number" id="wod-announce-after" min="0" max="10000" style="width:90px" /></label>
+            <label title="{word} — слово, {count} — сколько раз его написали, {channel} — канал">текст в чат <input type="text" id="wod-announce-text" class="wide" maxlength="400" placeholder="Новое слово дня: {word} 🏆" /></label>
+          </div>
           <div id="wod-stage"></div>
           <div class="evcard" style="margin-top:10px">
             <div class="chips" id="wod-objects"></div>
