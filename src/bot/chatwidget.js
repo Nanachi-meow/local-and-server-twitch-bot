@@ -10,8 +10,41 @@
  * здесь — что пропускать в оверлей (enabled/игноры/команды) и сборка payload:
  * текст режется на безопасные куски (text|emote), страница строит DOM без innerHTML.
  */
+import fs from 'node:fs';
+import path from 'node:path';
 import { overlay } from './alerts.js';
 import { httpRequest } from './proxy.js';
+import { DATA_DIR } from '../store.js';
+
+/** Кеш списка 7TV-смайлов на диске: переживает перезапуск, обновляется на старте стрима. */
+export const SEVEN_CACHE_FILE = () => path.join(DATA_DIR, 'seventv-cache.json');
+
+export function sevenUrl(id) {
+  return `https://cdn.7tv.app/emote/${encodeURIComponent(String(id).slice(0, 40))}/2x.webp`;
+}
+
+/** Читает кеш: { bc, savedAt, emotes: [[name, id], …] } → Map(name → url) или null (нет/битый/чужой канал). */
+export function loadSevenCache(bc, file = SEVEN_CACHE_FILE()) {
+  try {
+    const j = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (!j || String(j.bc ?? '') !== String(bc ?? '') || !Array.isArray(j.emotes)) return null;
+    const map = new Map();
+    for (const e of j.emotes) {
+      if (Array.isArray(e) && e[0] && e[1]) map.set(String(e[0]).slice(0, 60), sevenUrl(e[1]));
+    }
+    return { map, savedAt: Number(j.savedAt) || 0 };
+  } catch { return null; }
+}
+
+export function saveSevenCache(bc, pairs, file = SEVEN_CACHE_FILE()) {
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const tmp = `${file}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify({ v: 1, bc: String(bc ?? ''), savedAt: Date.now(), emotes: pairs }));
+    fs.renameSync(tmp, file);
+    return true;
+  } catch { return false; }
+}
 
 /** Санитайз цвета ника из EventSub: Twitch отдаёт #rrggbb или '' (дефолтный). */
 export function sanitizeHexColor(v) {
@@ -137,6 +170,7 @@ export class ChatWidget {
     this._sevenRetry = null;
     this._sevenBc = '';
     this._sevenFails = 0;
+    this._sevenLog = (msg, lvl) => this.log(msg, lvl); // до startSevenTv (кнопка в панели без канала)
     this._chanBadges = new Map(); // broadcasterId → когда скачали бейджи канала
     this.customSink = null;       // index.js: (m, broadcasterId) => свои чат-виджеты (/chatw/…)
   }
@@ -246,17 +280,40 @@ export class ChatWidget {
 
   /**
    * 7TV: глобальный набор + набор канала → sevenTv.map (имя → url картинки).
-   * При старте, обновление раз в 30 мин; сбой — ретрай с нарастающей паузой (макс 3),
-   * недоступен — пустая карта, остальной чат работает.
+   * Список кешируется на диск (data/seventv-cache.json):
+   *   • есть кеш этого канала → берём его сразу, в сеть не ходим; обновление — на старте стрима
+   *     (refreshSevenTvOnStream) или кнопкой в панели;
+   *   • кеша нет → качаем при старте (ретраи с нарастающей паузой, макс 3) и раз в 30 мин, пока не выйдет.
+   * Недоступен и кеша нет — пустая карта, остальной чат работает.
    */
-  startSevenTv({ broadcasterId = '', log = () => {} } = {}) {
+  startSevenTv({ broadcasterId = '', log = () => {}, cacheFile } = {}) {
     this.stopSevenTv();
     this._sevenBc = String(broadcasterId || '');
     this._sevenLog = log;
     this._sevenFails = 0;
+    this._sevenCacheFile = cacheFile || SEVEN_CACHE_FILE();
+    const cached = loadSevenCache(this._sevenBc, this._sevenCacheFile);
+    if (cached && cached.map.size) {
+      sevenTv.map = cached.map;
+      const when = cached.savedAt ? new Date(cached.savedAt).toLocaleString('ru-RU') : '?';
+      this._sevenLog(`7TV: ${cached.map.size} смайликов из кеша (от ${when}) — обновлю на старте стрима`, 'info');
+      return;
+    }
+    this._startSevenPolling();
+  }
+
+  _startSevenPolling() {
+    if (this._sevenTimer) clearInterval(this._sevenTimer);
     this._sevenTimer = setInterval(() => { void this._refreshSevenTv(); }, 30 * 60_000);
     this._sevenTimer.unref?.();
     void this._refreshSevenTv();
+  }
+
+  /** Старт стрима (или кнопка в панели): перекачать список 7TV; не вышло — работаем по кешу. */
+  refreshSevenTvNow() {
+    if (this._sevenRetry) { clearTimeout(this._sevenRetry); this._sevenRetry = null; }
+    this._sevenFails = 0;
+    return this._refreshSevenTv();
   }
 
   stopSevenTv() {
@@ -272,20 +329,30 @@ export class ChatWidget {
     ];
     try {
       const fresh = new Map();
+      const pairs = [];
       for (const s of sources) { // канал перекрывает глобальные имена
         const r = await httpRequest(s.url, { proxy: this.settings?.proxy, timeoutMs: 10_000 });
         if (r.status !== 200) throw new Error(`HTTP ${r.status}`);
         const emotes = s.pick(JSON.parse(r.body));
         for (const e of (Array.isArray(emotes) ? emotes : [])) {
           if (e?.name && e?.id) {
-            fresh.set(String(e.name).slice(0, 60), `https://cdn.7tv.app/emote/${encodeURIComponent(String(e.id).slice(0, 40))}/2x.webp`);
+            const name = String(e.name).slice(0, 60);
+            fresh.set(name, sevenUrl(e.id));
+            pairs.push([name, String(e.id).slice(0, 40)]);
           }
         }
       }
       sevenTv.map = fresh;
       this._sevenFails = 0;
-      this._sevenLog(`7TV: ${fresh.size} смайликов подключено (канал + глобальный набор)`, 'info');
+      const saved = saveSevenCache(bc, pairs, this._sevenCacheFile || SEVEN_CACHE_FILE());
+      this._sevenLog(`7TV: ${fresh.size} смайликов подключено (канал + глобальный набор)${saved ? ', запомнил до следующего стрима' : ''}`, 'info');
+      if (saved && this._sevenTimer) { clearInterval(this._sevenTimer); this._sevenTimer = null; } // дальше — по кешу
+      return { ok: true, count: fresh.size };
     } catch (e) {
+      if (sevenTv.map.size) { // есть рабочий набор (кеш) — без ретраев и спама
+        this._sevenLog(`7TV не обновился (${e.message}) — остаюсь на сохранённых ${sevenTv.map.size} смайликах`, 'warn');
+        return { ok: false, cached: sevenTv.map.size, error: e.message };
+      }
       this._sevenFails += 1;
       if (this._sevenFails <= 3) {
         this._sevenLog(`7TV: не скачался (${e.message}) — повтор через минуту×${this._sevenFails}`, 'warn');
@@ -295,6 +362,7 @@ export class ChatWidget {
       } else {
         this._sevenLog('7TV недоступен: смайлики 7TV не подставляются, чат работает дальше', 'warn');
       }
+      return { ok: false, error: e.message };
     }
   }
 

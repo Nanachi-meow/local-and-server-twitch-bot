@@ -297,12 +297,18 @@ function addMessage(ev) {
       img.alt = part.name || 'emote';
       img.title = part.name || '';
       // 7TV прилетает готовым url; Twitch-эмоты — стандартный CDN (3.0 — крупнее/чётче)
-      img.src = part.url || `https://static-cdn.jtvnw.net/emoticons/v2/${encodeURIComponent(part.id)}/default/dark/3.0`;
-      // CDN недоступен (провайдер/сеть) — одноразовый фолбэк через бота, и никогда не наоборот
-      img.onerror = () => {
+      if (part.seven && part.url) {
+        // 7TV — сразу через бота: его CDN у нас режется/виснет, а бот держит картинки в кеше на диске
+        img.src = `/emoteimg?u=${encodeURIComponent(part.url)}`;
         img.onerror = () => img.remove();
-        img.src = `/emoteimg?u=${encodeURIComponent(img.src)}`;
-      };
+      } else {
+        img.src = part.url || `https://static-cdn.jtvnw.net/emoticons/v2/${encodeURIComponent(part.id)}/default/dark/3.0`;
+        // CDN недоступен (провайдер/сеть) — одноразовый фолбэк через бота, и никогда не наоборот
+        img.onerror = () => {
+          img.onerror = () => img.remove();
+          img.src = `/emoteimg?u=${encodeURIComponent(img.src)}`;
+        };
+      }
       p.appendChild(img);
     } else {
       p.appendChild(document.createTextNode(String(part?.text ?? '')));

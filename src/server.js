@@ -3,7 +3,8 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
-import { PUBLIC_DIR, ROOT } from './store.js';
+import { PUBLIC_DIR, ROOT, DATA_DIR } from './store.js';
+import crypto from 'node:crypto';
 import { overlay } from './bot/alerts.js';
 import { httpRequest } from './bot/proxy.js';
 import { validateImportSchema, importBytesFit, IMPORT_MAX_BYTES } from './bot/donatealerts.js';
@@ -180,23 +181,61 @@ function sniffImageType(buf) {
   return null;
 }
 
-/** GET /emoteimg?u=<urlencode> — картинка смайла через httpRequest бота (учитывает прокси юзера).
- *  Страница /chat грузит CDN напрямую и подменяет src на этот роут только при ошибке. */
+/** Дисковый кеш картинок смайлов: data/emote-cache/<sha1(url)>. Раз скачанный смайл больше не ходит в сеть. */
+export const EMOTE_CACHE_DIR = () => path.join(DATA_DIR, 'emote-cache');
+const EMOTE_CACHE_MAX_FILES = 5000; // ~ десятки МБ; дальше просто не кладём новые
+let emoteCacheCount = -1;
+const emoteInflight = new Map(); // url → Promise<Buffer|null>: один смайл в чате 10 раз подряд — одно скачивание
+
+export function emoteCachePath(url, dir = EMOTE_CACHE_DIR()) {
+  return path.join(dir, crypto.createHash('sha1').update(String(url)).digest('hex'));
+}
+
+function emoteCacheRead(url) {
+  try { return fs.readFileSync(emoteCachePath(url)); } catch { return null; }
+}
+
+function emoteCacheWrite(url, body) {
+  try {
+    const dir = EMOTE_CACHE_DIR();
+    if (emoteCacheCount < 0) { try { emoteCacheCount = fs.readdirSync(dir).length; } catch { emoteCacheCount = 0; } }
+    if (emoteCacheCount >= EMOTE_CACHE_MAX_FILES) return;
+    fs.mkdirSync(dir, { recursive: true });
+    const file = emoteCachePath(url, dir);
+    fs.writeFileSync(`${file}.tmp`, body);
+    fs.renameSync(`${file}.tmp`, file);
+    emoteCacheCount += 1;
+  } catch { /* диск недоступен — просто без кеша */ }
+}
+
+/** GET /emoteimg?u=<urlencode> — картинка смайла: сперва дисковый кеш, иначе через httpRequest бота
+ *  (учитывает прокси юзера) и в кеш. 7TV страница /chat берёт сразу отсюда (CDN 7TV у нас режется),
+ *  Twitch-эмоты — напрямую, сюда только при ошибке. */
 async function handleEmoteImg(u, res, { app }) {
   const raw = u.searchParams.get('u') || '';
   if (String(raw).length > 500) { sendJson(res, 400, { error: 'слишком длинный url' }); return; }
   if (!emoteUrlAllowed(raw)) { sendJson(res, 403, { error: 'хост не в белом списке смайлов' }); return; }
-  try {
-    const r = await httpRequest(raw, { proxy: app.settings?.proxy, timeoutMs: 10_000, binary: true });
-    if (r.status !== 200) { send(res, 502, 'emote upstream error'); return; }
-    const body = Buffer.isBuffer(r.body) ? r.body : Buffer.from(String(r.body ?? ''));
-    if (!body.length || body.length > EMOTE_MAX_BYTES) { send(res, 502, 'emote too large/empty'); return; }
-    const type = sniffImageType(body);
-    if (!type) { send(res, 502, 'emote not an image'); return; }
-    send(res, 200, body, { 'Content-Type': type, 'Cache-Control': 'public, max-age=86400' });
-  } catch {
-    send(res, 502, 'emote fetch failed');
+  const cached = emoteCacheRead(raw);
+  const cachedType = cached && sniffImageType(cached);
+  if (cachedType) {
+    send(res, 200, cached, { 'Content-Type': cachedType, 'Cache-Control': 'public, max-age=604800' });
+    return;
   }
+  let job = emoteInflight.get(raw);
+  if (!job) {
+    job = (async () => {
+      const r = await httpRequest(raw, { proxy: app.settings?.proxy, timeoutMs: 10_000, binary: true });
+      if (r.status !== 200) return null;
+      const body = Buffer.isBuffer(r.body) ? r.body : Buffer.from(String(r.body ?? ''));
+      if (!body.length || body.length > EMOTE_MAX_BYTES || !sniffImageType(body)) return null;
+      emoteCacheWrite(raw, body);
+      return body;
+    })().catch(() => null).finally(() => emoteInflight.delete(raw));
+    emoteInflight.set(raw, job);
+  }
+  const body = await job;
+  if (!body) { send(res, 502, 'emote fetch failed'); return; }
+  send(res, 200, body, { 'Content-Type': sniffImageType(body), 'Cache-Control': 'public, max-age=604800' });
 }
 
 function send(res, code, body, headers = {}) {

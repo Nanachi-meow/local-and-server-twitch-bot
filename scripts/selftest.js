@@ -4292,6 +4292,46 @@ ok('obs: ошибка переключения подсказывает дост
   });
   ok('7TV: фрагменты EventSub тоже токенизируются (эмот внутри фрагмента)',
     stvFrag.some((p) => p.type === 'emote' && p.seven === true && p.name === 'catJAM'));
+  // ---------- 7TV: кеш списка на диске (переживает перезапуск, обновление — на старте стрима) ----------
+  {
+    const { loadSevenCache, saveSevenCache, ChatWidget: CW7 } = await import('../src/bot/chatwidget.js');
+    const f7 = path.join(process.env.BOT_DATA_DIR, 'seventv-test.json');
+    const saved7 = saveSevenCache('123', [['catJAM', '60ae0d6f6f90abc4a4ee4f39'], ['OMEGALUL', 'abc']], f7);
+    const back7 = loadSevenCache('123', f7);
+    ok('7TV-кеш: сохранение → чтение даёт ту же карту имя → url cdn.7tv.app',
+      saved7 === true && back7 && back7.map.size === 2
+      && back7.map.get('catJAM') === 'https://cdn.7tv.app/emote/60ae0d6f6f90abc4a4ee4f39/2x.webp' && back7.savedAt > 0);
+    ok('7TV-кеш: чужой канал / нет файла / битый файл → null (не подсовываем чужие смайлы)',
+      loadSevenCache('999', f7) === null && loadSevenCache('123', f7 + '.nope') === null
+      && (fs.writeFileSync(f7 + '.bad', '{oops'), loadSevenCache('123', f7 + '.bad') === null));
+    // старт с кешем: карта сразу из файла, сеть не трогаем, таймера опроса нет
+    const logs7 = [];
+    const w7 = new CW7({ settings: {} });
+    const before7 = sevenTv.map;
+    w7.startSevenTv({ broadcasterId: '123', log: (m) => logs7.push(m), cacheFile: f7 });
+    ok('7TV-кеш: старт с кешем — 2 смайла сразу, без сети и без 30-минутного опроса',
+      sevenTv.map.size === 2 && sevenTv.map.has('OMEGALUL') && w7._sevenTimer === null
+      && logs7.some((m) => m.includes('из кеша')));
+    w7.stopSevenTv();
+    sevenTv.map = before7;
+  }
+  {
+    const srv7 = fs.readFileSync(path.join(fileURLToPath(new URL("..", import.meta.url)), 'src', 'server.js'), 'utf8');
+    const chat7 = fs.readFileSync(path.join(fileURLToPath(new URL("..", import.meta.url)), 'src', 'public', 'chat.html'), 'utf8');
+    const idx7 = fs.readFileSync(path.join(fileURLToPath(new URL("..", import.meta.url)), 'src', 'index.js'), 'utf8');
+    ok('7TV: картинки — дисковый кеш в /emoteimg (сперва файл, потом сеть, одно скачивание на смайл)',
+      srv7.includes('const cached = emoteCacheRead(raw);') && srv7.includes('emoteCacheWrite(raw, body);')
+      && srv7.includes('emoteInflight'));
+    ok('7TV: /chat берёт 7TV-картинки сразу через бота (/emoteimg), Twitch-эмоты — напрямую с фолбэком',
+      chat7.includes('if (part.seven && part.url) {') && chat7.includes("img.src = `/emoteimg?u=${encodeURIComponent(part.url)}`;"));
+    ok('7TV: свежий список на старте стрима + кнопка «обновить» в панели (seventvrefresh)',
+      idx7.includes('void chatWidget.refreshSevenTvNow(); // 7TV') && idx7.includes("case 'seventvrefresh':"));
+    const { emoteCachePath } = await import('../src/server.js');
+    ok('7TV: имя файла кеша картинки — sha1 от url (без путей из запроса)',
+      /^[0-9a-f]{40}$/.test(path.basename(emoteCachePath('https://cdn.7tv.app/emote/x/2x.webp', '/tmp/x')))
+      && path.dirname(emoteCachePath('https://cdn.7tv.app/emote/../../etc/2x.webp', '/tmp/x')) === '/tmp/x');
+  }
+
   sevenTv.map = savedMap;
   ok('7TV: пустая карта — текст целиком, ничего не ломается',
     buildParts({ text: 'просто текст' })[0].type === 'text' && buildParts({ text: 'просто текст' })[0].text === 'просто текст');

@@ -217,6 +217,7 @@ live.setWatcher((kind, entry) => {
   if (kind === 'online') {
     donaTimer.onStreamStart();
     agent.onStreamOnline(); // 🤖 счётчик токенов «за эфир» обнуляется на старте стрима
+    if (entry?.login && state.channels?.[0]?.login === entry.login) void chatWidget.refreshSevenTvNow(); // 7TV: свежий список на новый стрим
   } else if (kind === 'offline') donaTimer.onStreamEnd();
 });
 // 💰 источники донатов опрашиваются с самого старта, если включён хотя бы один:
@@ -1664,6 +1665,9 @@ const app = {
         const r = await songs.playlistStart(String(body.url || ''), { shuffle: Boolean(body.shuffle) });
         if (r.error) throw new Error(r.error);
         return r;
+      }
+      case 'seventvrefresh': { // 💬 перекачать список 7TV-смайлов сейчас (иначе — по кешу до старта стрима)
+        return (await chatWidget.refreshSevenTvNow()) || { ok: false, error: 'нет канала' };
       }
       case 'srplaylistoff': { // 📃 выключить плейлист
         const r = songs.playlistStop();

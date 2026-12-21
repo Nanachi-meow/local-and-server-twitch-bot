@@ -6008,6 +6008,15 @@ $('#sg-pl-start').addEventListener('click', async () => {
   } finally { btn.disabled = false; }
 });
 
+$('#cw-7tv-refresh').addEventListener('click', async () => {
+  try {
+    const r = await api('/api/actions/seventvrefresh', { method: 'POST', body: '{}' });
+    if (r.ok) toast(`7TV: ${r.count} смайликов обновлено`);
+    else if (r.cached) toast(`7TV не ответил (${r.error}) — работаю по сохранённым ${r.cached}`, true);
+    else toast(`7TV не ответил: ${r.error || 'нет связи'}`, true);
+  } catch (e) { toast(e.message, true); }
+});
+
 $('#sg-pl-stop').addEventListener('click', async () => {
   try {
     await api('/api/actions/srplaylistoff', { method: 'POST', body: '{}' });
