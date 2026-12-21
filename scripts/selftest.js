@@ -3369,10 +3369,10 @@ ok('obs: ошибка переключения подсказывает дост
   const fltSettings = { donaTimer: { enabled: true, baseMinutes: 10, pricePerMinute: 50 }, donations: { da: { enabled: true, token: 't' } } };
   const flt = new DonaTimer({ logs: dtLogs, settings: fltSettings, fetcher: daFake, live: fakeLiveOn });
   await flt._pollDa('t');
-  ok('донатон-фильтр DA: ДО старта — мимо, ПОСЛЕ — считается, без времени — проходит',
-    flt._state.totalRub === 250
+  ok('донатон-фильтр DA: ДО старта — мимо, ПОСЛЕ — считается, без времени на первом опросе — запомнен без зачисления',
+    flt._state.totalRub === 200
     && flt._seen.has(donationKey('da', 'new1'))
-    && !flt._seen.has(donationKey('da', 'old1')));
+    && flt._seen.has(donationKey('da', 'notime')));
 
   // DonatePay: created_at в unix-секундах
   const dpFake = async () => ({
@@ -3387,10 +3387,31 @@ ok('obs: ошибка переключения подсказывает дост
   ok('донатон-фильтр DonatePay: unix-сек ДО старта — мимо, ПОСЛЕ — считается',
     flt2._state.totalRub === 20 && flt2._seen.has(donationKey('donatepay', 'now1')));
 
-  // эфира нет — по времени НЕ фильтруем (первый запуск после перерыва не теряет донаты)
-  const noLiveDona = new DonaTimer({ logs: dtLogs, settings: fltSettings, fetcher: daFake, live: { snapshot: () => ({}) } });
+  // эфира нет: первый опрос только запоминает ленту (старые донаты не сыплются в ленту событий
+  // и таймер разом); всё, что пришло после, — зачисляется как обычно
+  let noLiveList = [
+    { id: 'o1', amount: 100, currency: 'RUB', username: 'Старый1', created_at: fmtDa(Date.now() - 86400_000) },
+    { id: 'o2', amount: 50, currency: 'RUB', username: 'Старый2' },
+  ];
+  const noLiveFake = async () => ({ ok: true, status: 200, json: async () => ({ data: noLiveList }) });
+  const noLiveDona = new DonaTimer({ logs: dtLogs, settings: fltSettings, fetcher: noLiveFake, live: { snapshot: () => ({}) } });
   await noLiveDona._pollDa('t');
-  ok('донатон-фильтр: эфира нет — по времени не фильтруем', noLiveDona._state.totalRub === 350);
+  ok('донатон-фильтр: эфира нет, первый опрос — старая лента не зачисляется', noLiveDona._state.totalRub === 0 && noLiveDona._seen.size === 2);
+  noLiveList = [{ id: 'n1', amount: 70, currency: 'RUB', username: 'Новый', created_at: fmtDa(Date.now()) }, ...noLiveList];
+  await noLiveDona._pollDa('t');
+  ok('донатон-фильтр: эфира нет, новый донат после первого опроса — зачисляется', noLiveDona._state.totalRub === 70);
+  // старт эфира очищает seen → лента «текущего стрима» DonateX (без времени) не сыплется заново
+  const dxList = [{ id: 'd1', amountInRub: 1000, username: 'Пуши', message: 'Живи' }, { id: 'd2', amountInRub: 2000, username: 'Шишка', message: '' }];
+  const dxFake = async () => ({ ok: true, status: 200, json: async () => dxList });
+  const dxSettings = { donaTimer: { enabled: true, baseMinutes: 10, pricePerMinute: 50 }, donations: { donatex: { enabled: true, token: 't' } } };
+  const dx = new DonaTimer({ logs: dtLogs, settings: dxSettings, fetcher: dxFake, live: { snapshot: () => ({}) } });
+  await dx._pollDonatex('t');
+  dx.onStreamStart(); dx.stopPolling(); dx.stop();
+  await dx._pollDonatex('t');
+  ok('донатон: старт эфира (seen очищен) — старая лента DonateX не зачисляется повторно', dx._state.totalRub === 0);
+  dxList.unshift({ id: 'd3', amountInRub: 300, username: 'Свежий', message: '' });
+  await dx._pollDonatex('t');
+  ok('донатон: после старта эфира новый донат DonateX зачисляется', dx._state.totalRub === 300);
 
   // 🔌 кнопка «Проверить» (Настройки → 💰 Донаты): testSource() — один запрос к API
   // сервиса, реюз парсеров опроса, но БЕЗ зачисления донатов и без троганья state

@@ -180,6 +180,7 @@ export class DonaTimer {
     this.fetcher = fetcher;
     this._tick = null;        // setInterval 1 сек
     this._poll = null;        // setInterval опроса источников
+    this._primed = new Set(); // источники, чью ленту уже видели с последней очистки seen (см. _ingest)
     this._seen = new Set();   // id донатов этого стрима (анти-дубль); переживает рестарт — персист в data/donatimer.json (№7)
     this._lastShownSec = null;
     this._load();
@@ -250,6 +251,7 @@ export class DonaTimer {
     this._state.startedAt = Date.now();
     this._state.pausedAtSec = 0;
     this._seen.clear();
+    this._primed.clear(); // чистый лист: первый опрос каждого источника снова «грунтуется»
     this._state.totalRub = 0;
     this._state.manualSec = 0;
     this.saveNow();
@@ -495,16 +497,37 @@ export class DonaTimer {
   }
 
   async _pollDonatex(token) {
-    for (const d of await this._fetchDonatex(token)) {
-      this.addDonation({
-        id: donationKey('donatex', d.id),
-        amount: d.amount,
-        currency: d.currency,
-        name: d.name,
-        message: d.message,
-        source: 'donatex',
-      });
+    this._ingest('donatex', await this._fetchDonatex(token));
+  }
+
+  /**
+   * Зачисление ленты источника. Ленты отдают «последние 25» / «текущий стрим» целиком,
+   * поэтому ПЕРВЫЙ опрос источника на чистом листе (старт бота без seen-ключей этого
+   * источника или старт эфира, очистивший seen) только запоминает всё, что уже было,
+   * и ничего не зачисляет — иначе старые донаты разом сыпались в ленту и таймер.
+   * Исключение: донат со временем ПОСЛЕ старта текущего эфира — он настоящий, зачисляем.
+   * Дальше — как раньше: новые id зачисляются, оффлайновые (до старта эфира) — мимо (№7).
+   */
+  _ingest(source, list) {
+    const prefix = donationKey(source, '');
+    const primed = this._primed.has(source) || [...this._seen].some((k) => k.startsWith(prefix));
+    const since = this._liveStartedAt();
+    for (const d of list) {
+      const id = donationKey(source, d.id);
+      if (this._seen.has(id)) continue;
+      const afterStart = since !== null && d.at !== null && d.at >= since;
+      const beforeStart = since !== null && d.at !== null && d.at < since;
+      if (beforeStart || (!primed && !afterStart)) {
+        this._seen.add(id); // старое: запомнили без зачисления
+        continue;
+      }
+      this.addDonation({ id, amount: d.amount, currency: d.currency, name: d.name, message: d.message, source });
     }
+    if (this._seen.size > SEEN_MAX) {
+      for (const k of [...this._seen].slice(0, this._seen.size - SEEN_MAX)) this._seen.delete(k);
+    }
+    if (!primed) this.saveNow(); // запомненное переживает рестарт
+    this._primed.add(source);
   }
 
   /** DonationAlerts: лента последних донатов (время — «YYYY-MM-DD HH:MM:SS» UTC). */
@@ -525,21 +548,8 @@ export class DonaTimer {
   }
 
   async _pollDa() {
-    const since = this._liveStartedAt();
-    for (const d of await this._daFetchDonations()) {
-      // лента «последние 25» без фильтра тащила оффлайновые донаты в новый стрим (№7):
-      // пропускаем донаты, случившиеся ДО старта текущего эфира. Времени нет/не
-      // парсится или эфира нет (since=null) — не фильтруем, путь первого запуска жив
-      if (since !== null && d.at !== null && d.at < since) continue;
-      this.addDonation({
-        id: donationKey('da', d.id),
-        amount: d.amount,
-        currency: d.currency,
-        name: d.name,
-        message: d.message,
-        source: 'da',
-      });
-    }
+    // лента «последние 25»: оффлайновые донаты (до старта эфира) и всё старое на первом опросе — мимо (_ingest)
+    this._ingest('da', await this._daFetchDonations());
   }
 
   // ---------- OAuth DonationAlerts (Authorization Code flow, по образцу vod.js) ----------
@@ -728,18 +738,7 @@ export class DonaTimer {
   }
 
   async _pollDonatepay(token) {
-    const since = this._liveStartedAt();
-    for (const d of await this._fetchDonatepay(token)) {
-      if (since !== null && d.at !== null && d.at < since) continue; // оффлайновый — мимо (№7)
-      this.addDonation({
-        id: donationKey('donatepay', d.id),
-        amount: d.amount,
-        currency: d.currency,
-        name: d.name,
-        message: d.message,
-        source: 'donatepay',
-      });
-    }
+    this._ingest('donatepay', await this._fetchDonatepay(token)); // оффлайновые и старые — мимо (_ingest)
   }
 
   // ---------- состояние для панели/оверлея ----------
