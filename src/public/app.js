@@ -313,7 +313,7 @@ function renderState(st) {
       chipUp.textContent = `📣 v${up.latest} доступна`;
       if (!updToastShown) {
         updToastShown = true;
-        toast(`📣 Вышла новая версия бота: v${up.latest} — ${UPD_HINT}`);
+        toast(`📣 Вышла v${up.latest} — ${UPD_HINT}`);
       }
     }
   }
@@ -1744,7 +1744,7 @@ $('#obs-test').addEventListener('click', async () => {
 
 // ---------------- 📣 обновления бота (бейдж в шапке + карточка в Настройках) ----------------
 
-const UPD_HINT = 'обновись через update.bat вручную (автоскачивания в боте нет)';
+const UPD_HINT = 'запусти update.bat';
 let updToastShown = false; // тост о новой версии — один раз за сессию панели, не каждые 2с
 
 async function loadUpdSettings() {

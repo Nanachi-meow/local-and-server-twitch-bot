@@ -22,7 +22,7 @@ export const RELEASES_URL = 'https://api.github.com/repos/Nanachi-meow/local-and
 export const CHECK_PERIOD_MS = 24 * 60 * 60 * 1000; // суточный автопериод (по тумблеру)
 export const STARTUP_CHECK_DELAY_MS = 25_000; // стартовый чек — ALWAYS при запуске, через 25с (не мешать буту)
 /** Подсказка рядом с любым «есть обновление»: как именно обновляться. */
-export const UPDATE_HINT = 'обновись через update.bat вручную (автоскачивания в боте нет)';
+export const UPDATE_HINT = 'запусти update.bat';
 
 /**
  * Тег релиза → чистая версия 'X.Y.Z'. Понимает 'v1.2.3', '1.2.3', 'V1.2.3-rc1'
