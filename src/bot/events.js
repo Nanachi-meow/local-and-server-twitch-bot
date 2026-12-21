@@ -33,7 +33,7 @@ export function wodIgnoreSet(raw, stripAt = false) {
  * Мультиканальная: каждое событие несёт broadcaster_user_id — реакция уходит в тот же канал.
  */
 export class EventProcessor {
-  constructor({ helix, auth, logs, settings, state, channels = null, wodFile = WORDOFDAY_FILE }) {
+  constructor({ helix, auth, logs, settings, state, channels = null, wodFile = WORDOFDAY_FILE, autoSoFile = null }) {
     this.helix = helix;
     this.auth = auth;
     this.logs = logs;
@@ -46,6 +46,15 @@ export class EventProcessor {
     this._recentRaids = new Map(); // `${channelId}:${login}` -> ts
     this._recentFollows = new Map();
     this._autoSo = new Map(); // автошатауты: `${channelId}:${login}` -> ts
+    // на диске, чтобы перезапуск/обновление бота посреди стрима не шатаутил всех заново
+    this._autoSoFile = autoSoFile;
+    if (autoSoFile) {
+      const saved = loadJson(autoSoFile, null);
+      const cut = Date.now() - 2 * 86_400_000;
+      if (saved && typeof saved === 'object') {
+        for (const [k, ts] of Object.entries(saved)) if (Number(ts) > cut) this._autoSo.set(k, Number(ts));
+      }
+    }
     this._wodFile = wodFile;
     // «Слово дня»: частоты слов за сегодня; слово выбирается само — какое чаще всего пишут
     const stored = loadJson(wodFile, null) ?? {};
@@ -513,8 +522,16 @@ export class EventProcessor {
       const cd = Math.max(1, Number(cfg.cooldownMinutes) || 240) * 60_000;
       const last = this._autoSo.get(key) || 0;
       if (Date.now() - last < cd) return;
+      // и не больше раза за эфир, даже если кулдаун короче стрима
+      const since = this.live?.startedAt?.(broadcasterId);
+      if (since && last >= since) return;
     }
     this._autoSo.set(key, Date.now());
+    if (this._autoSoFile) {
+      try { saveJson(this._autoSoFile, Object.fromEntries(this._autoSo)); } catch (e) {
+        this.logs?.system?.push?.({ level: 'warn', message: `Автошатауты: не сохранилось — ${e.message}` });
+      }
+    }
     const channel = this.channels?.loginOf(broadcasterId) ?? this.ctx.channel;
 
     let user = null;

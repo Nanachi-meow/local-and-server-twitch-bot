@@ -46,7 +46,7 @@ import { diagStart, diagAttach, diagLog } from './bot/diag.js';
 import {
   loadConfig, saveConfig, isConfigured, effectivePort,
 } from './config.js';
-import { SETTINGS_FILE, saveJson, DONATIMER_BACKUP_FILE, GOALS_FILE } from './store.js';
+import { SETTINGS_FILE, saveJson, DONATIMER_BACKUP_FILE, GOALS_FILE, AUTOSO_FILE } from './store.js';
 import { createRequire } from 'node:module';
 // значок в трее при любом способе запуска (Windows; из start-bot.bat — уже в трее)
 import { ensureTray } from './tray-hook.js';
@@ -108,7 +108,7 @@ const channels = {
 
 const commands = new CommandEngine({ helix, auth, logs, settings, state, channels });
 commands.setBroadcaster(broadcaster, helixBc); // «Вход как стример» — для !модеры (список модераторов канала)
-const processor = new EventProcessor({ helix, auth, logs, settings, state, channels });
+const processor = new EventProcessor({ helix, auth, logs, settings, state, channels, autoSoFile: AUTOSO_FILE });
 commands.setChannels(channels);
 processor.setChannels(channels);
 processor.setCommands(commands);

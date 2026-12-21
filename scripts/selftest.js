@@ -1679,6 +1679,32 @@ ok('автошатаут: текст ушел в чат', sentSo.at(-1)?.text ==
 ok('автошатаут: настоящая карточка через API', soCalls.length === 1 && soCalls[0].fromId === '200' && soCalls[0].toUserId === '55');
 await processor3.onChatMessage({ broadcaster_user_id: '200', chatter_user_id: '55', chatter_user_login: 'friend', chatter_user_name: 'Friend', message: { text: 'ещё сообщение' }, badges: [] });
 ok('автошатаут: кулдаун держит', soCalls.length === 1 && sentSo.length === 1);
+// автошатауты переживают перезапуск бота и не повторяются за один эфир
+{
+  const soFile = path.join(process.env.BOT_DATA_DIR, 'autoso-test.json');
+  try { fs.rmSync(soFile, { force: true }); } catch {}
+  const pSo = [];
+  const mkHelix = () => ({ ...fakeHelixSo, shoutout: async (a) => { pSo.push(a); }, sendMessage: async () => ({ is_sent: true }) });
+  const mkSet = () => ({ events: {}, autoShoutouts: { enabled: true, cooldownMinutes: 1, defaultTemplate: 'x {target_login}', users: [{ login: 'friend' }] } });
+  const msg = { broadcaster_user_id: '200', chatter_user_id: '55', chatter_user_login: 'friend', chatter_user_name: 'Friend', message: { text: 'hi' }, badges: [] };
+  const a = new EventProcessor({ helix: mkHelix(), auth: fakeAuth, logs, settings: mkSet(), state: { counters: {} }, channels: registry, autoSoFile: soFile });
+  await a.onChatMessage(msg);
+  ok('автошатаут: первый раз — шатаут, отметка сохранена на диск', pSo.length === 1 && fs.existsSync(soFile));
+  const b = new EventProcessor({ helix: mkHelix(), auth: fakeAuth, logs, settings: mkSet(), state: { counters: {} }, channels: registry, autoSoFile: soFile });
+  await b.onChatMessage(msg);
+  ok('автошатаут: после перезапуска бота кулдаун помнится — второго шатаута нет', pSo.length === 1);
+  // кулдаун прошёл, но эфир тот же — всё равно молчим; новый эфир — снова можно
+  const c = new EventProcessor({ helix: mkHelix(), auth: fakeAuth, logs, settings: mkSet(), state: { counters: {} }, channels: registry, autoSoFile: soFile });
+  let started = Date.now() - 3_600_000;
+  c.setLive({ startedAt: () => started, isLive: () => true });
+  c._autoSo.set('200:friend', Date.now() - 10 * 60_000);
+  await c.onChatMessage(msg);
+  ok('автошатаут: кулдаун короче стрима — за один эфир второго шатаута нет', pSo.length === 1);
+  started = Date.now() - 60_000;
+  await c.onChatMessage(msg);
+  ok('автошатаут: новый эфир — шатаут снова', pSo.length === 2);
+  fs.rmSync(soFile, { force: true });
+}
 // общий чат: друг пишет из чата другого канала — по умолчанию не считается, с галочкой — считается
 {
   const shSent = []; const shSo = [];

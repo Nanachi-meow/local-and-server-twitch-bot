@@ -42,6 +42,12 @@ export class LiveTracker {
     return out;
   }
 
+  /** Время начала текущего эфира (мс) или null, если канал не в эфире. */
+  startedAt(broadcasterId) {
+    const e = this._byId.get(String(broadcasterId));
+    return e?.live && Number(e.startedAt) > 0 ? Number(e.startedAt) : null;
+  }
+
   isLive(broadcasterId) {
     return Boolean(this._byId.get(String(broadcasterId))?.live);
   }

@@ -19,6 +19,8 @@ export const BROADCASTER_TOKENS_FILE = path.join(DATA_DIR, 'broadcaster-tokens.j
 export const SONGS_FILE = path.join(DATA_DIR, 'songs.json');
 export const QUOTES_FILE = path.join(DATA_DIR, 'quotes.json');
 export const WORDOFDAY_FILE = path.join(DATA_DIR, 'wordofday.json');
+// автошатауты: кому и когда уже был шатаут (переживает перезапуск бота)
+export const AUTOSO_FILE = path.join(DATA_DIR, 'autoshoutouts.json');
 export const DONATIMER_FILE = path.join(DATA_DIR, 'donatimer.json');
 // ⏱ страховка времени: прежняя валидная версия секции donaTimer (settings.json).
 // Одна последняя копия — не история; появляется после первого реального
