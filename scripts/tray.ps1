@@ -25,7 +25,8 @@ $panelUrl = "http://localhost:$port"
 function Show-Console {
   $title = 'Twitch-бот — логи (окно можно закрыть, бот останется в трее)'
   $cmd = "chcp 65001 > `$null; [Console]::OutputEncoding = [Text.Encoding]::UTF8; `$host.UI.RawUI.WindowTitle = '$title'; " +
-    "Write-Host 'Бот работает в трее (иконка у часов). Это окно — только логи, его можно закрыть.' -ForegroundColor Cyan; " +
+    "`$host.UI.RawUI.BackgroundColor = 'Black'; `$host.UI.RawUI.ForegroundColor = 'Gray'; Clear-Host; " +
+    "Write-Host 'Бот работает в трее (иконка у часов). Это окно — только логи, его можно закрыть.' -ForegroundColor Magenta; " +
     "Get-Content -LiteralPath '$logFile' -Encoding UTF8 -Tail 300 -Wait"
   Start-Process powershell -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', $cmd) | Out-Null
 }
