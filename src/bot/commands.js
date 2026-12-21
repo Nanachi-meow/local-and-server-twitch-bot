@@ -1293,11 +1293,17 @@ export class CommandEngine {
           const isMod = levelValue(session.level || 'everyone') >= levelValue('mod');
           const sub = String(args[0] || '').toLowerCase();
 
+          // мод/стример ответил на сообщение просто «!цитата» — сохраняем то сообщение (как «добавить»)
+          if (!args[0] && isMod && session.replyTo?.text) {
+            const rep = session.replyTo;
+            const item = q.add(session.login, String(rep.text).trim(), rep.name || rep.login);
+            if (item) { await engine.say(session, `Цитата #${item.id} добавлена ✅ (автор: ${item.author})`); return; }
+          }
           if (!args[0]) { // случайная
             const item = q.random();
             await engine.say(session, item
               ? fmt(item)
-              : `Пока ни одной цитаты 🤷 Моды добавляют: ${engine.px}цитата добавить <текст>`);
+              : `Пока ни одной цитаты 🤷 Моды добавляют: ответом на сообщение ${engine.px}цитата или ${engine.px}цитата добавить <текст>`);
             return;
           }
           if (/^\d+$/.test(String(args[0]))) { // по номеру

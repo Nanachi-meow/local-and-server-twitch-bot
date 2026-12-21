@@ -2636,6 +2636,13 @@ await engine.handleChatMessage({ userId: '9', login: 'modguy', displayName: 'Mod
   replyTo: { login: 'vasya_k', name: 'Vasya_K', userId: '77', messageId: 'pm1', text: 'кот — жидкость' } });
 const qa2 = qm.search('жидкость')[0];
 ok('цитата: ответом на сообщение без текста — берётся его текст, автор = кому ответили', qa2?.author === 'Vasya_K' && qa2?.text === 'кот — жидкость');
+await engine.handleChatMessage({ userId: '9', login: 'modguy', displayName: 'ModGuy', text: '@Mimka !цитата', badges: [{ set_id: 'moderator' }],
+  replyTo: { login: 'mimka', name: 'Mimka', userId: '78', messageId: 'pm2', text: 'я ебала' } });
+ok('цитата: мод ответил просто «!цитата» — сообщение сохраняется с автором', qm.search('я ебала')[0]?.author === 'Mimka' && sent.at(-1).includes('добавлена ✅ (автор: Mimka)'));
+const qCountBefore = qm.list({ limit: 500 }).length;
+await engine.handleChatMessage({ userId: '10', login: 'girl', displayName: 'Girl', text: '@Mimka !цитата', badges: [],
+  replyTo: { login: 'mimka', name: 'Mimka', userId: '78', messageId: 'pm3', text: 'зритель не может' } });
+ok('цитата: зритель ответил «!цитата» — просто случайная, ничего не добавляется', qm.list({ limit: 500 }).length === qCountBefore && sent.at(-1).startsWith('Цитата #'));
 await engine.handleChatMessage({ userId: '10', login: 'girl', displayName: 'Girl', text: '!цитата поиск @vasya_k', badges: [] });
 ok('цитата: поиск по автору', sent.at(-1).includes('кот — жидкость — Vasya_K'));
 {
