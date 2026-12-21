@@ -4,6 +4,7 @@ import { COMMANDS_FILE, SETTINGS_FILE, loadJson, saveJson } from '../store.js';
 import { renderTemplate, fmtDuration, humanizeSince } from './render.js';
 import { HelixError } from '../twitch/helix.js';
 import { overlay } from './alerts.js';
+import { formatQuote, QUOTE_DROPS_DEFAULTS } from './quotes.js';
 import { THEME_DEFAULTS } from './chatwidget.js';
 import { fetchChannelPointsBalance } from '../twitch/gql.js';
 import { channelRewards, formatRewardsList, redeemBotPoints } from './botredeem.js';
@@ -151,6 +152,7 @@ export function normalizeReplyTo(r) {
     name: String(r.name ?? r.parent_user_name ?? login).trim() || login,
     userId: String(r.userId ?? r.parent_user_id ?? ''),
     messageId: String(r.messageId ?? r.parent_message_id ?? ''),
+    text: String(r.text ?? r.parent_message_body ?? '').slice(0, 500),
   };
 }
 
@@ -1283,11 +1285,11 @@ export class CommandEngine {
 
       // ---------- цитаты канала ----------
       цитата: {
-        level: 'everyone', label: 'цитата: !цитата [N] · поиск · добавить (мод+) · удалить (мод+)', desc: 'цитаты канала',
+        level: 'everyone', label: 'цитата: !цитата [N] · поиск · добавить [@автор] (мод+, можно ответом на сообщение) · удалить (мод+)', desc: 'цитаты канала',
         async run(session, args) {
           if (!engine.quotes) { await engine.say(session, 'Цитаты не настроены'); return; }
           const q = engine.quotes;
-          const fmt = (item) => `Цитата #${item.id}: ${item.text}`;
+          const fmt = formatQuote;
           const isMod = levelValue(session.level || 'everyone') >= levelValue('mod');
           const sub = String(args[0] || '').toLowerCase();
 
@@ -1314,10 +1316,18 @@ export class CommandEngine {
           }
           if (sub === 'добавить') {
             if (!isMod) { await engine.say(session, 'Добавлять цитаты могут только модераторы 🤷'); return; }
-            const text = args.slice(1).join(' ').trim();
-            if (!text) { await engine.say(session, `Использование: ${engine.px}цитата добавить <текст>`); return; }
-            const item = q.add(session.login, text);
-            await engine.say(session, `Цитата #${item.id} добавлена ✅`);
+            // автор: «!цитата добавить @ник текст», или команда ответом на сообщение —
+            // тогда автор = тот, кому ответили, а без текста берётся само его сообщение
+            let rest = args.slice(1);
+            let author = '';
+            if (/^@\S+/.test(String(rest[0] || ''))) { author = String(rest[0]).replace(/^@+/, ''); rest = rest.slice(1); }
+            let text = rest.join(' ').trim();
+            const rep = session.replyTo;
+            if (!author && rep) author = rep.name || rep.login;
+            if (!text && rep?.text) text = String(rep.text).trim();
+            if (!text) { await engine.say(session, `Использование: ${engine.px}цитата добавить [@автор] <текст> — или ответом на сообщение: ${engine.px}цитата добавить`); return; }
+            const item = q.add(session.login, text, author);
+            await engine.say(session, `Цитата #${item.id} добавлена ✅${item.author ? ` (автор: ${item.author})` : ''}`);
             return;
           }
           if (sub === 'удалить') {
@@ -1328,7 +1338,7 @@ export class CommandEngine {
             await engine.say(session, item ? `Цитата #${item.id} удалена 🗑` : `Цитаты #${target} нет 🤷`);
             return;
           }
-          await engine.say(session, `Использование: ${engine.px}цитата [N] · ${engine.px}цитата поиск <текст> · ${engine.px}цитата добавить <текст> (мод+) · ${engine.px}цитата удалить N (мод+)`);
+          await engine.say(session, `Использование: ${engine.px}цитата [N] · ${engine.px}цитата поиск <текст> · ${engine.px}цитата добавить [@автор] <текст> (мод+) · ${engine.px}цитата удалить N (мод+)`);
         },
       },
 
@@ -1720,6 +1730,8 @@ export function loadSettings() {
       template: 'Добро пожаловать на стрим! 🎮 Правила: без спама и токсичности vibes. Соцсети — в шапке канала 💜',
       ...(stored.autoPin ?? {}),
     },
+    // 📖 случайные цитаты в чат (с автором): выкл по умолчанию
+    quoteDrops: { ...QUOTE_DROPS_DEFAULTS, ...(stored.quoteDrops ?? {}) },
     timers: {
       enabled: true,
       onlyWhenLive: true, // писать периодические сообщения только в эфире

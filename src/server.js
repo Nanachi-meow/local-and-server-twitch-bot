@@ -841,7 +841,7 @@ export function createHttpServer({ app }) {
         sendJson(res, 400, { error: 'Пустой текст цитаты' });
         return;
       }
-      sendJson(res, 200, { ok: true, quote: app.quotes.add('Панель', text) });
+      sendJson(res, 200, { ok: true, quote: app.quotes.add('Панель', text, String(body?.author || '')) });
       return;
     }
 

@@ -8,7 +8,7 @@ import { CommandEngine, isAccessRole, DEFAULT_OFF_BUILTINS, loadSettings, mergeT
 import { EventProcessor } from './bot/events.js';
 import { TimerRunner, normalizeTimer } from './bot/timers.js';
 import { ModuleManager, MODULE_TWITCH_EVENTS } from './bot/modules.js';
-import { QuotesManager } from './bot/quotes.js';
+import { QuotesManager, QuoteDropRunner, mergeQuoteDrops } from './bot/quotes.js';
 import { ObsClient } from './bot/obs.js';
 import { LiveTracker } from './bot/live.js';
 import { SongsManager } from './bot/songs.js';
@@ -307,6 +307,8 @@ if (settings.vod?.enabled) {
 
 const quotes = new QuotesManager({ logs }); // цитаты канала: data/quotes.json, без таймеров
 commands.setQuotes(quotes);
+// 📖 случайные цитаты в чат (settings.quoteDrops, по умолчанию выкл)
+const quoteDrops = new QuoteDropRunner({ quotes, settings, channels, live, helix, auth, logs });
 
 // 📣 проверка обновлений: теги GitHub против package.json. Ничего не
 // качает — только подсказка «вышла новая версия» (обновление всегда через update.bat
@@ -383,6 +385,7 @@ const onSubEvent = async (type, event) => {
   if (passed === false) return; // перехвачено модулем
   if (type === 'channel.chat.message') {
     timers.noteChat(event); // счётчик для таймеров
+    quoteDrops.noteChat(event); // 📖 случайные цитаты: активность чата
     try { chatWidget.handleChat(event, event?.broadcaster_user_id); } catch (e) { logSystem(`чат-виджет: сообщение не прошло (${e?.message ?? e})`, 'error'); } // 💬 чат-виджет (/chat) и свои (/chatw/…)
     // 🤖 ИИ-агент: гейты (триггер/круг/кулдаун/ключ) внутри handleChat; НЕ ждём LLM
     // в конвейере чата — void+catch, сбой агента не роняет обработку сообщений.
@@ -1008,6 +1011,9 @@ const app = {
       if (Array.isArray(a.users)) cur.users = normalizeAutoShoutoutUsers(a.users); // потолок снят: анти-дурак кап 500
     }
     // таймеры (периодические сообщения)
+    if (patch.quoteDrops && typeof patch.quoteDrops === 'object') {
+      mergeQuoteDrops(settings.quoteDrops ??= {}, patch.quoteDrops);
+    }
     if (patch.timers && typeof patch.timers === 'object') {
       const a = patch.timers;
       const cur = settings.timers;
@@ -1840,6 +1846,7 @@ if (isConfigured(config) && auth.tokens) {
 
 // фоновые задачи
 timers.start(); // периодические сообщения: тик раз в 20 секунд, без каналов/входа сам молчит
+quoteDrops.start(); // 📖 случайные цитаты: тик раз в 20 секунд, выключено — молчит
 setInterval(() => commands.flushCounters(), 30_000);
 setInterval(async () => {
   if (auth.tokens && auth.tokens.expiresAt - Date.now() < 15 * 60_000) {
@@ -1858,6 +1865,7 @@ const shutdown = async () => {
   logSystem('Останавливаюсь…', 'info');
   commands.flushCounters();
   timers.stop();
+  quoteDrops.stop();
   await modules.stop(); // stop-хуки модулей + сохранение их хранилищ
   quotes.stop();
   obs.stop();

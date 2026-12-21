@@ -830,7 +830,7 @@ async function loadQuotes() {
     <tr data-id="${q.id}">
       <td class="cellcd">#${q.id}</td>
       <td class="cellresp">${esc(q.text)}<div class="hint">${fmtTime(q.at)}</div></td>
-      <td class="cellname">${esc(q.by || '—')}</td>
+      <td class="cellname">${esc(q.author || '—')}<div class="hint" title="кто добавил">${esc(q.by || '')}</div></td>
       <td><button class="act ghost q-del" title="удалить цитату">🗑</button></td>
     </tr>`).join('')
     || '<tr><td colspan="4" class="hint">Цитат пока нет — добавь первую или сохрани из чата: !цитата добавить текст (мод+)</td></tr>';
@@ -840,10 +840,33 @@ $('#quote-add-btn').addEventListener('click', async () => {
   const text = $('#quote-add-text').value.trim();
   if (!text) { toast('Напиши текст цитаты', true); return; }
   try {
-    const { quote } = await api('/api/quotes', { method: 'POST', body: JSON.stringify({ text }) });
+    const { quote } = await api('/api/quotes', { method: 'POST', body: JSON.stringify({ text, author: $('#quote-add-author').value.trim() }) });
     $('#quote-add-text').value = '';
+    $('#quote-add-author').value = '';
     toast(`Цитата #${quote.id} добавлена ✅`);
     loadQuotes().catch(() => {});
+  } catch (e) { toast(e.message, true); }
+});
+
+function renderQuoteDrops() {
+  const d = window.__settings?.quoteDrops;
+  if (!d || !$('#qd-enabled')) return;
+  $('#qd-enabled').checked = Boolean(d.enabled);
+  $('#qd-min').value = d.minMinutes ?? 30;
+  $('#qd-max').value = d.maxMinutes ?? 90;
+  $('#qd-msgs').value = d.minMessages ?? 10;
+  $('#qd-live').checked = d.onlyWhenLive !== false;
+}
+$('#qd-save')?.addEventListener('click', async () => {
+  try {
+    await putSettings({ quoteDrops: {
+      enabled: $('#qd-enabled').checked,
+      minMinutes: Number($('#qd-min').value) || 30,
+      maxMinutes: Number($('#qd-max').value) || 90,
+      minMessages: Number($('#qd-msgs').value) || 0,
+      onlyWhenLive: $('#qd-live').checked,
+    } });
+    toast('Случайные цитаты сохранены ✅');
   } catch (e) { toast(e.message, true); }
 });
 
@@ -1441,6 +1464,7 @@ async function loadSettings() {
     cards.appendChild(div);
   }
   renderMediaFiles();
+  renderQuoteDrops();
   renderAso();
   renderAutoPin();
   renderTimers();
@@ -1939,6 +1963,7 @@ function renderRows(body, items, rowHtml) {
 // в их строках ввод умирает молча. Прямых зависимостей нет — ничего не рендерим.
 const SETTINGS_SECTION_RENDERERS = {
   autoShoutouts: () => renderAso(),
+  quoteDrops: () => renderQuoteDrops(),
   shoutoutOverlay: () => renderAso(), // раскладка виджета шатаута живёт в этой же карточке
   autoPin: () => renderAutoPin(),
   timers: () => renderTimers(),

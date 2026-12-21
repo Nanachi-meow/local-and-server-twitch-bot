@@ -1901,7 +1901,7 @@ export function buildAgentTools(deps = {}) {
         if (!q) return { ok: false, text: 'цитат пока нет' };
         const text = q.text ?? q.quote ?? '';
         const num = (q.id ?? q.index ?? q.number) != null ? `№${q.id ?? q.index ?? q.number}: ` : '';
-        return { ok: true, text: `${num}${cut(text, 300)}`, undo: null };
+        return { ok: true, text: `${num}${cut(text, 300)}${q.author ? ` — ${q.author}` : ""}`, undo: null };
       },
     },
 

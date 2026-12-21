@@ -164,6 +164,7 @@ export class EventProcessor {
           name: m.reply.parent_user_name,
           userId: m.reply.parent_user_id,
           messageId: m.reply.parent_message_id,
+          text: m.reply.parent_message_body ?? '', // текст исходного сообщения (!цитата добавить ответом)
         } : null,
       });
     } catch (e) {

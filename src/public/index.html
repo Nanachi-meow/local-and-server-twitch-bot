@@ -203,16 +203,25 @@
         </div>
         <div class="card">
           <h2>📖 Цитаты</h2>
-          <p class="hint">Лучшие высказывания чата — те же, что живут в <code>data/quotes.json</code> и выпадают по <code>!цитата</code>. Добавленные отсюда помечаются автором «Панель»; номера не переиспользуются после удаления. В чате: <code>!цитата добавить текст</code> (мод+), <code>!цитата удалить N</code> (мод+).</p>
+          <p class="hint">Лучшие высказывания чата — те же, что живут в <code>data/quotes.json</code> и выпадают по <code>!цитата</code>. Добавленные отсюда помечаются автором «Панель»; номера не переиспользуются после удаления. В чате: <code>!цитата добавить [@автор] текст</code> или ответом на сообщение <code>!цитата добавить</code> (мод+), <code>!цитата удалить N</code> (мод+).</p>
           <table class="cmds">
-            <thead><tr><th style="width:60px">№</th><th>Цитата</th><th style="width:130px">Автор</th><th></th></tr></thead>
+            <thead><tr><th style="width:60px">№</th><th>Цитата</th><th style="width:130px" title="кто сказал (под ним мелко — кто добавил)">Автор</th><th></th></tr></thead>
             <tbody id="quotes-body"></tbody>
           </table>
           <h3>Добавить</h3>
           <div class="addrow">
             <textarea id="quote-add-text" rows="2" maxlength="300" placeholder="текст цитаты (до 300 символов)…" style="flex:1;min-width:240px;resize:vertical"></textarea>
+            <input id="quote-add-author" maxlength="40" placeholder="автор (необязательно)" title="кто это сказал — в чате цитата выйдет как «Цитата #N: текст — автор»" style="width:170px" />
             <button class="act" id="quote-add-btn">Добавить</button>
             <button class="act ghost" id="quotes-refresh">Обновить</button>
+          </div>
+          <h3>🎲 Случайные цитаты в чат</h3>
+          <div class="evcard">
+            <label title="бот сам пишет в чат случайную цитату вместе с автором через случайные промежутки времени"><input type="checkbox" id="qd-enabled" /> вкидывать случайную цитату в чат</label>
+            <label title="следующая цитата выпадет через случайное время между «от» и «до»">раз в <input type="number" id="qd-min" min="1" max="1440" style="width:70px" /> – <input type="number" id="qd-max" min="1" max="1440" style="width:70px" /> минут</label>
+            <label title="если в чате с прошлой цитаты написали меньше — бот ждёт, в пустой чат не пишет">не раньше, чем после <input type="number" id="qd-msgs" min="0" max="10000" style="width:70px" /> сообщений в чате</label>
+            <label title="вне эфира цитаты не выпадают"><input type="checkbox" id="qd-live" /> только в эфире</label>
+            <div class="row"><button class="act" id="qd-save">Сохранить</button></div>
           </div>
         </div>
       </div>

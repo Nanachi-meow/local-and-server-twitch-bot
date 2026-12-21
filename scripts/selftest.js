@@ -2626,6 +2626,53 @@ ok('цитаты: сбой записи диска — ошибка в сист�
   && qm._dirty === false && JSON.parse(fs.readFileSync(goodQuotesFile, 'utf8')).length === 1);
 fs.rmSync(quotesBlocker, { force: true });
 
+// цитаты: автор — «@ник», ответом на сообщение (текст берётся из него), вывод «— автор», поиск по автору
+await engine.handleChatMessage({ userId: '9', login: 'modguy', displayName: 'ModGuy', text: '!цитата добавить @Krolik_Nya я не матерюсь', badges: [{ set_id: 'moderator' }] });
+const qa1 = qm.search('не матерюсь')[0];
+ok('цитата: добавить @автор текст — автор отдельно, текст без ника', qa1?.author === 'Krolik_Nya' && qa1?.text === 'я не матерюсь' && sent.at(-1) === `Цитата #${qa1.id} добавлена ✅ (автор: Krolik_Nya)`);
+await engine.handleChatMessage({ userId: '10', login: 'girl', displayName: 'Girl', text: `!цитата ${qa1.id}`, badges: [] });
+ok('цитата: вывод с автором — «Цитата #N: текст — автор»', sent.at(-1) === `Цитата #${qa1.id}: я не матерюсь — Krolik_Nya`);
+await engine.handleChatMessage({ userId: '9', login: 'modguy', displayName: 'ModGuy', text: '@Vasya_K !цитата добавить', badges: [{ set_id: 'moderator' }],
+  replyTo: { login: 'vasya_k', name: 'Vasya_K', userId: '77', messageId: 'pm1', text: 'кот — жидкость' } });
+const qa2 = qm.search('жидкость')[0];
+ok('цитата: ответом на сообщение без текста — берётся его текст, автор = кому ответили', qa2?.author === 'Vasya_K' && qa2?.text === 'кот — жидкость');
+await engine.handleChatMessage({ userId: '10', login: 'girl', displayName: 'Girl', text: '!цитата поиск @vasya_k', badges: [] });
+ok('цитата: поиск по автору', sent.at(-1).includes('кот — жидкость — Vasya_K'));
+{
+  const old = new QuotesManager({ dataFile: quotesFile, logs });
+  ok('цитата: старые записи без автора читаются (author пустой)', old.byId(1)?.author === '');
+}
+// случайные цитаты в чат
+{
+  const { QuoteDropRunner, mergeQuoteDrops } = await import('../src/bot/quotes.js');
+  const dSent = []; let t = 1_000_000; let liveNow = true;
+  const dSettings = { quoteDrops: { enabled: false, minMinutes: 10, maxMinutes: 20, minMessages: 3, onlyWhenLive: true } };
+  const dr = new QuoteDropRunner({
+    quotes: qm, settings: dSettings, channels: { list: () => [{ id: '200', login: 'chan' }] },
+    live: { isLive: () => liveNow }, helix: { sendMessage: async (b) => { dSent.push(b); } },
+    auth: { tokens: { userId: '1' } }, logs, random: () => 0.5, now: () => t,
+  });
+  const chat = (n, who = '5') => { for (let i = 0; i < n; i++) dr.noteChat({ broadcaster_user_id: '200', chatter_user_id: who }); };
+  await dr.tick(); chat(10); t += 60 * 60_000; await dr.tick();
+  ok('случайные цитаты: выключено — молчит', dSent.length === 0);
+  dSettings.quoteDrops.enabled = true;
+  await dr.tick(); // планирование: 10 + 0.5×10 = 15 мин
+  chat(5); t += 14 * 60_000; await dr.tick();
+  ok('случайные цитаты: до случайного срока — молчит', dSent.length === 0);
+  t += 2 * 60_000; chat(5, '1'); dr._msgs = 0; chat(2); await dr.tick();
+  ok('случайные цитаты: мало сообщений в чате (и свои не считаются) — ждёт', dSent.length === 0);
+  chat(1); liveNow = false; await dr.tick();
+  ok('случайные цитаты: вне эфира — молчит', dSent.length === 0);
+  liveNow = true; await dr.tick();
+  ok('случайные цитаты: срок + активность + эфир — цитата с автором в основной канал', dSent.length === 1 && dSent[0].broadcasterId === '200' && /^Цитата #\d+: /.test(dSent[0].text));
+  const first = dSent[0].text;
+  chat(5); t += 16 * 60_000; await dr.tick();
+  ok('случайные цитаты: следующая — через новый интервал и не та же подряд', dSent.length === 2 && dSent[1].text !== first);
+  const mq = {}; mergeQuoteDrops(mq, { enabled: 1, minMinutes: 90, maxMinutes: '5', minMessages: -3 });
+  ok('случайные цитаты: мердж — клампы, «от» и «до» переставляются', mq.enabled === true && mq.minMinutes === 5 && mq.maxMinutes === 90 && mq.minMessages === 0);
+}
+
+
 let quoteReservedThrew = false;
 try { engine.upsert({ name: 'цитата', response: 'хак' }); } catch { quoteReservedThrew = true; }
 ok('цитата: имя зарезервировано за встроенной', quoteReservedThrew && RESERVED.has('цитата'));
