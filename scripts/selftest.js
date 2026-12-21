@@ -2598,6 +2598,8 @@ await engine.handleChatMessage({ userId: '10', login: 'girl', displayName: 'Girl
 ok('цитата: !цитата — случайная (с единственной детерминирована)', sent.at(-1) === 'Цитата #1: Никогда не сдавайся');
 await engine.handleChatMessage({ userId: '10', login: 'girl', displayName: 'Girl', text: '!цитата 1', badges: [] });
 ok('цитата: !цитата N по номеру', sent.at(-1) === 'Цитата #1: Никогда не сдавайся');
+await engine.handleChatMessage({ userId: '10', login: 'girl', displayName: 'Girl', text: '!цитата #1', badges: [] });
+ok('цитата: !цитата #N тоже по номеру', sent.at(-1) === 'Цитата #1: Никогда не сдавайся');
 await engine.handleChatMessage({ userId: '10', login: 'girl', displayName: 'Girl', text: '!цитата 99', badges: [] });
 ok('цитата: несуществующий номер — сообщение об ошибке', sent.at(-1) === 'Цитаты #99 нет 🤷');
 await engine.handleChatMessage({ userId: '9', login: 'modguy', displayName: 'ModGuy', text: '!цитата добавить Жизнь прекрасна', badges: [{ set_id: 'moderator' }] });

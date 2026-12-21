@@ -1306,9 +1306,10 @@ export class CommandEngine {
               : `Пока ни одной цитаты 🤷 Моды добавляют: ответом на сообщение ${engine.px}цитата или ${engine.px}цитата добавить <текст>`);
             return;
           }
-          if (/^\d+$/.test(String(args[0]))) { // по номеру
-            const item = q.byId(Number(args[0]));
-            await engine.say(session, item ? fmt(item) : `Цитаты #${args[0]} нет 🤷`);
+          if (/^(?:#|№)?\d+$/.test(String(args[0]))) { // по номеру: !цитата 5 / #5 / №5
+            const n = Number(String(args[0]).replace(/^(?:#|№)/, ''));
+            const item = q.byId(n);
+            await engine.say(session, item ? fmt(item) : `Цитаты #${n} нет 🤷`);
             return;
           }
           if (sub === 'поиск') {
