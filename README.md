@@ -3,13 +3,13 @@
 Полностью свой, полностью локальный бот для твич-чата. Без облаков, без подписок, без зависимостей.
 
 [![GitHub stars](https://img.shields.io/github/stars/Nanachi-meow/local-and-server-twitch-bot?style=for-the-badge&color=yellow)](https://github.com/Nanachi-meow/local-and-server-twitch-bot/stargazers)
-[![GitHub forks](https://img.shields.io/github/forks/Nanachi-meow/local-and-server-twitch-bot?style=for-the-badge&color=blue)](https://github.com/Nanachi-meow/local-and-server-twitch-bot/network)
+[![GitHub forks](https://img.shields.io/github/forks/Nanachi-meow/local-and-server-twitch-bot?style=for-the-badge&color=9146FF)](https://github.com/Nanachi-meow/local-and-server-twitch-bot/network)
 [![GitHub issues](https://img.shields.io/github/issues/Nanachi-meow/local-and-server-twitch-bot?style=for-the-badge&color=red)](https://github.com/Nanachi-meow/local-and-server-twitch-bot/issues)
 [![License](https://img.shields.io/github/license/Nanachi-meow/local-and-server-twitch-bot?style=for-the-badge&color=green)](LICENSE)
 [![Code Size](https://img.shields.io/github/languages/code-size/Nanachi-meow/local-and-server-twitch-bot?style=for-the-badge&color=purple)](#)
 [![Last Commit](https://img.shields.io/github/last-commit/Nanachi-meow/local-and-server-twitch-bot?style=for-the-badge&color=orange)](https://github.com/Nanachi-meow/local-and-server-twitch-bot/commits)
 
-[![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Linux%20%7C%20macOS-blue?style=for-the-badge)](#)
+[![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Linux%20%7C%20macOS-555555?style=for-the-badge)](#)
 [![Node.js](https://img.shields.io/badge/Node.js-22%2B-339933?style=for-the-badge&logo=node.js&logoColor=white)](https://nodejs.org)
 [![Dependencies](https://img.shields.io/badge/Dependencies-0-ff69b4?style=for-the-badge)](#)
 [![API](https://img.shields.io/badge/API-100%25%20Official%20Twitch-9146FF?style=for-the-badge)](#)
@@ -161,7 +161,7 @@ node src/index.js
 ## ✨ Что умеет
 
 <details>
-<summary><b>✨ Что умеет (нажми чтобы посмотреть все 12 функций)</b></summary>
+<summary><b>✨ Что умеет (нажми, чтобы посмотреть всё)</b></summary>
 
 | | |
 |---|---|
@@ -171,12 +171,20 @@ node src/index.js
 | 🧩 **Кастомные команды** | Текст / случайные варианты / рандом-число с диапазонами. Условие «нужен @ник», шанс срабатывания. Всё из панели, вкладка «Команды» (подвкладки «Кастомные» и «Встроенные»). |
 | ⚙️ **Фан-команды** | РП (`!обнять @ник`), рандом-проценты (`!хорни`), колесо фортуны. Готовые шаблоны одним кликом. Встроенные команды — с кнопкой вкл/выкл. |
 | ⏰ **Таймеры** | Периодические сообщения. Режимы: по времени, по количеству сообщений в чате, или оба условия (И/ИЛИ). |
-| 📖 **Цитаты** | Авто-нумерация, поиск, добавление из чата или панели. |
+| 📖 **Цитаты** | Авто-нумерация, поиск, автор цитаты, добавление из чата (в том числе ответом на сообщение) или панели. Бот может сам кидать случайную цитату в чат. |
 | 🎬 **Управление OBS** | `!сцена <имя>` — смена сцены из чата (obs-websocket 5, встроенный WebSocket Node, без зависимостей). |
 | 💬 **Чат-команды** | `!uptime`, `!game`, `!title`, `!followage` / `!фоллоу`, `!so`, `!pin`, `!unpin`, `!announce`, `!опрос`, `!ставка` |
 | 🧩 **Модули-плагины** | .js-файл в папку `modules/` = новая функция. Подхват на лету, упавший модуль не роняет бот. Свой API (чат, Helix, хранилище, HTTP, OBS, оверлей) и хуки событий: фоллоу, подписки, рейды, награды, донаты, смена категории/титула. |
 | 🛡️ **Автозакреп** | На старте стрима бот пишет приветствие и закрепляет его. |
-| 📣 **Автошатауты** | Друзья-стримеры пишут в чат → бот кидает шатаут с их текстом. |
+| 📣 **Автошатауты** | Друзья-стримеры пишут в чат → бот кидает шатаут с их текстом (не больше раза за стрим). |
+| 🤖 **ИИ-агент** | Отвечает в чате, умеет менять название и категорию, добавлять цитаты и т.п. — права настраиваются по ролям. |
+| 💰 **Донаты** | DonationAlerts, DonateX, DonatePay: алерты на оверлее, музыка за донат, ⏱ донат-таймер, 🎯 сборы с виджетами. |
+| 💬 **Чат на оверлее** | Готовый чат-виджет и свои виджеты на HTML/CSS/JS (совместимы со StreamElements). Смайлы 7TV. |
+| 🗣 **Озвучка** | TTS алертов и чата, голоса Silero. |
+| 🏆 **Слово дня** | Бот сам выбирает самое частое слово чата за день и может объявлять его смену. |
+| 💾 **Сохранение VOD** | Сам скачивает новые записи стримов с Twitch и заливает их на YouTube (нужны yt-dlp и ffmpeg). |
+| 🔌 **MCP** | Подключение ИИ-клиентов (например Claude) к боту. |
+| 🖥 **Трей** | Бот живёт в трее Windows, окно логов можно закрыть. Кнопка «проверить обновления» в панели. |
 
 </details>
 
@@ -189,8 +197,8 @@ node src/index.js
 - OBS-клиент — встроенный WebSocket Node 22 + `node:crypto` для SHA-256 challenge
 - Прокси — чистый `node:http` CONNECT-туннель + `node:tls`
 - Хранение — JSON-файлы в `data/`, атомарные записи (tmp + rename)
-- Тесты — 203 самотеста без сети (`npm run selftest`)
-- ~50 КБ кода, всё читается за вечер
+- Тесты — 1600+ самотестов без сети (`npm run selftest`)
+- ~2 МБ своего кода (без сторонних библиотек)
 
 </details>
 
@@ -217,7 +225,7 @@ node src/index.js
 |---|---|---|---|
 | Зависимости | **0** | .NET Runtime | Облако (нужен аккаунт) |
 | Локальность | ✅ 100% | ✅ | ❌ данные в облаке |
-| Размер кода | ~50 КБ | ~100 МБ | ? |
+| Размер кода | ~2 МБ | ~100 МБ | ? |
 | Модули | ✅ .js (любая правка) | ✅ C# | ⚠️ ограничено |
 | OBS-управление | ✅ | ✅ | ⚠️ |
 | Стоимость | **Бесплатно навсегда** | Бесплатно | Freemium |
@@ -232,4 +240,4 @@ node src/index.js
 
 ## 📄 Лицензия
 
-[MIT](LICENSE) — делай что хочешь, продавай, меняй, продавай.
+[Своя лицензия](LICENSE), все права защищены. Бесплатно: запускать бота на своём канале для личного некоммерческого использования, менять код под себя, делиться ссылкой на репозиторий. Нельзя: выдавать код за свой, продавать его или части, убирать авторство, обучать на нём ИИ без разрешения.
