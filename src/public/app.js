@@ -194,11 +194,52 @@ function appendLog(container, html, isAtBottom) {
   container.appendChild(div);
   while (container.children.length > 250) container.removeChild(container.firstChild);
   if (isAtBottom) container.scrollTop = container.scrollHeight;
+  else container._jump?.bump(); // листаешь историю — копим «новых» на кнопке ↓
 }
 
 function atBottom(el) {
   return el.scrollHeight - el.scrollTop - el.clientHeight < 40;
 }
+
+/**
+ * Кнопка «↓ к новым» поверх ленты (как в Telegram): видна, пока лента пролистана вверх,
+ * показывает, сколько пришло новых строк; клик — плавно в самый низ.
+ */
+function attachJumpButton(el) {
+  if (!el || el._jump) return;
+  const wrap = document.createElement('div');
+  wrap.className = 'log-wrap';
+  el.parentNode.insertBefore(wrap, el);
+  wrap.appendChild(el);
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'log-jump hidden';
+  btn.title = 'к последним сообщениям';
+  btn.innerHTML = '<span class="log-jump-arrow">↓</span><span class="log-jump-n hidden"></span>';
+  wrap.appendChild(btn);
+  const nEl = btn.querySelector('.log-jump-n');
+  let unread = 0;
+  const sync = () => {
+    const bottom = atBottom(el);
+    if (bottom) { unread = 0; nEl.classList.add('hidden'); }
+    btn.classList.toggle('hidden', bottom);
+  };
+  el.addEventListener('scroll', sync, { passive: true });
+  btn.addEventListener('click', () => {
+    el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+    unread = 0; nEl.classList.add('hidden');
+  });
+  el._jump = {
+    bump() {
+      unread++;
+      nEl.textContent = unread > 99 ? '99+' : String(unread);
+      nEl.classList.remove('hidden');
+      btn.classList.remove('hidden');
+    },
+  };
+}
+attachJumpButton($('#log-chat'));
+attachJumpButton($('#log-events'));
 
 function renderLogs(data) {
   const chatEl = $('#log-chat');

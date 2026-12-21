@@ -1133,3 +1133,19 @@ p.hint.hint-pop code { font-size: 12px; }
 .bl-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; color: var(--text); }
 .bl-del { flex: none; background: none; border: 0; color: var(--muted); cursor: pointer; font-size: 14px; line-height: 1; padding: 4px 6px; border-radius: 6px; }
 .bl-del:hover { color: var(--err); background: color-mix(in srgb, var(--err) 15%, transparent); }
+
+/* кнопка «↓ к новым» поверх ленты событий / живого чата (видна, пока листаешь историю) */
+.log-wrap { position: relative; }
+.log-jump {
+  position: absolute; right: 14px; bottom: 12px; width: 40px; height: 40px; border-radius: 50%;
+  border: 1px solid var(--line); background: color-mix(in srgb, var(--card2) 88%, transparent);
+  color: var(--text); font-size: 20px; line-height: 1; cursor: pointer; display: flex; align-items: center; justify-content: center;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, .45); backdrop-filter: blur(4px); transition: transform .12s, background .12s;
+}
+.log-jump:hover { background: color-mix(in srgb, var(--accent) 35%, var(--card2)); transform: translateY(-1px); }
+.log-jump.hidden { display: none; }
+.log-jump-n {
+  position: absolute; top: -7px; right: -4px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px;
+  background: var(--accent); color: #fff; font: 600 11px/18px system-ui, sans-serif; text-align: center;
+}
+.log-jump-n.hidden { display: none; }
