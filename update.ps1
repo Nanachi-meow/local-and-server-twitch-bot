@@ -142,8 +142,72 @@ Expand-Archive -Path $zip -DestinationPath (Join-Path $tmp 'unpacked') -Force
 $inner = Get-ChildItem (Join-Path $tmp 'unpacked') -Directory | Select-Object -First 1
 if (-not $inner) { throw 'В архиве не нашёл папку с ботом' }
 
+# ---------- встроенные модули, которые юзер правил сам: не затираем ----------
+# data\builtin-modules.json — хэши модулей из прошлой поставки. Файл в modules\ отличается
+# и от прошлой поставки, и от новой → его правили руками: оставляем как есть, а новую
+# версию кладём в modules\_новые\ (бот грузит только .js прямо в modules\, подпапки — нет).
+# Записи ещё нет (первое обновление с этой проверкой): у git-клона спрашиваем git,
+# иначе правку не угадать — сохраняем копию в modules\_копии\ и ставим новую версию.
+$modHashFile = Join-Path $dataDir 'builtin-modules.json'
+$oldHashes = @{}
+try {
+  $j = Get-Content $modHashFile -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json
+  $j.PSObject.Properties | ForEach-Object { $oldHashes[$_.Name] = [string]$_.Value }
+} catch {}
+$isGit = Test-Path (Join-Path $botDir '.git')
+$newHashes = [ordered]@{}
+$keptEdited = @()
+$backedUp = @()
+$newModDir = Join-Path $inner.FullName 'modules'
+if (Test-Path $newModDir) {
+  foreach ($f in @(Get-ChildItem $newModDir -File -Filter '*.js')) {
+    $name = $f.Name
+    $newHash = (Get-FileHash $f.FullName -Algorithm SHA256).Hash
+    $newHashes[$name] = $newHash
+    $local = Join-Path (Join-Path $botDir 'modules') $name
+    if (-not (Test-Path $local)) { continue }
+    $localHash = (Get-FileHash $local -Algorithm SHA256).Hash
+    if ($localHash -eq $newHash) { continue }
+    $edited = $null
+    if ($oldHashes.ContainsKey($name)) {
+      $edited = ($localHash -ne $oldHashes[$name])
+    } elseif ($isGit) {
+      try {
+        git -C $botDir diff --quiet HEAD -- "modules/$name" 2>$null
+        if ($LASTEXITCODE -eq 1) { $edited = $true } elseif ($LASTEXITCODE -eq 0) { $edited = $false }
+      } catch {}
+    }
+    if ($edited -eq $true) {
+      $dst = Join-Path (Join-Path $botDir 'modules') '_новые'
+      New-Item -ItemType Directory -Path $dst -Force | Out-Null
+      Copy-Item $f.FullName (Join-Path $dst $name) -Force
+      Remove-Item $f.FullName -Force   # убираем из поставки — Copy-Item ниже его не затрёт
+      $keptEdited += $name
+    } elseif ($edited -eq $null) {
+      $dst = Join-Path (Join-Path $botDir 'modules') '_копии'
+      New-Item -ItemType Directory -Path $dst -Force | Out-Null
+      Copy-Item $local (Join-Path $dst $name) -Force
+      $backedUp += $name
+    }
+  }
+}
+
 Write-Host 'Накладываю файлы поверх текущей установки…'
 Copy-Item -Path (Join-Path $inner.FullName '*') -Destination $botDir -Recurse -Force
+
+# запоминаем хэши этой поставки — по ним следующее обновление узнает ручные правки
+if ($newHashes.Count) {
+  try {
+    New-Item -ItemType Directory -Path $dataDir -Force | Out-Null
+    ($newHashes | ConvertTo-Json) | Set-Content -Path $modHashFile -Encoding UTF8
+  } catch {}
+}
+if ($keptEdited) {
+  Write-Host "Твои правки встроенных модулей не тронуты: $($keptEdited -join ', '). Новые версии лежат в modules\_новые\" -ForegroundColor Yellow
+}
+if ($backedUp) {
+  Write-Host "Встроенные модули обновлены, прежние копии на всякий случай в modules\_копии\: $($backedUp -join ', ')" -ForegroundColor DarkGray
+}
 
 # ---------- чистка лишнего (которого больше нет в поставке) ----------
 Remove-StaleByList (Join-Path $inner.FullName 'update-removed.txt') $botDir

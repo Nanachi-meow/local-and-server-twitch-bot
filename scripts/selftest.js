@@ -348,6 +348,10 @@ ok('доступ: после отката мод снова может', soModBa
     trayPs.includes('/api/actions/shutdown') && /case 'shutdown':/.test(indexJs));
   ok('update.ps1 больше не запускает бота скрыто (-WindowStyle Hidden для node)',
     !/Start-Process node[^\n]*-WindowStyle Hidden/.test(updPs));
+  // правленые руками встроенные модули: хэши прошлой поставки в data\, свои правки не затираются
+  const iHash = updPs.indexOf('builtin-modules.json'), iCopy = updPs.indexOf("Copy-Item -Path (Join-Path $inner.FullName '*')");
+  ok('update.ps1: правленые встроенные модули не затираются (хэши поставки, проверка ДО наложения, новые версии в modules\\_новые)',
+    iHash > 0 && iCopy > iHash && updPs.includes('_новые') && updPs.includes('Remove-Item $f.FullName') && /Set-Content -Path \$modHashFile/.test(updPs));
 }
 
 // ---------- 🖥 трей при любом способе запуска (src/tray-hook.js) ----------
