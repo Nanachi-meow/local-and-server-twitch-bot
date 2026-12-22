@@ -1463,7 +1463,20 @@
 
           <div class="evcard">
             <label><input type="checkbox" id="dn-donatex-on" /> опрос включён</label>
-            <label>токен <span class="hint">— donatex.gg → кабинет → Настройки → API</span></label>
+
+            <details class="guide-box">
+              <summary><b>📖 Как подключить DonateX?</b></summary>
+              <div class="guide-body">
+                <ol>
+                  <li>Открой <a href="https://donatex.gg" target="_blank" style="text-decoration:underline"><b>donatex.gg</b></a> → кабинет → <b>Настройки → API и доступ</b> и скопируй токен.</li>
+                  <li>Вставь его в поле «токен» ниже → <b>«💾 Сохранить»</b> → поставь галочку «опрос включён».</li>
+                  <li>Жми <b>«🔌 Проверить»</b> — панель покажет последний донат, значит всё работает.</li>
+                </ol>
+                <p>Токен даёт полный доступ к аккаунту DonateX — никому его не показывай. Если утёк — перевыпусти его там же, старый сразу перестанет работать.</p>
+                <p>Webhook и секрет не нужны: бот сам опрашивает DonateX каждые 15 сек. Webhook DonateX шлёт только на публичный HTTPS-адрес, до <code>localhost</code> он не дойдёт.</p>
+              </div>
+            </details>
+            <label>токен <span class="hint">— donatex.gg → кабинет → Настройки → API и доступ</span></label>
             <input type="password" id="dn-donatex-token" class="wide" placeholder="external token" autocomplete="off" />
             <label>webhook-секрет <span class="hint">— HMAC-SHA256, для проверки подписи входящих донатов</span></label>
             <input type="password" id="dn-donatex-wh" class="wide" placeholder="(необязательно)" autocomplete="off" />
@@ -1527,7 +1540,20 @@
 
           <div class="evcard">
             <label><input type="checkbox" id="dn-dpay-on" /> опрос включён</label>
-            <label>токен <span class="hint">— donatepay.ru → кабинет → API</span></label>
+
+            <details class="guide-box">
+              <summary><b>📖 Как подключить DonatePay?</b></summary>
+              <div class="guide-body">
+                <ol>
+                  <li>Войди на <a href="https://donatepay.ru" target="_blank" style="text-decoration:underline"><b>donatepay.ru</b></a>, затем открой страницу <a href="https://donatepay.ru/page/api" target="_blank" style="text-decoration:underline"><b>API</b></a> и скопируй свой API-ключ.</li>
+                  <li>Вставь его в поле «токен» ниже → <b>«💾 Сохранить»</b> → поставь галочку «опрос включён».</li>
+                  <li>Жми <b>«🔌 Проверить»</b> — панель покажет последний донат, значит всё работает.</li>
+                </ol>
+                <p>DonatePay пускает не чаще раза в 20 секунд, поэтому бот спрашивает его раз в 30 сек — донат может появиться с небольшой задержкой.</p>
+                <p>Webhook и секрет не нужны. Webhook сервис шлёт только на публичный адрес, до <code>localhost</code> он не дойдёт.</p>
+              </div>
+            </details>
+            <label>токен <span class="hint">— donatepay.ru/page/api</span></label>
             <input type="password" id="dn-dpay-token" class="wide" placeholder="api token" autocomplete="off" />
             <label>webhook-секрет <span class="hint">— HMAC-SHA256, для проверки подписи входящих донатов</span></label>
             <input type="password" id="dn-dpay-wh" class="wide" placeholder="(необязательно)" autocomplete="off" />

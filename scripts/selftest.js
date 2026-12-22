@@ -3469,6 +3469,17 @@ ok('obs: ошибка переключения подсказывает дост
   const tr4 = await tstEmpty.testSource('da');
   ok('проверка источника: пустой ответ — «донатов не нашлось», но соединение/токен ок',
     tr4.ok === true && tr4.text.includes('донатов') && tr4.text.includes('токен принят'));
+  {
+    // DonatePay: лимит 1 запрос / 20 сек — опрос (тик 15 сек) не должен бить его каждый тик
+    const dpUrls = [];
+    const dpT = new DonaTimer({ logs: dtLogs, settings: { donaTimer: { enabled: true }, donations: { donatepay: { enabled: true, token: 'k' } } },
+      fetcher: async (u) => { dpUrls.push(String(u)); return { ok: true, json: async () => ({ status: 'success', data: [] }) }; } });
+    await dpT.pollSources(); await dpT.pollSources();
+    const first = dpUrls.length;
+    dpT._dpPolledAt = Date.now() - 21_000;
+    await dpT.pollSources();
+    ok('DonatePay: опрос не чаще раза в 20 сек (два тика подряд — один запрос, после паузы — снова)', first === 1 && dpUrls.length === 2);
+  }
   const tst401 = new DonaTimer({ logs: dtLogs, settings: tstSettings, fetcher: async () => ({ ok: false, status: 401 }) });
   const tr5 = await tst401.testSource('da');
   ok('проверка источника: HTTP 401 — «токен отклонён», не сырое исключение',

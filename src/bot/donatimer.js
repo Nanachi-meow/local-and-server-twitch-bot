@@ -434,7 +434,11 @@ export class DonaTimer {
     if (sc.donatex?.enabled && sc.donatex?.token) await this._pollDonatex(sc.donatex.token).catch(() => {});
     // da: OAuth-подключение приоритетнее; легаси-ключ — фолбэк (один из двух)
     if (sc.da?.enabled && (String(sc.da.accessToken || '').trim() || sc.da?.token)) await this._pollDa().catch(() => {});
-    if (sc.donatepay?.enabled && sc.donatepay?.token) await this._pollDonatepay(sc.donatepay.token).catch(() => {});
+    // DonatePay пускает не чаще 1 запроса в 20 сек — опрашиваем его через раз (раз в 30 сек)
+    if (sc.donatepay?.enabled && sc.donatepay?.token && Date.now() - (this._dpPolledAt || 0) >= 20_000) {
+      this._dpPolledAt = Date.now();
+      await this._pollDonatepay(sc.donatepay.token).catch(() => {});
+    }
   }
 
   /**
