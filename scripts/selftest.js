@@ -5950,6 +5950,9 @@ ok('obs: ошибка переключения подсказывает дост
   mergeDonations(mgDon, { da: { enabled: true } });
   ok('слёт секций: донаты — вкл одного источника не стирает токены и соседний источник',
     mgDon.da.enabled === true && mgDon.da.token === 'tok-2' && mgDon.donatex.enabled === true && mgDon.donatex.webhookSecret === 'whs-1');
+  const longTok = 'eyJ' + 'x'.repeat(1200);
+  mergeDonations(mgDon, { donatex: { token: `  ${longTok}  ` } });
+  ok('донаты: длинный токен (JWT ~1200 симв.) сохраняется целиком, не режется до 300', mgDon.donatex.token === longTok);
 
   const mgDa = { alerts: [{ id: 'a1', name: 'алерт' }], presets: [{ id: 'p1', name: 'пресет' }] };
   mergeDonateAlerts(mgDa, { presets: [] });

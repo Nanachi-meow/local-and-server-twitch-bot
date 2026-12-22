@@ -392,7 +392,7 @@ export function mergeDonations(cur, a) {
     if (a[key] !== undefined && a[key] !== null && typeof a[key] === 'object') {
       cur[key] ??= { enabled: false, token: '', webhookSecret: '' };
       if (a[key].enabled !== undefined) cur[key].enabled = Boolean(a[key].enabled);
-      if (a[key].token !== undefined) cur[key].token = String(a[key].token).trim().slice(0, 300);
+      if (a[key].token !== undefined) cur[key].token = String(a[key].token).trim().slice(0, 4096);
       if (a[key].webhookSecret !== undefined) cur[key].webhookSecret = String(a[key].webhookSecret).trim().slice(0, 300);
       // DA — OAuth-приложение (кабинет donationalerts.com → приложения): Client ID в
       // кабинете integer, панель может прислать числом → строка. Секрет пустым не
