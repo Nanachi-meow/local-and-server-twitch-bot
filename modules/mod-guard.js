@@ -7,6 +7,10 @@
  * где moderator_user_id — КТО снял, unmod.user_id — С КОГО сняли. Совпали — значит сам.
  * Если модерку снял стример (или другой человек), модуль ничего не делает.
  *
+ * Не вышло вернуть сразу (чаще всего он заблокировал стримера — Twitch тогда не даёт
+ * назначить его модером) → модуль запоминает его и пробует снова, когда он пишет
+ * в чат (не чаще раза в минуту). Вернули руками — из списка ждущих убирается.
+ *
  * Что нужно:
  *   • «Вход как стример» в панели. После включения модуля — ПОВТОРНЫЙ вход: модуль
  *     просит права на чтение событий модерации и на выдачу модерки (channel:manage:moderators).
@@ -44,42 +48,95 @@ export default {
     писатьВЧат: true,
     текст: '@{user}, модерку так просто не сдать 😼 вернула обратно',
     исключения: '', // ники через запятую: им снимать с себя модерку можно
+    вернутьПриСообщении: true, // не вышло вернуть сразу (блок и т.п.) → запомнить и пробовать снова, когда он напишет в чат
   },
   settingsMeta: {
     писатьВЧат: { label: 'писать в чат, когда модерка возвращена', type: 'bool' },
     текст: { label: 'текст в чат', hint: '{user} — ник модера' },
     исключения: { label: 'кому можно уйти с модерки', hint: 'ники через запятую — их модуль не возвращает' },
+    вернутьПриСообщении: { label: 'не вышло вернуть — запомнить и вернуть, когда он напишет в чат', type: 'bool' },
   },
 
   events: {
     async moderate(ev, api) {
+      // модерку вернули руками (или стример выдал заново) — из «ждущих» убираем
+      if (ev?.action === 'mod') {
+        const id = ev?.mod?.user_id;
+        const wait = { ...(api.store?.get(WAIT_KEY, {}) ?? {}) };
+        if (id != null && wait[id]) { delete wait[id]; api.store.set(WAIT_KEY, wait); }
+        return;
+      }
       if (ev?.action !== 'unmod') return;
       const target = ev?.unmod ?? {};
       // только «сам с себя»: снявший и снятый — один и тот же человек
       if (!sameId(ev.moderator_user_id, target.user_id)) return;
       const login = String(target.user_login || ev.moderator_user_login || '').toLowerCase();
       const name = String(target.user_name || ev.moderator_user_name || login);
-
-      const skip = String(api.settings?.исключения ?? '').split(',').map((x) => x.trim().toLowerCase().replace(/^@/, '')).filter(Boolean);
-      if (login && skip.includes(login)) {
+      if (isExcluded(api, login)) {
         api.log(`🛡 @${login} сам снял с себя модерку — в исключениях, не возвращаю`);
         return;
       }
+      await remod(api, {
+        userId: String(target.user_id), login, name,
+        broadcasterId: String(ev.broadcaster_user_id), channel: ev.broadcaster_user_login,
+      }, 'unmod');
+    },
 
-      const r = await api.broadcaster.helix.post('/moderation/moderators', undefined, {
-        broadcaster_id: ev.broadcaster_user_id,
-        user_id: target.user_id,
-      }).catch((e) => ({ error: e?.message ?? String(e) }));
-      if (r?.error) {
-        api.log(`🛡 @${login} сам снял с себя модерку, вернуть не вышло — ${whyNotRemodded(r.error)} (Twitch: ${r.error})`, 'warn');
-        return;
-      }
-      // событие не говорит, был ли он главным модером, а API Twitch эту роль не выдаёт — честно пишем
-      api.log(`🛡 @${login} сам снял с себя модерку — вернула обычную модерку. Если он был главным модером, эту роль верни руками (API Twitch её не выдаёт)`);
-      if (api.settings?.писатьВЧат !== false) {
-        const text = String(api.settings?.текст || '').replace(/\{user\}/g, name).trim();
-        if (text) await api.say(text.slice(0, 480), { channel: ev.broadcaster_user_login });
-      }
+    // запомненный беглец написал в чат → пробуем вернуть (не чаще раза в минуту на человека)
+    async 'chat.message'(m, api) {
+      if (api.settings?.вернутьПриСообщении === false) return;
+      const id = m?.chatter_user_id;
+      const wait = api.store?.get(WAIT_KEY, {}) ?? {};
+      const w = id != null ? wait[id] : null;
+      if (!w || !sameId(w.broadcasterId, m?.broadcaster_user_id)) return;
+      if (isExcluded(api, w.login)) { const c = { ...wait }; delete c[id]; api.store.set(WAIT_KEY, c); return; }
+      const now = Date.now();
+      if (now - (Number(w.lastTry) || 0) < RETRY_MS) return;
+      api.store.set(WAIT_KEY, { ...wait, [id]: { ...w, lastTry: now } });
+      await remod(api, { ...w, name: m?.chatter_user_name || w.name }, 'chat');
     },
   },
 };
+
+const WAIT_KEY = 'ждут';     // { userId: { login, name, broadcasterId, channel, since, lastTry } }
+const RETRY_MS = 60_000;
+
+function isExcluded(api, login) {
+  const skip = String(api.settings?.исключения ?? '').split(',').map((x) => x.trim().toLowerCase().replace(/^@/, '')).filter(Boolean);
+  return Boolean(login) && skip.includes(String(login).toLowerCase());
+}
+
+/** Выдать модерку обратно. Не вышло — запомнить (если включено), вышло/уже модер — забыть. */
+async function remod(api, w, why) {
+  const r = await api.broadcaster.helix.post('/moderation/moderators', undefined, {
+    broadcaster_id: w.broadcasterId,
+    user_id: w.userId,
+  }).catch((e) => ({ error: e?.message ?? String(e) }));
+  const wait = { ...(api.store?.get(WAIT_KEY, {}) ?? {}) };
+  if (r?.error) {
+    const reason = whyNotRemodded(r.error);
+    if (/уже снова модер/.test(reason)) {
+      if (wait[w.userId]) { delete wait[w.userId]; api.store.set(WAIT_KEY, wait); }
+      if (why === 'unmod') api.log(`🛡 @${w.login} сам снял с себя модерку, но он уже снова модер`);
+      return;
+    }
+    const keep = api.settings?.вернутьПриСообщении !== false;
+    if (keep && api.store) {
+      wait[w.userId] = { login: w.login, name: w.name, broadcasterId: w.broadcasterId, channel: w.channel, since: wait[w.userId]?.since ?? Date.now(), lastTry: Date.now(), userId: w.userId };
+      api.store.set(WAIT_KEY, wait);
+    }
+    if (why === 'unmod') {
+      api.log(`🛡 @${w.login} сам снял с себя модерку, вернуть не вышло — ${reason} (Twitch: ${r.error})${keep ? '. Запомнила: попробую снова, когда он напишет в чат' : ''}`, 'warn');
+    } else {
+      api.log(`🛡 @${w.login} написал в чат — модерку всё ещё не вернуть: ${reason}. Попробую на следующем сообщении (не чаще раза в минуту)`, 'warn');
+    }
+    return;
+  }
+  if (wait[w.userId]) { delete wait[w.userId]; api.store.set(WAIT_KEY, wait); }
+  // событие не говорит, был ли он главным модером, а API Twitch эту роль не выдаёт — честно пишем
+  api.log(`🛡 @${w.login} ${why === 'chat' ? 'вернулся в чат' : 'сам снял с себя модерку'} — вернула обычную модерку. Если он был главным модером, эту роль верни руками (API Twitch её не выдаёт)`);
+  if (api.settings?.писатьВЧат !== false) {
+    const text = String(api.settings?.текст || '').replace(/\{user\}/g, w.name).trim();
+    if (text) await api.say(text.slice(0, 480), { channel: w.channel });
+  }
+}

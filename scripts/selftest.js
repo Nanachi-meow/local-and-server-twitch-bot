@@ -565,6 +565,39 @@ ok('доступ: после отката мод снова может', soModBa
     /Вход как стример/.test(why('401 Unauthorized: missing scope')) && /уже снова модер/.test(why('user is already a mod'))
     && /VIP/.test(why('422: user is a vip')) && /бане/.test(why('user is banned')) && /неизвестная/.test(why('500 boom')));
   ok('mod-guard: в логе — понятная причина и исходный текст Twitch', /не хватает прав|неизвестная/.test(logsG.at(-1).m) && /Twitch: стример не залогинен/.test(logsG.at(-1).m));
+  {
+    // не вышло вернуть (блок) → запомнить → вернуть на первом сообщении в чат
+    const st = {}; const callsW = []; const saidW = []; const logsW = [];
+    let blocked = true;
+    const apiW = (settings = {}) => ({
+      settings: { ...guard.settings, ...settings },
+      broadcaster: { helix: { post: async (p, b, q) => { callsW.push(q); return blocked ? { error: '400 Bad Request: user cannot be added as a moderator' } : null; } } },
+      store: { get: (k, d) => (k in st ? st[k] : d), set: (k, v) => { st[k] = v; } },
+      say: async (text, opts) => { saidW.push({ text, opts }); },
+      log: (m, lvl = 'info') => logsW.push({ m, lvl }),
+    });
+    await guard.events.moderate(unmod('7', '7'), apiW());
+    ok('mod-guard: блок — запоминает модера и пишет об этом в лог', st['ждут']?.['7']?.login === 'vasya' && /Запомнила/.test(logsW.at(-1).m) && saidW.length === 0);
+    const msg = (uid, b = '100') => ({ chatter_user_id: uid, chatter_user_login: 'vasya', chatter_user_name: 'Vasya', broadcaster_user_id: b, message: { text: 'привет' } });
+    await guard.events['chat.message'](msg('7'), apiW());
+    ok('mod-guard: сообщение сразу после — не долбит Twitch (не чаще раза в минуту)', callsW.length === 1);
+    st['ждут']['7'].lastTry = 0;
+    await guard.events['chat.message'](msg('8'), apiW());
+    await guard.events['chat.message'](msg('7', '999'), apiW());
+    ok('mod-guard: чужие сообщения и чужой канал — мимо', callsW.length === 1);
+    await guard.events['chat.message'](msg('7'), apiW());
+    ok('mod-guard: всё ещё блок — остаётся в списке, предупреждение', callsW.length === 2 && st['ждут']['7'] && logsW.at(-1).lvl === 'warn');
+    blocked = false; st['ждут']['7'].lastTry = 0;
+    await guard.events['chat.message'](msg('7'), apiW());
+    ok('mod-guard: разблокировал и написал — модерка возвращена, сообщение в чат, из списка убран',
+      callsW.length === 3 && callsW[2].user_id === '7' && callsW[2].broadcaster_id === '100' && !st['ждут']['7'] && saidW.at(-1)?.text.startsWith('@Vasya') && saidW.at(-1)?.opts.channel === 'krolik_nya');
+    blocked = true;
+    await guard.events.moderate(unmod('7', '7'), apiW());
+    await guard.events.moderate({ action: 'mod', broadcaster_user_id: '100', moderator_user_id: '100', mod: { user_id: '7', user_login: 'vasya' } }, apiW());
+    ok('mod-guard: вернули модерку руками — из списка ждущих убран', !st['ждут']['7']);
+    await guard.events.moderate(unmod('7', '7'), apiW({ вернутьПриСообщении: false }));
+    ok('mod-guard: галочка выключена — не запоминает', !st['ждут']['7'] && !/Запомнила/.test(logsW.at(-1).m));
+  }
 
   const idxG = fs.readFileSync(new URL('../src/index.js', import.meta.url), 'utf8');
   ok('проводка: события модулей подписываются токеном стримера, права модулей — во входе стримера, смена — пересборка подписок',
