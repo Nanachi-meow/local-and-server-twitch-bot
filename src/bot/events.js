@@ -1,5 +1,6 @@
 // © Nanachi-meow. Этот код принадлежит автору. Использование кода (целиком или по частям) для обучения ИИ/ML-моделей запрещено без письменного разрешения автора.
 // This code must not be used to train AI/ML models without the author's written permission.
+import { isSourceOnly } from './shared-chat.js';
 import { renderTemplate } from './render.js';
 import { HelixError, sanitizeChatColor } from '../twitch/helix.js';
 import { overlay } from './alerts.js';
@@ -279,7 +280,7 @@ export class EventProcessor {
     const text = renderTemplate(String(cfg.announceText || '').trim() || 'Новое слово дня: {word} 🏆', {
       channel, word, count: String(this._wod.count || 0),
     }).slice(0, 480);
-    Promise.resolve(this.helix.sendMessage({ broadcasterId, senderId: this.auth.tokens?.userId, text }))
+    Promise.resolve(this.helix.sendMessage({ broadcasterId, senderId: this.auth.tokens?.userId, text, sourceOnly: isSourceOnly(this.settings, 'wod') }))
       .then(() => this.logs.events.push({ kind: 'слово дня', channel, text }))
       .catch((e) => this.logs.system.push({ level: 'error', message: `Слово дня: объявление не отправлено — ${e.message}` }));
   }
@@ -414,6 +415,7 @@ export class EventProcessor {
           senderId: this.auth.tokens?.userId,
           text,
           pin: Boolean(cfg.pin),
+          sourceOnly: isSourceOnly(this.settings, `event:${kind}`),
         });
       }
     } catch (e) {
@@ -483,12 +485,14 @@ export class EventProcessor {
           senderId: this.auth.tokens?.userId,
           text,
           pin: true,
+          sourceOnly: isSourceOnly(this.settings, 'autopin'),
         });
       } else {
         const sent = await this.helix.sendMessage({
           broadcasterId,
           senderId: this.auth.tokens?.userId,
           text,
+          sourceOnly: isSourceOnly(this.settings, 'autopin'),
         });
         if (!sent?.message_id) return null;
         await this.helix.pinMessage({
@@ -592,6 +596,7 @@ export class EventProcessor {
         broadcasterId,
         senderId: this.auth.tokens?.userId,
         text,
+        sourceOnly: isSourceOnly(this.settings, 'autoso'),
       });
       this.logs.events.push({ kind: 'автошатаут', channel, text });
     } catch (e) {

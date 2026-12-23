@@ -34,6 +34,7 @@
 // загрузке его код исполняется с полными правами, даже если он выключен.
 // Поэтому установка — только кнопкой в панели после чтения полного кода.
 
+import { isSourceOnly } from './shared-chat.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -713,6 +714,7 @@ export class ModuleWriter {
       broadcasterId: String(broadcasterId),
       senderId: this.auth.tokens.userId,
       text: String(text).slice(0, AGENT_ANSWER_MAX),
+      sourceOnly: isSourceOnly(this.settings, 'modwriter'),
     });
   }
 }

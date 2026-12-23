@@ -167,19 +167,35 @@ export class Helix {
 
   // ---------- chat ----------
 
-  /** Отправка сообщения от имени бота. pin=true — закрепить на 20 минут (официальное поведение эндпоинта). */
-  sendMessage({ broadcasterId, senderId, text, pin = false, replyParentMessageId = null }) {
+  /** Отправка сообщения от имени бота. pin=true — закрепить на 20 минут (официальное поведение эндпоинта).
+   *  sourceOnly=true — в общем чате (Shared Chat) сообщение видно только на канале broadcasterId:
+   *  уходит токеном приложения (this.appHelix) с for_source_only. Не вышло (нет user:bot/channel:bot,
+   *  нет токена приложения) — отправляем как обычно (видно всем каналам) и зовём onSourceOnlyFail. */
+  sendMessage({ broadcasterId, senderId, text, pin = false, replyParentMessageId = null, sourceOnly = false }) {
     return this._enqueue(async () => {
-      const json = await this.call('POST', '/chat/messages', {
-        body: {
-          broadcaster_id: broadcasterId,
-          sender_id: senderId,
-          message: String(text).slice(0, 500),
-          ...(pin ? { pin: true } : {}),
-          // ответ реплаем на сообщение (Helix Send Chat Message: reply_parent_message_id)
-          ...(replyParentMessageId ? { reply_parent_message_id: String(replyParentMessageId) } : {}),
-        },
-      });
+      const body = {
+        broadcaster_id: broadcasterId,
+        sender_id: senderId,
+        message: String(text).slice(0, 500),
+        ...(pin ? { pin: true } : {}),
+        // ответ реплаем на сообщение (Helix Send Chat Message: reply_parent_message_id)
+        ...(replyParentMessageId ? { reply_parent_message_id: String(replyParentMessageId) } : {}),
+      };
+      let json = null;
+      if (sourceOnly && this.appHelix) {
+        try {
+          json = await this.appHelix.call('POST', '/chat/messages', { body: { ...body, for_source_only: true } });
+        } catch (e) {
+          // фолбэк только когда Twitch точно НЕ отправил: отказ HTTP или нет токена приложения.
+          // Сетевой обрыв — пробрасываем (сообщение могло уйти, дубль хуже пропуска)
+          if (!(e instanceof HelixError) && !e?.appAuth) throw e;
+          try { this.onSourceOnlyFail?.(e); } catch { /* лог не должен ронять отправку */ }
+          json = null;
+        }
+      } else if (sourceOnly) {
+        try { this.onSourceOnlyFail?.(new Error('токен приложения не настроен')); } catch {}
+      }
+      json ??= await this.call('POST', '/chat/messages', { body });
       const row = json?.data?.[0];
       if (row && row.is_sent === false) {
         const reason = row.drop_reason?.message || 'сообщение отклонено Twitch';

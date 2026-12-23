@@ -639,7 +639,7 @@ ok('доступ: после отката мод снова может', soModBa
   ok('рулетка: от стримера — токеном стримера и только на его канале, сбой — пишет бот и warn в лог',
     fnW.includes("settings.wheel?.chat?.from === 'streamer'") && fnW.includes('String(bcId) === String(broadcasterId)')
     && fnW.includes('helixBc.sendMessage({ broadcasterId, senderId: bcId, text: msg })') && fnW.includes("'warn'")
-    && fnW.trim().endsWith('await helix.sendMessage({ broadcasterId, senderId: auth.tokens.userId, text: msg });'));
+    && fnW.trim().endsWith("await helix.sendMessage({ broadcasterId, senderId: auth.tokens.userId, text: msg, sourceOnly: isSourceOnly(settings, 'wheel') });"));
   ok('рулетка: от стримера — вход стримера просит user:write:chat; !колесо и награда идут через wheelSay',
     idxW.includes("settings.wheel?.chat?.from === 'streamer' ? ['user:write:chat'] : []")
     && idxW.includes('commands.wheelSay = (broadcasterId, text) => wheelSay(broadcasterId, text)')
@@ -10355,6 +10355,154 @@ ${fence}`;
   const ttsSrc = fs.readFileSync(new URL('../src/bot/tts-silero.js', import.meta.url), 'utf8');
   ok('mic-alerts: события tts несут origin/alertKind (озвучка алерта отличима от чата)',
     /alertKind: String\(ev\.kind \|\| ''\)/.test(ttsSrc) && /origin: item\.alertKind \? 'alert' : 'chat'/.test(ttsSrc));
+}
+
+// ---------- 🔗 общий чат: «только на своём канале» (for_source_only) ----------
+{
+  const { isSourceOnly, mergeSharedChat, buildSharedChatSources, OTHER_SOURCES } = await import('../src/bot/shared-chat.js');
+  const { Helix: HX, HelixError: HXE } = await import('../src/twitch/helix.js');
+  const { AppAuth } = await import('../src/twitch/app-auth.js');
+  const { SCOPES: BOT_SCOPES } = await import('../src/twitch/auth.js');
+  const { BROADCASTER_SCOPES: BC_SCOPES } = await import('../src/twitch/broadcaster-auth.js');
+
+  ok('общий чат: права — user:bot у бота, channel:bot у стримера', BOT_SCOPES.includes('user:bot') && BC_SCOPES.includes('channel:bot'));
+
+  const scCur = {};
+  mergeSharedChat(scCur, { sourceOnly: { 'cmd:привет': true, 'timer:t1-0': true, 'event:follow': true, wod: true, 'mod:mod-guard': true, 'хак ключ': true, '__proto__': true, 'cmd:': true } });
+  ok('общий чат: мердж — нормальные ключи ставятся, мусорные мимо',
+    Object.keys(scCur.sourceOnly).sort().join() === ['cmd:привет', 'event:follow', 'mod:mod-guard', 'timer:t1-0', 'wod'].sort().join());
+  mergeSharedChat(scCur, { sourceOnly: { wod: false, 'cmd:привет': 0 } });
+  ok('общий чат: мердж — false/не-true снимает галочку, остальные живут', !scCur.sourceOnly.wod && !scCur.sourceOnly['cmd:привет'] && scCur.sourceOnly['event:follow'] === true);
+  ok('общий чат: isSourceOnly — только явное true', isSourceOnly({ sharedChat: scCur }, 'event:follow') && !isSourceOnly({ sharedChat: scCur }, 'wod') && !isSourceOnly(undefined, 'x') && !isSourceOnly({}, ''));
+
+  // отправка: токеном приложения с for_source_only; отказ Twitch → обычная отправка + предупреждение
+  const mkHelix = () => {
+    const h = new HX({ auth: { clientId: 'c', ensureValid: async () => 'u', refresh: async () => {} } });
+    h._enqueue = (fn) => fn();
+    h.userCalls = [];
+    h.call = async (m, p, o) => { h.userCalls.push(o.body); return { data: [{ message_id: 'u1', is_sent: true }] }; };
+    const app = new HX({ auth: { clientId: 'c', ensureValid: async () => 'a', refresh: async () => {} } });
+    app.calls = [];
+    app.mode = 'ok';
+    app.call = async (m, p, o) => {
+      app.calls.push(o.body);
+      if (app.mode === 'deny') throw new HXE('missing user:bot', 403, null);
+      if (app.mode === 'net') throw new Error('socket hang up');
+      if (app.mode === 'token') throw Object.assign(new Error('токен приложения не выдан'), { appAuth: true });
+      return { data: [{ message_id: 'a1', is_sent: true }] };
+    };
+    h.appHelix = app;
+    h.warns = [];
+    h.onSourceOnlyFail = (e) => h.warns.push(e.message);
+    return h;
+  };
+  const h1 = mkHelix();
+  const r1 = await h1.sendMessage({ broadcasterId: '100', senderId: '1', text: 'hi', sourceOnly: true, replyParentMessageId: 'p1' });
+  ok('общий чат: sourceOnly — уходит токеном приложения с for_source_only:true (и с реплаем), обычный путь не трогается',
+    r1.message_id === 'a1' && h1.appHelix.calls[0].for_source_only === true && h1.appHelix.calls[0].reply_parent_message_id === 'p1' && h1.userCalls.length === 0 && !h1.warns.length);
+  await h1.sendMessage({ broadcasterId: '100', senderId: '1', text: 'hi2' });
+  ok('общий чат: без sourceOnly — как раньше, токеном бота и без for_source_only',
+    h1.appHelix.calls.length === 1 && h1.userCalls.length === 1 && !('for_source_only' in h1.userCalls[0]));
+  h1.appHelix.mode = 'deny';
+  const r3 = await h1.sendMessage({ broadcasterId: '100', senderId: '1', text: 'hi3', sourceOnly: true });
+  ok('общий чат: Twitch отказал (нет user:bot/channel:bot) — сообщение всё равно уходит обычным путём + предупреждение',
+    r3.message_id === 'u1' && h1.userCalls.length === 2 && h1.userCalls[1].message === 'hi3' && /user:bot/.test(h1.warns[0]));
+  h1.appHelix.mode = 'token';
+  await h1.sendMessage({ broadcasterId: '100', senderId: '1', text: 'hi4', sourceOnly: true });
+  ok('общий чат: токен приложения не получен — тоже обычный путь', h1.userCalls.length === 3 && h1.warns.length === 2);
+  h1.appHelix.mode = 'net';
+  let netErr = '';
+  try { await h1.sendMessage({ broadcasterId: '100', senderId: '1', text: 'hi5', sourceOnly: true }); } catch (e) { netErr = e.message; }
+  ok('общий чат: сетевой обрыв — без дубля обычным путём (сообщение могло уйти), ошибка наружу', /socket/.test(netErr) && h1.userCalls.length === 3);
+  const h2 = mkHelix();
+  h2.appHelix = null;
+  await h2.sendMessage({ broadcasterId: '100', senderId: '1', text: 'x', sourceOnly: true });
+  ok('общий чат: нет токена приложения — обычный путь + предупреждение', h2.userCalls.length === 1 && h2.warns.length === 1);
+
+  // токен приложения: client_credentials, кэш, без секрета — понятная ошибка
+  const fetched = [];
+  const aa = new AppAuth({ clientId: 'cid', clientSecret: 'sec', fetchImpl: async (url, o) => { fetched.push({ url, body: String(o.body) }); return { ok: true, status: 200, json: async () => ({ access_token: `tok${fetched.length}`, expires_in: 5000 }) }; } });
+  const t1 = await aa.ensureValid();
+  const t2 = await aa.ensureValid();
+  ok('общий чат: токен приложения — client_credentials, второй раз из кэша', t1 === 'tok1' && t2 === 'tok1' && fetched.length === 1
+    && /grant_type=client_credentials/.test(fetched[0].body) && /oauth2\/token$/.test(fetched[0].url));
+  ok('общий чат: refresh — новый токен', (await aa.refresh()) === 'tok2');
+  aa.updateClient({ clientSecret: 'другой' });
+  ok('общий чат: смена секрета сбрасывает кэш', (await aa.ensureValid()) === 'tok3');
+  let noSec = null;
+  try { await new AppAuth({ clientId: 'c' }).ensureValid(); } catch (e) { noSec = e; }
+  ok('общий чат: без Client Secret — ошибка с пометкой appAuth (отправка уйдёт обычным путём)', noSec?.appAuth === true);
+  let badNet = null;
+  try { await new AppAuth({ clientId: 'c', clientSecret: 's', fetchImpl: async () => { throw new Error('ECONNRESET'); } }).ensureValid(); } catch (e) { badNet = e; }
+  ok('общий чат: сбой сети при получении токена — тоже appAuth (сообщение точно не ушло)', badNet?.appAuth === true && /ECONNRESET/.test(badNet.message));
+
+  // команды: ключ cmd:<имя>, явный флаг сильнее
+  const scSent = [];
+  const scHelix = { ...fakeHelix, sendMessage: async (b) => { scSent.push(b); return { message_id: 'm' }; } };
+  const scSettings = { events: {}, sharedChat: { sourceOnly: { 'cmd:котик': true, 'cmd:uptime': true } } };
+  const scEngine = new CommandEngine({ helix: scHelix, auth: fakeAuth, logs, settings: scSettings, state: { counters: {} } });
+  scEngine.setContext({ broadcasterId: '100', botUserId: '1', channel: 'mychannel' });
+  scEngine.upsert({ name: 'котик', response: 'мяу', level: 'everyone', cooldown: 0 });
+  scEngine.upsert({ name: 'пёсик', response: 'гав', level: 'everyone', cooldown: 0 });
+  await scEngine.handleChatMessage({ broadcasterId: '100', userId: '7', login: 'vasya', displayName: 'Vasya', text: '!котик', badges: [] });
+  await scEngine.handleChatMessage({ broadcasterId: '100', userId: '7', login: 'vasya', displayName: 'Vasya', text: '!пёсик', badges: [] });
+  await scEngine.handleChatMessage({ broadcasterId: '100', userId: '7', login: 'vasya', displayName: 'Vasya', text: '!uptime', badges: [] });
+  ok('общий чат: галочка команды — её ответ «только свой канал», соседняя — всем, встроенная тоже по своей галочке',
+    scSent[0]?.text === 'мяу' && scSent[0].sourceOnly === true && scSent[1]?.text === 'гав' && scSent[1].sourceOnly === false && scSent[2]?.sourceOnly === true);
+  await scEngine.say({ broadcasterId: '100', sourceKey: 'cmd:котик' }, 'явно', { sourceOnly: false });
+  ok('общий чат: явный sourceOnly:false в say сильнее галочки', scSent.at(-1).sourceOnly === false);
+
+  // модули: api.say — галочка модуля по умолчанию, явный флаг сильнее
+  const prevMmSettings = mm.settings;
+  mm.settings = { sharedChat: { sourceOnly: { 'mod:mtest': true } } };
+  const scApi = mm.apiFor('mtest');
+  await scApi.say('модуль по умолчанию');
+  const d1 = sentMod.at(-1);
+  await scApi.say('модуль явно всем', { sourceOnly: false });
+  const d2 = sentMod.at(-1);
+  mm.settings = { sharedChat: { sourceOnly: { 'cmd:модкоманда': true } } };
+  await mm.apiFor('mtest', { __sourceKey: 'cmd:модкоманда' }).say('из команды');
+  const d3 = sentMod.at(-1);
+  await mm.apiFor('mtest').pin('закреп', { sourceOnly: true });
+  const d4 = sentMod.at(-1);
+  mm.settings = prevMmSettings;
+  ok('общий чат: модуль — api.say без флага берёт галочку модуля, sourceOnly:false сильнее, галочка команды модуля тоже действует, api.pin принимает флаг',
+    d1.sourceOnly === true && d1.text === 'модуль по умолчанию' && d2.sourceOnly === false && d3.sourceOnly === true && d4.sourceOnly === true && d4.pin === true);
+
+  // список источников для панели
+  const scSrc = buildSharedChatSources({
+    commands: { px: '!', list: () => [{ name: 'котик' }], builtinInfo: () => [{ name: '!uptime', trigger: '!uptime', enabled: true }, { name: '!off', trigger: '!off', enabled: false }] },
+    modules: { list: () => [{ name: 'mtest', enabled: true, commands: ['модфакт'] }, { name: 'выкл', enabled: false, commands: ['нет'] }] },
+    settings: { timers: { items: [{ id: 't1', name: 'реклама' }] }, events: { follow: {}, raid: {} }, sharedChat: { sourceOnly: { wod: true } } },
+  });
+  const keysOf = (title) => scSrc.groups.find((g) => g.title.startsWith(title))?.items.map((i) => i.key).join() ?? '';
+  ok('общий чат: источники — команды (кастомные/встроенные/модульные, выключенные мимо), таймеры, события, прочее, модули',
+    keysOf('Команды') === 'cmd:котик,cmd:uptime,cmd:модфакт' && keysOf('Таймеры') === 'timer:t1' && keysOf('События') === 'event:follow,event:raid'
+    && keysOf('Другие') === OTHER_SOURCES.map((o) => o.key).join() && keysOf('Модули') === 'mod:mtest' && scSrc.sourceOnly.wod === true);
+  ok('общий чат: прочие источники — каждый ключ проходит мердж', OTHER_SOURCES.every((o) => { const c = {}; mergeSharedChat(c, { sourceOnly: { [o.key]: true } }); return c.sourceOnly[o.key] === true; }));
+
+  // проводка: все отправки бота передают sourceOnly со своим ключом
+  const rd = (p) => fs.readFileSync(new URL(p, import.meta.url), 'utf8');
+  const idxS = rd('../src/index.js');
+  const evS = rd('../src/bot/events.js');
+  ok('общий чат: проводка — события/слово дня/автошатаут/автозакреп, таймеры, цитаты, агент, автор модулей, донаты, TTS, рулетка, награды, панель',
+    /sourceOnly: isSourceOnly\(this\.settings, `event:\$\{kind\}`\)/.test(evS) && evS.includes("isSourceOnly(this.settings, 'wod')")
+    && evS.includes("isSourceOnly(this.settings, 'autoso')") && evS.includes("isSourceOnly(this.settings, 'autopin')")
+    && /isSourceOnly\(this\.settings, `timer:\$\{t\.id\}`\)/.test(rd('../src/bot/timers.js'))
+    && rd('../src/bot/quotes.js').includes("isSourceOnly(this.settings, 'quotes')") && rd('../src/bot/agent.js').includes("isSourceOnly(this.settings, 'agent')")
+    && rd('../src/bot/module-writer.js').includes("isSourceOnly(this.settings, 'modwriter')")
+    && ['donations', 'tts', 'wheel', 'orders', 'panel'].every((k) => idxS.includes(`isSourceOnly(settings, '${k}')`))
+    && idxS.includes('helix.appHelix = new Helix({ auth: appAuth })') && idxS.includes('appAuth.updateClient(cfg)')
+    && idxS.includes('mergeSharedChat(settings.sharedChat ??= {}, patch.sharedChat)'));
+  const html = rd('../src/public/index.html');
+  const appS = rd('../src/public/app.js');
+  ok('общий чат: панель — подвкладка «🔗 Общий чат» с поиском и сохранением, список из /api/shared-chat/sources',
+    html.includes('data-subtab="settings-sharedchat"') && html.includes('id="sub-settings-sharedchat"') && html.includes('id="sc-save"')
+    && appS.includes("api('/api/shared-chat/sources')") && appS.includes('putSettings({ sharedChat: { sourceOnly: patch } })')
+    && rd('../src/server.js').includes("route === '/api/shared-chat/sources'"));
+  const docS = rd('../ДОКУМЕНТАЦИЯ.md');
+  ok('общий чат: документация — раздел для стримера и sourceOnly в API модулей',
+    docS.includes('## Общий чат (Shared Chat)') && docS.includes('api.say(текст, {channel, replyTo, sourceOnly})') && docS.includes("{ sourceOnly: true }"));
 }
 
 // ---- selfcheck watchdog-а (№8): лёгкий — читаем свой исходник, 20 минут не ждём ----

@@ -1,5 +1,6 @@
 // © Nanachi-meow. Этот код принадлежит автору. Использование кода (целиком или по частям) для обучения ИИ/ML-моделей запрещено без письменного разрешения автора.
 // This code must not be used to train AI/ML models without the author's written permission.
+import { buildSharedChatSources } from './bot/shared-chat.js';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -766,6 +767,12 @@ export function createHttpServer({ app }) {
       const name = u.searchParams.get('name') || '';
       const removed = app.commands.remove(name);
       sendJson(res, 200, { ok: true, removed });
+      return;
+    }
+
+    // 🔗 общий чат: источники сообщений бота + галочки «только на своём канале»
+    if (route === '/api/shared-chat/sources' && req.method === 'GET') {
+      sendJson(res, 200, buildSharedChatSources({ commands: app.commands, modules: app.modules, settings: app.settings }));
       return;
     }
 

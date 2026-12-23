@@ -15,6 +15,7 @@
 // настройки юзеров не сбрасываются, каждый шаг в try/catch — сбой агента не роняет
 // бот-конвейер. НЕ все сообщения летят в ИИ: только с триггером и от круга юзеров.
 
+import { isSourceOnly } from './shared-chat.js';
 import path from 'node:path';
 import fs from 'node:fs';
 import { DATA_DIR, SETTINGS_FILE, loadJson, saveJson } from '../store.js';
@@ -944,6 +945,7 @@ export class ChatAgent {
       broadcasterId: String(broadcasterId),
       senderId: this.auth.tokens.userId,
       text: String(text).slice(0, AGENT_ANSWER_MAX),
+      sourceOnly: isSourceOnly(this.settings, 'agent'),
     });
   }
 

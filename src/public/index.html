@@ -1303,6 +1303,7 @@
         <button class="subtab" data-subtab="settings-vod">💾 Сохранение VOD</button>
         <button class="subtab" data-subtab="settings-donations">💰 Донаты</button>
         <button class="subtab" data-subtab="settings-tts">🗣 TTS</button>
+        <button class="subtab" data-subtab="settings-sharedchat" title="общий чат Twitch (Shared Chat): какие сообщения бота видно только на твоём канале">🔗 Общий чат</button>
         <button class="subtab" data-subtab="settings-credits">💜 Благодарности</button>
       </div>
 
@@ -1572,6 +1573,24 @@
             <p class="hint" id="dn-dpay-status"></p>
           </div>
         </div>
+      </div>
+
+      <div id="sub-settings-sharedchat" class="hidden">
+        <details class="guide-box">
+          <summary><b>🔗 Как это работает</b></summary>
+          <div class="guide-body">
+            <p>Когда ты в <b>общем чате</b> Twitch (Shared Chat) с другими стримерами, сообщения бота по умолчанию видны во всех чатах сессии. Галочка у источника — его сообщения увидит только твой канал (у зрителей других каналов их нет, у твоих — плашка «Отображается только на канале …»). Вне общего чата галочки ни на что не влияют.</p>
+            <p>Что нужно один раз: <b>повторный вход бота</b> (право <code>user:bot</code>) и чтобы бот был <b>модером</b> на канале — или повторный «Вход как стример» (право <code>channel:bot</code>). Без этого бот честно отправит сообщение обычным путём (видно всем) и напишет в «Системные» логи, чего не хватает.</p>
+            <p>Цветные анонсы Twitch так ограничить не даёт — для событий/таймеров в режиме «анонс» галочка не действует. Модули: <code>api.say(текст, { sourceOnly: true })</code>, без флага — галочка модуля ниже.</p>
+          </div>
+        </details>
+        <div class="row">
+          <input type="text" id="sc-filter" placeholder="поиск…" style="width:220px" />
+          <button class="act ghost" id="sc-all" title="отметить все видимые">✓ все</button>
+          <button class="act ghost" id="sc-none" title="снять все видимые">✗ ни одного</button>
+          <button class="act" id="sc-save">💾 Сохранить</button>
+        </div>
+        <div id="sc-list"></div>
       </div>
 
       <div id="sub-settings-tts" class="hidden">

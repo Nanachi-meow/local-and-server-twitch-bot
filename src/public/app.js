@@ -10580,3 +10580,53 @@ $('#wn-close').addEventListener('click', wnClose);
 $('#wn-ok').addEventListener('click', wnClose);
 wnModal.addEventListener('click', (e) => { if (e.target === wnModal) wnClose(); });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') wnClose(); });
+
+// ═══════ 🔗 Общий чат: галочки «только на своём канале» по источникам ═══════
+const scState = { groups: [], sourceOnly: {} };
+async function loadSharedChat() {
+  try {
+    const r = await api('/api/shared-chat/sources');
+    scState.groups = r.groups ?? [];
+    scState.sourceOnly = { ...(r.sourceOnly ?? {}) };
+    renderSharedChat();
+  } catch (e) { toast(`Общий чат: ${e.message}`, true); }
+}
+function renderSharedChat() {
+  const q = ($('#sc-filter')?.value || '').trim().toLowerCase();
+  const holder = $('#sc-list');
+  if (!holder) return;
+  const evLabel = (it) => (it.key.startsWith('event:') && KIND_RU[it.key.slice(6)]) || it.label;
+  holder.innerHTML = scState.groups.map((g) => {
+    const items = g.items.filter((it) => !q || evLabel(it).toLowerCase().includes(q) || it.key.toLowerCase().includes(q));
+    if (!items.length) return '';
+    return `<div class="evcard" style="margin-top:10px"><h3>${esc(g.title)}</h3>${items.map((it) => `
+      <label title="${esc(it.key)}"><input type="checkbox" class="sc-cb" data-key="${esc(it.key)}" ${scState.sourceOnly[it.key] ? 'checked' : ''} /> ${esc(evLabel(it))}</label>`).join('')}</div>`;
+  }).join('') || '<p class="hint">ничего не нашлось</p>';
+}
+const scMark = (key, on) => {
+  if (on) scState.sourceOnly[key] = true;
+  else scState.sourceOnly = Object.fromEntries(Object.entries(scState.sourceOnly).filter(([k]) => k !== key));
+};
+$('#sc-list')?.addEventListener('change', (e) => {
+  const cb = e.target.closest('.sc-cb');
+  if (cb) scMark(cb.dataset.key, cb.checked);
+});
+$('#sc-filter')?.addEventListener('input', renderSharedChat);
+const scBulk = (on) => {
+  $$('#sc-list .sc-cb').forEach((cb) => { cb.checked = on; scMark(cb.dataset.key, on); });
+};
+$('#sc-all')?.addEventListener('click', () => scBulk(true));
+$('#sc-none')?.addEventListener('click', () => scBulk(false));
+$('#sc-save')?.addEventListener('click', async () => {
+  // все известные ключи: отмеченные → true, остальные → false (сервер их уберёт)
+  const patch = {};
+  for (const g of scState.groups) for (const it of g.items) patch[it.key] = scState.sourceOnly[it.key] === true;
+  for (const k of Object.keys(scState.sourceOnly)) patch[k] = true;
+  try {
+    await putSettings({ sharedChat: { sourceOnly: patch } });
+    toast('🔗 Общий чат: сохранено');
+  } catch (e) { toast(`Общий чат: ${e.message}`, true); }
+});
+document.querySelector('[data-subtab="settings-sharedchat"]')?.addEventListener('click', loadSharedChat);
+// подвкладка восстановлена из localStorage раньше, чем повесился обработчик — грузим сразу
+if ($('#sub-settings-sharedchat') && !$('#sub-settings-sharedchat').classList.contains('hidden')) loadSharedChat();

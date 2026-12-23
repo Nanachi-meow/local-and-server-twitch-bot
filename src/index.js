@@ -1,6 +1,8 @@
 // © Nanachi-meow. Этот код принадлежит автору. Использование кода (целиком или по частям) для обучения ИИ/ML-моделей запрещено без письменного разрешения автора.
 // This code must not be used to train AI/ML models without the author's written permission.
 import { AuthManager, SCOPES } from './twitch/auth.js';
+import { AppAuth } from './twitch/app-auth.js';
+import { isSourceOnly, mergeSharedChat, OTHER_SOURCES } from './bot/shared-chat.js';
 import { BroadcasterAuth } from './twitch/broadcaster-auth.js';
 import { Helix, HelixError, sanitizeChatColor } from './twitch/helix.js';
 import { EventSocket } from './twitch/eventsub.js';
@@ -85,6 +87,16 @@ if (!settings.agent?.mcpToken) {
 
 const auth = new AuthManager({ clientId: config.clientId, clientSecret: config.clientSecret });
 const helix = new Helix({ auth });
+// 🔗 общий чат: сообщения «только на своём канале» уходят токеном приложения (for_source_only)
+const appAuth = new AppAuth({ clientId: config.clientId, clientSecret: config.clientSecret });
+helix.appHelix = new Helix({ auth: appAuth });
+let _sourceOnlyWarnAt = 0;
+helix.onSourceOnlyFail = (e) => {
+  if (Date.now() - _sourceOnlyWarnAt < 10 * 60_000) return; // не спамим лог: раз в 10 минут
+  _sourceOnlyWarnAt = Date.now();
+  logSystem(`🔗 Общий чат: не вышло отправить «только на свой канал» (${e?.message ?? e}) — сообщение ушло обычным путём, его видят все каналы общего чата. `
+    + 'Нужно: повторный вход бота (право user:bot) и чтобы бот был модером канала (или повторный «Вход как стример» — право channel:bot)', 'warn');
+};
 // Второй вход — «Вход как стример»: события наград канала Twitch отдаёт
 // только токену владельца канала, токену бота-модератора они недоступны.
 const broadcaster = new BroadcasterAuth({ clientId: config.clientId, clientSecret: config.clientSecret });
@@ -170,7 +182,7 @@ const sayMainChannel = async (text) => {
   const ch = channels.list()[0];
   if (!ch || !auth.tokens?.userId || !text) return;
   try {
-    await helix.sendMessage({ broadcasterId: ch.id, senderId: auth.tokens.userId, text: String(text).slice(0, 480) });
+    await helix.sendMessage({ broadcasterId: ch.id, senderId: auth.tokens.userId, text: String(text).slice(0, 480), sourceOnly: isSourceOnly(settings, 'donations') });
   } catch { /* чат недоступен — алерт в оверлее важнее, дубль тихо пропускаем */ }
 };
 const donateAlerts = new DonateAlerts({ settings, overlay, logs, say: sayMainChannel });
@@ -255,7 +267,7 @@ const ttsSilero = new TtsSilero({
   say: async (broadcasterId, text) => {
     if (!broadcasterId || !auth.tokens?.userId || !text) return;
     try {
-      await helix.sendMessage({ broadcasterId, senderId: auth.tokens.userId, text: String(text).slice(0, 480) });
+      await helix.sendMessage({ broadcasterId, senderId: auth.tokens.userId, text: String(text).slice(0, 480), sourceOnly: isSourceOnly(settings, 'tts') });
     } catch { /* чат недоступен — озвучка важнее, ответ тихо пропускаем */ }
   },
 });
@@ -489,6 +501,7 @@ async function wheelSay(broadcasterId, text) {
     const bcId = broadcaster.tokens?.userId;
     if (bcId && String(bcId) === String(broadcasterId)) {
       try {
+        // от стримера: токен приложения пишет только от бота — «только свой канал» тут не действует
         await helixBc.sendMessage({ broadcasterId, senderId: bcId, text: msg });
         return;
       } catch (e) {
@@ -497,7 +510,7 @@ async function wheelSay(broadcasterId, text) {
     }
   }
   if (!auth.tokens?.userId) return;
-  await helix.sendMessage({ broadcasterId, senderId: auth.tokens.userId, text: msg });
+  await helix.sendMessage({ broadcasterId, senderId: auth.tokens.userId, text: msg, sourceOnly: isSourceOnly(settings, 'wheel') });
 }
 
 /**
@@ -550,7 +563,7 @@ async function onSongRedemption(event) {
   const sayToChat = async (text) => {
     if (!broadcasterId || !auth.tokens?.userId) return;
     try {
-      await helix.sendMessage({ broadcasterId, senderId: auth.tokens.userId, text: `@${login}, ${text}`.slice(0, 480) });
+      await helix.sendMessage({ broadcasterId, senderId: auth.tokens.userId, text: `@${login}, ${text}`.slice(0, 480), sourceOnly: isSourceOnly(settings, 'orders') });
     } catch { /* чат недоступен — молча; главное — очередь и возврат */ }
   };
 
@@ -619,6 +632,7 @@ function logSystem(message, level = 'info') {
 async function startRuntime() {
   const cfg = loadConfig();
   auth.updateClient(cfg);
+  appAuth.updateClient(cfg);
   if (!isConfigured(cfg)) {
     state.lastError = 'Не заполнены настройки (каналы и приложение Twitch)';
     return;
@@ -1093,6 +1107,8 @@ const app = {
     }
     // «Слово дня»: слово выбирается само (частоты в чате), раскладка — объектами.
     // Валидация — в merge-слое, здесь только сайд-эффект (пуш в оверлей)
+    // 🔗 общий чат: галочки «только на своём канале» по источникам
+    if (patch.sharedChat && typeof patch.sharedChat === 'object') mergeSharedChat(settings.sharedChat ??= {}, patch.sharedChat);
     if (patch.wordOfDay !== undefined && patch.wordOfDay !== null && typeof patch.wordOfDay === 'object') {
       mergeWordOfDay(settings.wordOfDay ??= {}, patch.wordOfDay);
       try { overlay.push({ kind: 'wordofday', ...processor.wodState(), objects: settings.wordOfDay.objects ?? [] }); } catch {}
@@ -1389,7 +1405,7 @@ const app = {
         const ch = resolveChannel();
         const text = String(body.text || '').trim();
         if (!text) throw new Error('Пустой текст');
-        await helix.sendMessage({ broadcasterId: ch.id, senderId: auth.tokens.userId, text });
+        await helix.sendMessage({ broadcasterId: ch.id, senderId: auth.tokens.userId, text, sourceOnly: isSourceOnly(settings, 'panel') });
         return { sent: text, channel: ch.login };
       }
       case 'announce': {
@@ -1415,7 +1431,7 @@ const app = {
         if (!text) throw new Error('Пустой текст');
         const duration = Number(body.duration) || 0;
         if (duration >= 30) {
-          const sent = await helix.sendMessage({ broadcasterId: ch.id, senderId: auth.tokens.userId, text });
+          const sent = await helix.sendMessage({ broadcasterId: ch.id, senderId: auth.tokens.userId, text, sourceOnly: isSourceOnly(settings, 'panel') });
           await helix.pinMessage({
             broadcasterId: ch.id,
             moderatorId: auth.tokens.userId,
@@ -1423,7 +1439,7 @@ const app = {
             durationSeconds: duration,
           });
         } else {
-          await helix.sendMessage({ broadcasterId: ch.id, senderId: auth.tokens.userId, text, pin: true });
+          await helix.sendMessage({ broadcasterId: ch.id, senderId: auth.tokens.userId, text, pin: true, sourceOnly: isSourceOnly(settings, 'panel') });
         }
         return { sent: text, channel: ch.login };
       }

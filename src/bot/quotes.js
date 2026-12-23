@@ -1,5 +1,6 @@
 // © Nanachi-meow. Этот код принадлежит автору. Использование кода (целиком или по частям) для обучения ИИ/ML-моделей запрещено без письменного разрешения автора.
 // This code must not be used to train AI/ML models without the author's written permission.
+import { isSourceOnly } from './shared-chat.js';
 import { loadJson, saveJson } from '../store.js';
 import { QUOTES_FILE } from '../store.js';
 
@@ -184,7 +185,7 @@ export class QuoteDropRunner {
     this._msgs = 0;
     const text = formatQuote(item).slice(0, 480);
     try {
-      await this.helix.sendMessage({ broadcasterId: ch.id, senderId: this.auth?.tokens?.userId, text });
+      await this.helix.sendMessage({ broadcasterId: ch.id, senderId: this.auth?.tokens?.userId, text, sourceOnly: isSourceOnly(this.settings, 'quotes') });
       this.logs?.events?.push?.({ kind: 'цитата', channel: ch.login, text });
       return true;
     } catch (e) {

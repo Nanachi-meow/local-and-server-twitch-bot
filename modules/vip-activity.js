@@ -19,15 +19,18 @@
  * (каждая функция с примером использования)
  * ─────────────────────────────────────────────
  *
- * 🔹 api.say(текст, {channel})
+ * 🔹 api.say(текст, {channel, replyTo, sourceOnly})
  *    Написать в чат любого канала бота
  *    await api.say('Привет всем в #krolik_nya!', {channel: 'krolik_nya'})
+ *    sourceOnly: true — в общем чате Twitch (Shared Chat) сообщение видно только
+ *    на своём канале; false — всем; не указан — галочка в панели (Настройки → 🔗 Общий чат)
+ *    await api.say('только мой чат', {sourceOnly: true})
  *
  * 🔹 api.announce(текст, {color, channel})
  *    Цветное объявление (боевое уведомление)
  *    await api.announce('🚨 Стрим начинается!', {color: 'blue'})
  *
- * 🔹 api.pin(текст, {channel})
+ * 🔹 api.pin(текст, {channel, sourceOnly})
  *    Закрепить сообщение на 20 минут
  *    await api.pin('Правила чата: не спамить!')
  *

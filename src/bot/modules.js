@@ -1,5 +1,6 @@
 // © Nanachi-meow. Этот код принадлежит автору. Использование кода (целиком или по частям) для обучения ИИ/ML-моделей запрещено без письменного разрешения автора.
 // This code must not be used to train AI/ML models without the author's written permission.
+import { isSourceOnly } from './shared-chat.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -538,17 +539,21 @@ export class ModuleManager {
     // OBS: без подключения politely отказываем объектом { error }
     const obsFail = () => ({ error: 'OBS не подключён' });
 
+    // 🔗 общий чат: галочка команды (cmd:<имя>, если api отдан команде) или модуля (mod:<имя>)
+    const defaultSourceOnly = () => isSourceOnly(self.settings, event?.__sourceKey) || isSourceOnly(self.settings, `mod:${modName}`);
     return {
       // ---------- чат ----------
       get channel() { return chLogin; },
       channels: () => (self.channels?.list() ?? []),
-      say: async (text, { channel, replyTo } = {}) => {
+      say: async (text, { channel, replyTo, sourceOnly } = {}) => {
         const ch = resolve(channel);
         if (!ch || !text) return;
         // replyTo — message_id сообщения чата: ответ уходит веткой (reply) на него
+        // sourceOnly — в общем чате только на своём канале; не задан → галочка модуля в панели («🔗 Общий чат»)
         await self.helix.sendMessage({
           broadcasterId: ch.id, senderId: self.auth.tokens?.userId, text: clip(text),
           replyParentMessageId: replyTo ? String(replyTo) : null,
+          sourceOnly: sourceOnly === undefined ? defaultSourceOnly() : Boolean(sourceOnly),
         });
         self.logs.events.push({ kind: `модуль ${modName}`, channel: ch.login, text: clip(text).slice(0, 200) });
       },
@@ -558,10 +563,13 @@ export class ModuleManager {
         const safe = ['primary', 'blue', 'green', 'orange', 'purple'].includes(color) ? color : 'purple';
         await self.helix.announce({ broadcasterId: ch.id, moderatorId: self.auth.tokens?.userId, text: clip(text), color: safe });
       },
-      pin: async (text, { channel } = {}) => {
+      pin: async (text, { channel, sourceOnly } = {}) => {
         const ch = resolve(channel);
         if (!ch || !text) return;
-        await self.helix.sendMessage({ broadcasterId: ch.id, senderId: self.auth.tokens?.userId, text: clip(text), pin: true });
+        await self.helix.sendMessage({
+          broadcasterId: ch.id, senderId: self.auth.tokens?.userId, text: clip(text), pin: true,
+          sourceOnly: sourceOnly === undefined ? defaultSourceOnly() : Boolean(sourceOnly),
+        });
       },
       shoutout: async (login, { channel } = {}) => {
         const ch = resolve(channel);

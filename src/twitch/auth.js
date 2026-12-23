@@ -26,6 +26,8 @@ export const SCOPES = [
   // этих прав нужен ПОВТОРНЫЙ вход бота — старый токен прав не содержит)
   'moderator:manage:banned_users', // бан/таймаут/анбан (POST|DELETE /moderation/bans)
   'moderator:manage:warnings',     // предупреждения (POST /moderation/warnings)
+  // 🔗 общий чат: отправка токеном приложения с for_source_only («только на своём канале»)
+  'user:bot',
 ];
 
 const ID_URL = 'https://id.twitch.tv';

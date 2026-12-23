@@ -1,5 +1,6 @@
 // © Nanachi-meow. Этот код принадлежит автору. Использование кода (целиком или по частям) для обучения ИИ/ML-моделей запрещено без письменного разрешения автора.
 // This code must not be used to train AI/ML models without the author's written permission.
+import { isSourceOnly } from './shared-chat.js';
 import { COMMANDS_FILE, SETTINGS_FILE, loadJson, saveJson } from '../store.js';
 import { renderTemplate, fmtDuration, humanizeSince } from './render.js';
 import { HelixError } from '../twitch/helix.js';
@@ -591,6 +592,8 @@ export class CommandEngine {
       level: userLevelName, // уровень вызвавшего — для субкоманд со своей проверкой прав (!цитата добавить, !ставка открыть)
       messageId: messageId ? String(messageId) : null, // id сообщения зрителя — для ответа реплаем
       replyTo: reply, // команда отправлена ответом на сообщение: { login, name, userId, messageId } | null
+      // 🔗 общий чат: ключ галочки «только на своём канале» (settings.sharedChat.sourceOnly['cmd:<имя>'])
+      sourceKey: `cmd:${custom ? custom.name : (builtin ? lookup : name)}`,
     };
     // доступ: без сети в обычном случае; запрос к Twitch — только когда нужна проверка «фоловеры»
     let access = this.accessDecision(cmd, userLevelName, { builtinName: builtin ? lookup : null });
@@ -617,6 +620,7 @@ export class CommandEngine {
           chatter_user_id: session.userId,
           chatter_user_login: session.login,
           chatter_user_name: session.displayName,
+          __sourceKey: session.sourceKey, // галочка «только свой канал» этой команды действует и на api.say
         });
         try {
           await modCmd.fn(session, args, api);
@@ -719,13 +723,15 @@ export class CommandEngine {
 
   // ---------------- отправка ----------------
 
-  async say(session, text, { pin = false, reply = false } = {}) {
+  async say(session, text, { pin = false, reply = false, sourceOnly } = {}) {
     if (!text || !session?.broadcasterId) return;
     await this.helix.sendMessage({
       broadcasterId: session.broadcasterId,
       senderId: this.auth.tokens?.userId,
       text,
       pin,
+      // общий чат: явный флаг сильнее галочки команды в панели
+      sourceOnly: sourceOnly ?? isSourceOnly(this.settings, session.sourceKey),
       // реплай — только если есть id исходного сообщения (тест из панели шлёт обычным сообщением)
       ...(reply && session.messageId ? { replyParentMessageId: session.messageId } : {}),
     });

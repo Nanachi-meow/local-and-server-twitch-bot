@@ -1,5 +1,6 @@
 // © Nanachi-meow. Этот код принадлежит автору. Использование кода (целиком или по частям) для обучения ИИ/ML-моделей запрещено без письменного разрешения автора.
 // This code must not be used to train AI/ML models without the author's written permission.
+import { isSourceOnly } from './shared-chat.js';
 import { renderTemplate, fmtDuration } from './render.js';
 
 /** Как таймер пишет в чат: обычное сообщение бота или цветной анонс Twitch. */
@@ -198,6 +199,7 @@ export class TimerRunner {
           broadcasterId: ch.id,
           senderId: this.auth.tokens?.userId,
           text,
+          sourceOnly: isSourceOnly(this.settings, `timer:${t.id}`),
         });
       }
       this.logs.events.push({
