@@ -1077,6 +1077,7 @@
           <div class="evcard" style="margin-top:10px">
             <label title="когда слово дня сменилось, бот пишет об этом в чат. Только в эфире; одно и то же слово дважды подряд не объявляется, не чаще раза в минуту"><input type="checkbox" id="wod-announce" /> писать в чат «новое слово дня»</label>
             <label title="в начале стрима слово дня скачет на каждом сообщении — объявления начинаются только после этого количества слов за стрим (счётчик обнуляется на старте эфира)">после первых слов за стрим <input type="number" id="wod-announce-after" min="0" max="10000" style="width:90px" /></label>
+            <label title="объявлять слово только когда его само написали столько раз (не дотянуло — бот подождёт и объявит, когда наберёт). 0 — без минимума">слово написали ≥ <input type="number" id="wod-announce-min" min="0" max="10000" style="width:90px" /> раз</label>
             <label title="{word} — слово, {count} — сколько раз его написали, {channel} — канал">текст в чат <input type="text" id="wod-announce-text" class="wide" maxlength="400" placeholder="Новое слово дня: {word} 🏆" /></label>
           </div>
           <div id="wod-stage"></div>

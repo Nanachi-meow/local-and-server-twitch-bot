@@ -1830,10 +1830,35 @@ overlaySo.clients.clear();
   annLive = true;
   await pAnn.onStreamOnline({ broadcaster_user_id: '200' });
   ok('слово дня-объявление: старт эфира обнуляет счётчик слов стрима', pAnn._wod.streamWords === 0);
+  // минимум повторов самого слова: лидер с ×3 не объявляется, объявится, когда наберёт ×5
+  annSent.length = 0;
+  pAnn._wod = { date: new Date().toISOString().slice(0, 10), stats: {}, word: '', count: 0, streamWords: 0 };
+  await say('раз два три четыре пять шесть семь восемь девять десять одиннадцать'); await tick();
+  await say('чат чат'); await tick();
+  await say('чат'); await tick();
+  ok('слово дня-объявление: слово-лидер ×3 (< минимума 5) — не объявляется', pAnn.wodState().word === 'чат' && pAnn.wodState().count === 3 && annSent.length === 0);
+  await say('чат'); await tick();
+  ok('слово дня-объявление: ×4 — всё ещё молчит', annSent.length === 0);
+  await say('чат'); await tick();
+  ok('слово дня-объявление: ×5 — объявляет тем же словом, хоть оно и не менялось', annSent.length === 1 && annSent[0].text === 'Новое слово дня: чат (5)');
+  await say('чат'); await tick();
+  ok('слово дня-объявление: дальше то же слово не повторяет', annSent.length === 1);
+  await pAnn.onStreamOnline({ broadcaster_user_id: '200' });
+  pAnn._wodAnnounced.at = 0;
+  await say('раз два три четыре пять шесть семь восемь девять десять одиннадцать чат'); await tick();
+  ok('слово дня-объявление: новый эфир — старое слово дня без смены не объявляется', annSent.length === 1);
+  annSettings.wordOfDay.announceMinCount = 0;
+  pAnn._wod = { date: new Date().toISOString().slice(0, 10), stats: {}, word: '', count: 0, streamWords: 20 };
+  await say('кот'); await tick();
+  ok('слово дня-объявление: минимум 0 — объявляет сразу (старое поведение)', annSent.length === 2 && annSent[1].text === 'Новое слово дня: кот (1)');
   const { mergeWordOfDay: mWod } = await import('../src/bot/settings-merge.js');
   const wCur = {};
   mWod(wCur, { announce: 1, announceAfterWords: '-5', announceText: 'а\nб' });
   ok('слово дня-объявление: мердж — клампы и текст в одну строку', wCur.announce === true && wCur.announceAfterWords === 0 && wCur.announceText === 'а б');
+  mWod(wCur, { announceMinCount: '99999' });
+  ok('слово дня-объявление: мердж — минимум повторов клампится до 10000', wCur.announceMinCount === 10000);
+  mWod(wCur, { announceMinCount: 'abc' });
+  ok('слово дня-объявление: мердж — мусор в минимуме → 5', wCur.announceMinCount === 5);
 }
 
 // ---------- «Слово дня»: игнор-листы (ники и слова не участвуют в гонке) ----------

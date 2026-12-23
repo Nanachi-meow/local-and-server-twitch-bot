@@ -3581,7 +3581,7 @@ $('#wod-enabled').addEventListener('change', async () => {
 
 $('#wod-save').addEventListener('click', async () => {
   try {
-    await putSettings({ wordOfDay: { enabled: $('#wod-enabled').checked, corner: $('#wod-corner').value, objects: wodEd.objects, ignoredUsers: $('#wod-ignored-users').value.trim(), ignoredWords: $('#wod-ignored-words').value.trim(), announce: $('#wod-announce').checked, announceAfterWords: Number($('#wod-announce-after').value) || 0, announceText: $('#wod-announce-text').value.trim() } });
+    await putSettings({ wordOfDay: { enabled: $('#wod-enabled').checked, corner: $('#wod-corner').value, objects: wodEd.objects, ignoredUsers: $('#wod-ignored-users').value.trim(), ignoredWords: $('#wod-ignored-words').value.trim(), announce: $('#wod-announce').checked, announceAfterWords: Number($('#wod-announce-after').value) || 0, announceMinCount: Number($('#wod-announce-min').value) || 0, announceText: $('#wod-announce-text').value.trim() } });
     editorDirtyOff('wod'); // черновик стал сохранением (№16)
     toast('«Слово дня» сохранено ✅');
     loadWordOfDayCurrent();
@@ -3611,6 +3611,7 @@ async function loadWordOfDay() {
   $('#wod-ignored-words').value = n.ignoredWords;
   $('#wod-announce').checked = st.wordOfDay?.announce === true;
   $('#wod-announce-after').value = st.wordOfDay?.announceAfterWords ?? 10;
+  $('#wod-announce-min').value = st.wordOfDay?.announceMinCount ?? 5;
   $('#wod-announce-text').value = st.wordOfDay?.announceText ?? 'Новое слово дня: {word} 🏆';
   await loadWordOfDayCurrent();
   // wodK() = 1 и размеры зоны фиксированы: скрытая секция не искажает превью —

@@ -470,6 +470,10 @@ export function mergeWordOfDay(cur, a) {
     const n = Math.round(Number(a.announceAfterWords));
     cur.announceAfterWords = Number.isFinite(n) ? Math.max(0, Math.min(10_000, n)) : 10;
   }
+  if (a.announceMinCount !== undefined) {
+    const n = Math.round(Number(a.announceMinCount));
+    cur.announceMinCount = Number.isFinite(n) ? Math.max(0, Math.min(10_000, n)) : 5;
+  }
   if (a.announceText !== undefined) cur.announceText = String(a.announceText).replace(/[\r\n]+/g, ' ').slice(0, 400);
   if (Array.isArray(a.objects)) {
     const num = (v, min, max, dflt) => {

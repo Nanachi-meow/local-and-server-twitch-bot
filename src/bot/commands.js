@@ -1722,6 +1722,7 @@ export function loadSettings() {
       ignoredWords: '',   // слова-игнор (через запятую/;): эти слова не считаются
       announce: false,            // писать в чат «новое слово дня», когда слово сменилось
       announceAfterWords: 10,     // …но только после первых N слов за стрим
+      announceMinCount: 5,        // …и только когда само слово написали ≥ N раз
       announceText: 'Новое слово дня: {word} 🏆',
       ...(stored.wordOfDay ?? {}),
     },

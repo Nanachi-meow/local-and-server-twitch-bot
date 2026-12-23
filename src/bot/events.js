@@ -67,6 +67,7 @@ export class EventProcessor {
     };
     this._wodTimer = null;
     this._wodAnnounced = { word: '', at: 0 }; // последнее объявление «новое слово дня» (антиспам)
+    this._wodPending = false; // слово дня сменилось в этом эфире и ещё не объявлено (ждёт минимума повторов)
   }
 
   setContext(ctx) {
@@ -231,7 +232,9 @@ export class EventProcessor {
     }
     if (!changed) return;
     this._wod.count = this._wod.stats[this._wod.word] || 0;
-    if (this._wod.word && this._wod.word !== prevWord) this._wodMaybeAnnounce(broadcasterId);
+    if (this._wod.word && this._wod.word !== prevWord) this._wodPending = true;
+    // объявление ждёт, пока само слово наберёт announceMinCount повторов — проверяем на каждом сообщении
+    if (this._wodPending) this._wodMaybeAnnounce(broadcasterId);
 
     // статистика не растёт бесконечно — держим разумный объём
     const keys = Object.keys(this._wod.stats);
@@ -251,19 +254,25 @@ export class EventProcessor {
 
   /**
    * «Новое слово дня» в чат (галочка announce): только когда за стрим набралось больше
-   * announceAfterWords слов (первые слова эфира слово дня скачет постоянно), только в эфире,
-   * то же слово второй раз подряд не объявляем, и не чаще раза в минуту.
+   * announceAfterWords слов (первые слова эфира слово дня скачет постоянно) И само слово
+   * написали не меньше announceMinCount раз; только в эфире, то же слово второй раз подряд
+   * не объявляем, и не чаще раза в минуту. Не дотянуло до минимума — объявим позже,
+   * когда наберёт (если к тому времени его никто не обгонит).
    */
   _wodMaybeAnnounce(broadcasterId) {
     const cfg = this.settings?.wordOfDay ?? {};
     if (!cfg.announce || !broadcasterId || !this._isOurChannel(broadcasterId)) return;
     const after = Math.max(0, Math.min(10_000, Number(cfg.announceAfterWords ?? 10) || 0));
     if ((Number(this._wod.streamWords) || 0) <= after) return;
+    const minCount = Math.max(0, Math.min(10_000, Number(cfg.announceMinCount ?? 5) || 0));
+    if ((Number(this._wod.count) || 0) < minCount) return;
     if (this.live && typeof this.live.isLive === 'function' && !this.live.isLive(broadcasterId)) return;
     const word = this._wod.word;
     const now = Date.now();
-    if (word === this._wodAnnounced.word || now - this._wodAnnounced.at < 60_000) return;
+    if (word === this._wodAnnounced.word) { this._wodPending = false; return; }
+    if (now - this._wodAnnounced.at < 60_000) return;
     this._wodAnnounced = { word, at: now };
+    this._wodPending = false;
     const channel = this.channels?.loginOf(broadcasterId) ?? this.ctx.channel;
     const text = renderTemplate(String(cfg.announceText || '').trim() || 'Новое слово дня: {word} 🏆', {
       channel, word, count: String(this._wod.count || 0),
@@ -428,6 +437,7 @@ export class EventProcessor {
     // «Слово дня»: новый эфир — счётчик слов стрима с нуля (объявления снова ждут первые N слов)
     this._wod.streamWords = 0;
     this._wodAnnounced = { word: '', at: 0 };
+    this._wodPending = false;
     if (this.live) {
       // фиксируем в трекере: он дедупит, пишет в ленту и хранит метаданные эфира
       this.live.markOnline(bId, {
