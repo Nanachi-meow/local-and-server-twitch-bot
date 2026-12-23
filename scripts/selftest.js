@@ -558,6 +558,13 @@ ok('доступ: после отката мод снова может', soModBa
   ok('mod-guard: без сообщения в чат — тихо возвращает', calls.length === 2 && said.length === saidBefore);
   await guard.events.moderate(unmod('7', '7'), apiG({}, true));
   ok('mod-guard: ошибка API — предупреждение в лог, в чат не пишем', logsG.at(-1).lvl === 'warn' && said.length === saidBefore);
+  const { whyNotRemodded: why } = await import('../modules/mod-guard.js');
+  ok('mod-guard: причина отказа — блок («user cannot be added as a moderator») объясняется блокировкой, а не повторным входом',
+    /заблокировал/.test(why('400 Bad Request: user cannot be added as a moderator')) && !/Вход как стример/.test(why('400 Bad Request: user cannot be added as a moderator')));
+  ok('mod-guard: причина отказа — 401/права → повторный вход; already → уже модер; VIP → VIP; banned → бан',
+    /Вход как стример/.test(why('401 Unauthorized: missing scope')) && /уже снова модер/.test(why('user is already a mod'))
+    && /VIP/.test(why('422: user is a vip')) && /бане/.test(why('user is banned')) && /неизвестная/.test(why('500 boom')));
+  ok('mod-guard: в логе — понятная причина и исходный текст Twitch', /не хватает прав|неизвестная/.test(logsG.at(-1).m) && /Twitch: стример не залогинен/.test(logsG.at(-1).m));
 
   const idxG = fs.readFileSync(new URL('../src/index.js', import.meta.url), 'utf8');
   ok('проводка: события модулей подписываются токеном стримера, права модулей — во входе стримера, смена — пересборка подписок',

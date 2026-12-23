@@ -19,6 +19,17 @@
 
 const sameId = (a, b) => a != null && b != null && String(a) === String(b);
 
+/** Понятная причина, почему Twitch не дал вернуть модерку (по тексту ошибки Helix). */
+export function whyNotRemodded(error) {
+  const e = String(error ?? '');
+  if (/\b401\b|unauthori|scope|token|не залогинен/i.test(e)) return 'не хватает прав — нужен повторный «Вход как стример»';
+  if (/already/i.test(e)) return 'он уже снова модер';
+  if (/\bvip\b|\b422\b/i.test(e)) return 'он VIP — Twitch не даёт модерку VIP, сначала сними VIP';
+  if (/banned|ban/i.test(e)) return 'он в бане/таймауте на канале';
+  if (/cannot be added|block/i.test(e)) return 'Twitch не разрешает: скорее всего он заблокировал тебя (или ты его) — блок через API не обойти, вернуть модерку можно только когда он разблокирует';
+  return 'неизвестная причина';
+}
+
 export default {
   name: 'mod-guard',
   description: '🛡 модер снял модерку сам с себя — бот возвращает её обратно',
@@ -60,7 +71,7 @@ export default {
         user_id: target.user_id,
       }).catch((e) => ({ error: e?.message ?? String(e) }));
       if (r?.error) {
-        api.log(`🛡 @${login} сам снял с себя модерку, вернуть не вышло: ${r.error} (нужен повторный «Вход как стример»?)`, 'warn');
+        api.log(`🛡 @${login} сам снял с себя модерку, вернуть не вышло — ${whyNotRemodded(r.error)} (Twitch: ${r.error})`, 'warn');
         return;
       }
       // событие не говорит, был ли он главным модером, а API Twitch эту роль не выдаёт — честно пишем
