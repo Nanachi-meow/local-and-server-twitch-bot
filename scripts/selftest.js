@@ -1000,6 +1000,75 @@ ok('легаси рп: action переехал в response', hugCmd.mode === 'te
 const hornyCmd = engine.custom.find((c) => c.name === 'хорни');
 ok('легаси random: стал variants', hornyCmd.mode === 'variants' && hornyCmd.variants.length === 1);
 
+// ---------- 🔨 наказание из своей команды: мут / бан / рулетка ----------
+{
+  const { normalizePunish, rollPunish, fmtPunish, PUNISH_MAX_SEC } = await import('../src/bot/commands.js');
+  ok('наказание: пусто/мусор → null, мут зажат 1..2 недели, max ≥ min',
+    normalizePunish(null) === null && normalizePunish({ kind: 'kick' }) === null
+    && JSON.stringify(normalizePunish({ kind: 'timeout', min: 0, max: 99999999 })) === JSON.stringify({ kind: 'timeout', min: 1, max: PUNISH_MAX_SEC })
+    && normalizePunish({ kind: 'timeout', min: 300, max: 10 }).max === 300
+    && JSON.stringify(normalizePunish({ kind: 'ban', min: 5, banChance: 50 })) === JSON.stringify({ kind: 'ban' })
+    && normalizePunish({ kind: 'roulette', min: 60, max: 600, banChance: 150 }).banChance === 100
+    && normalizePunish({ kind: 'timeout', min: 60, mods: true }).mods === true
+    && !Object.hasOwn(normalizePunish({ kind: 'timeout', min: 60, mods: 'да' }), 'mods'));
+  ok('наказание: rollPunish — бан, мут в диапазоне, рулетка по шансу',
+    rollPunish({ kind: 'ban' }).ban === true
+    && rollPunish({ kind: 'timeout', min: 60, max: 120 }, () => 0).seconds === 60
+    && rollPunish({ kind: 'timeout', min: 60, max: 120 }, () => 0.9999).seconds === 120
+    && rollPunish({ kind: 'roulette', min: 10, max: 10, banChance: 30 }, () => 0.1).ban === true
+    && rollPunish({ kind: 'roulette', min: 10, max: 10, banChance: 30 }, () => 0.5).seconds === 10
+    && rollPunish(null) === null);
+  ok('наказание: {duration} — «навсегда», «5 мин», «1 ч 30 мин», «2 дн 1 ч», «45 сек»',
+    fmtPunish({ ban: true }) === 'навсегда' && fmtPunish({ seconds: 300 }) === '5 мин' && fmtPunish({ seconds: 5400 }) === '1 ч 30 мин'
+    && fmtPunish({ seconds: 2 * 86400 + 3600 + 5 }) === '2 дн 1 ч' && fmtPunish({ seconds: 45 }) === '45 сек');
+
+  const calls = [];
+  const bcCalls = [];
+  const oldCall = engine.helix.call;
+  engine.helix.call = async (m, p, o) => { calls.push({ m, p, o }); return {}; };
+  engine.upsert({ name: 'мутни', mode: 'text', response: '{user} получает мут на {duration}', punish: { kind: 'timeout', min: 300, max: 300 }, level: 'everyone' });
+  const who = { userId: '501', login: 'muteme', displayName: 'MuteMe', badges: [] };
+  const n0 = sent.length;
+  await engine.handleChatMessage({ ...who, text: '!мутни' });
+  ok('наказание: зритель — текст с {duration} и POST /moderation/bans от бота на 300 сек',
+    sent[n0] === 'MuteMe получает мут на 5 мин' && calls.length === 1 && calls[0].m === 'POST' && calls[0].p === '/moderation/bans'
+    && calls[0].o.query.moderator_id === '1' && calls[0].o.query.broadcaster_id === '100'
+    && calls[0].o.body.data.user_id === '501' && calls[0].o.body.data.duration === 300);
+  const n1 = sent.length;
+  await engine.handleChatMessage({ userId: '502', login: 'amod', displayName: 'AMod', badges: [{ set_id: 'moderator' }], text: '!мутни' });
+  await engine.handleChatMessage({ userId: '100', login: 'mychannel', displayName: 'Стример', badges: [{ set_id: 'broadcaster' }], text: '!мутни' });
+  ok('наказание: модера (без галочки) и стримера не трогает — в тексте «ничего (…)»',
+    calls.length === 1 && /ничего \(модеров не трогаю\)/.test(sent[n1]) && /ничего \(стримера нельзя\)/.test(sent[n1 + 1]));
+
+  engine.upsert({ name: 'мутни', mode: 'text', response: 'мут {duration}', punish: { kind: 'timeout', min: 60, max: 60, mods: true }, level: 'everyone' });
+  const logN = logs.system.items?.length ?? 0;
+  await engine.handleChatMessage({ userId: '503', login: 'bmod', displayName: 'BMod', badges: [{ set_id: 'moderator' }], text: '!мутни' });
+  ok('наказание: «и модеров тоже» без входа как стример — не зовёт Twitch, пишет в лог', calls.length === 1);
+  const oldBA = engine.broadcasterAuth; const oldBH = engine.broadcasterHelix;
+  engine.setBroadcaster({ tokens: { userId: '100' } }, { call: async (m, p, o) => { bcCalls.push({ m, p, o }); return {}; } });
+  await engine.handleChatMessage({ userId: '504', login: 'cmod', displayName: 'CMod', badges: [{ set_id: 'moderator' }], text: '!мутни' });
+  ok('наказание: «и модеров тоже» + вход как стример — мут от имени стримера',
+    calls.length === 1 && bcCalls.length === 1 && bcCalls[0].o.query.moderator_id === '100' && bcCalls[0].o.body.data.user_id === '504');
+  engine.setBroadcaster(oldBA, oldBH);
+
+  engine.upsert({ name: 'мутни', mode: 'text', response: 'бан', punish: { kind: 'ban' }, level: 'everyone' });
+  await engine.handleChatMessage({ userId: '505', login: 'banme', displayName: 'BanMe', badges: [], text: '!мутни' });
+  ok('наказание: бан — без duration', calls.length === 2 && !Object.hasOwn(calls[1].o.body.data, 'duration') && calls[1].o.body.data.user_id === '505');
+
+  engine.helix.call = async () => { const { HelixError } = await import('../src/twitch/helix.js'); throw new HelixError('Forbidden', 403); };
+  let threw = false;
+  try { await engine.handleChatMessage({ userId: '506', login: 'failme', displayName: 'FailMe', badges: [], text: '!мутни' }); } catch { threw = true; }
+  ok('наказание: Twitch отказал (403) — бот не падает', !threw);
+
+  const kept = engine.upsert({ name: 'мутни', mode: 'text', response: 'бан' });
+  ok('наказание: сохранение без поля punish (чат !editcmd) — остаётся', kept.punish?.kind === 'ban');
+  const cleared = engine.upsert({ name: 'мутни', mode: 'text', response: 'бан', punish: null });
+  ok('наказание: punish:null — снимает', !Object.hasOwn(cleared, 'punish'));
+  ok('наказание: старые команды без punish — ключа нет', !Object.hasOwn(engine.normalizeCommand({ name: 'x', response: 'y' }), 'punish'));
+  engine.remove('мутни');
+  engine.helix.call = oldCall;
+}
+
 // ---------- ⌨ префиксы команд: свой у кастомной, общий (settings.commands.defaultPrefix) ----------
 {
   const {

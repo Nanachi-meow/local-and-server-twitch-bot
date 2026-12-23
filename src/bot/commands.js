@@ -193,6 +193,47 @@ export function userLevel(badges = [], userId, broadcasterId) {
   return 'everyone';
 }
 
+/** 🔨 наказание вызвавшему: нет / мут / бан / «рулетка» (шанс бана, иначе мут). Пустое → null (поля нет). */
+export const PUNISH_MAX_SEC = 1_209_600; // таймаут Twitch: максимум 2 недели
+export function normalizePunish(p) {
+  const kind = ['timeout', 'ban', 'roulette'].includes(p?.kind) ? p.kind : null;
+  if (!kind) return null;
+  const num = (v, d) => (Number.isFinite(Number(v)) && v !== '' && v !== null ? Math.round(Number(v)) : d);
+  const min = Math.max(1, Math.min(PUNISH_MAX_SEC, num(p.min, 60)));
+  const max = Math.max(min, Math.min(PUNISH_MAX_SEC, num(p.max, min)));
+  const out = { kind };
+  if (kind !== 'ban') { out.min = min; out.max = max; }
+  if (kind === 'roulette') out.banChance = Math.max(0, Math.min(100, num(p.banChance, 10)));
+  if (p.mods === true) out.mods = true; // трогать и модеров (только токеном стримера; бан снимает модерку)
+  return out;
+}
+
+/** Решить, что выдать: { ban:true } | { seconds } (rnd — для тестов). */
+export function rollPunish(p, rnd = Math.random) {
+  if (!p) return null;
+  if (p.kind === 'ban') return { ban: true };
+  if (p.kind === 'roulette' && rnd() * 100 < (p.banChance ?? 0)) return { ban: true };
+  const min = p.min ?? 60;
+  const max = Math.max(min, p.max ?? min);
+  return { seconds: min + Math.floor(rnd() * (max - min + 1)) };
+}
+
+/** «5 мин», «1 ч 30 мин», «навсегда» — для {duration}. */
+export function fmtPunish(r) {
+  if (!r) return '';
+  if (r.ban) return 'навсегда';
+  let s = Math.max(1, Math.round(r.seconds || 0));
+  const d = Math.floor(s / 86400); s -= d * 86400;
+  const h = Math.floor(s / 3600); s -= h * 3600;
+  const m = Math.floor(s / 60); s -= m * 60;
+  const parts = [];
+  if (d) parts.push(`${d} дн`);
+  if (h) parts.push(`${h} ч`);
+  if (m) parts.push(`${m} мин`);
+  if (s && !d) parts.push(`${s} сек`);
+  return parts.slice(0, 2).join(' ');
+}
+
 function defaultCommands() {
   return [
     {
@@ -374,6 +415,8 @@ export class CommandEngine {
       ...(typeof cmd?.prefix === 'string' && !prefixError(cmd.prefix) ? { prefix: cmd.prefix } : {}),
       // ответ реплаем на сообщение зрителя: только если включён (нет поля = выкл, старые команды как были)
       ...(cmd?.reply === true ? { reply: true } : {}),
+      // 🔨 наказание вызвавшему: только если задано (нет поля = обычная команда)
+      ...(normalizePunish(cmd?.punish) ? { punish: normalizePunish(cmd.punish) } : {}),
     };
   }
 
@@ -420,6 +463,8 @@ export class CommandEngine {
     if (resetPrefix) delete next.prefix;
     // reply: явное false/null в запросе выключает; поля нет — остаётся прежнее
     if (Object.prototype.hasOwnProperty.call(cmd ?? {}, 'reply') && cmd.reply !== true) delete next.reply;
+    // punish: явное «нет» (null/пусто) в запросе снимает наказание; поля нет — остаётся прежнее
+    if (Object.prototype.hasOwnProperty.call(cmd ?? {}, 'punish') && !normalizePunish(cmd.punish)) delete next.punish;
     // уникальность триггера: две кастомные не могут вызываться одним и тем же словом
     const px = this.px;
     const trigger = cmdTriggerOf(next, px);
@@ -675,7 +720,14 @@ export class CommandEngine {
       } else {
         text = cmd.response || '';
       }
+      // 🔨 наказание вызвавшему (мут/бан/рулетка): стримера и модеров не трогаем
+      const pun = custom?.punish ? rollPunish(custom.punish) : null;
+      // стримера Twitch не даёт наказать никогда; модеров — только если включено «и модеров тоже»
+      const lvl = session.level || 'everyone';
+      const immune = pun && (lvl === 'broadcaster' || (lvl === 'mod' && custom.punish.mods !== true));
+      vars.duration = pun ? (immune ? (lvl === 'broadcaster' ? 'ничего (стримера нельзя)' : 'ничего (модеров не трогаю)') : fmtPunish(pun)) : '';
       await this.say(session, renderTemplate(text, vars), sayOpts);
+      if (pun && !immune) await this.punish(session, pun, custom.name);
     } else {
       try {
         // встроенные с ником-целью (!so, !followage): ответ на сообщение без аргумента = цель — его автор
@@ -722,6 +774,36 @@ export class CommandEngine {
   }
 
   // ---------------- отправка ----------------
+
+  /** Мут/бан вызвавшего команду (от имени бота: нужна модерка и moderator:manage:banned_users). */
+  async punish(session, pun, cmdName) {
+    const what = pun.ban ? 'бан' : `мут на ${fmtPunish(pun)}`;
+    // модера бот (сам модер) наказать не может — только от имени стримера («Вход как стример»)
+    const isMod = session.level === 'mod';
+    const bc = this.broadcasterAuth?.tokens;
+    const useBc = isMod && this.broadcasterHelix && bc?.userId && String(bc.userId) === String(session.broadcasterId);
+    if (isMod && !useBc) {
+      this.logs?.system?.push?.({ level: 'warn', message: `Команда «${this.px}${cmdName}»: ${what} модеру @${session.login} не вышел — модеров можно наказывать только через «Вход как стример» в панели` });
+      return false;
+    }
+    const helix = useBc ? this.broadcasterHelix : this.helix;
+    const modId = useBc ? bc.userId : this.auth.tokens?.userId;
+    if (!modId || !session?.userId) return false;
+    try {
+      await helix.call('POST', '/moderation/bans', {
+        query: { broadcaster_id: session.broadcasterId, moderator_id: modId },
+        body: { data: { user_id: String(session.userId), reason: `команда ${this.px}${cmdName}`, ...(pun.ban ? {} : { duration: pun.seconds }) } },
+      });
+      return true;
+    } catch (e) {
+      const st = e?.status;
+      const why = (st === 401 || st === 403 || /scope|forbidden|unauthorized/i.test(e?.message || ''))
+        ? (useBc ? 'перелогинься как стример в панели (нужно право на баны)' : 'боту нужна модерка на канале и перелогин бота в панели')
+        : (/already banned/i.test(e?.message || '') ? 'уже в бане' : e.message);
+      this.logs?.system?.push?.({ level: 'warn', message: `Команда «${this.px}${cmdName}»: ${what} @${session.login} не вышел — ${why}` });
+      return false;
+    }
+  }
 
   async say(session, text, { pin = false, reply = false, sourceOnly } = {}) {
     if (!text || !session?.broadcasterId) return;

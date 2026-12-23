@@ -642,7 +642,7 @@ function cmdSampleVars(over = {}) {
   return {
     user: 'зритель', target: 'кто-то', target_login: 'кто-то', args: '@кто-то',
     channel: 'канал', uptime: '2 часа 15 минут', game: 'Just Chatting', title: 'название стрима',
-    count: 0, ...over,
+    count: 0, duration: '5 мин', ...over,
   };
 }
 
@@ -740,7 +740,7 @@ const CE_KINDS = {
 };
 const cmdMode = (c) => c.mode || (c.type === 'random' ? 'variants' : 'text');
 const ceKindOf = (c) => (cmdMode(c) === 'text' && c.needsTarget ? 'target' : cmdMode(c));
-const CE_VARS = ['{user}', '{target}', '{args}', '{channel}', '{uptime}', '{game}', '{random:1-100}', '{roll}'];
+const CE_VARS = ['{user}', '{target}', '{args}', '{channel}', '{uptime}', '{game}', '{random:1-100}', '{roll}', '{duration}'];
 
 // шаблоны-заготовки для «+ Новая команда» (бывшая карточка «⚡ Готовые шаблоны»)
 const RP_PRESETS = [
@@ -1156,6 +1156,7 @@ function ceRender() {
       <label class="hint"><span><input class="ce-asreply" type="checkbox" ${d.reply ? 'checked' : ''} /> ↩ ответом на сообщение</span></label>
       <label class="hint"><span><input class="ce-enabled" type="checkbox" ${d.enabled !== false ? 'checked' : ''} /> включена</span></label>
     </div>
+    ${cePunishHTML(d.punish)}
     <div class="ce-preview"></div>
     <div class="ce-msgs"></div>
     <div class="rp-row ce-actions">
@@ -1165,6 +1166,21 @@ function ceRender() {
       <button class="act ghost ce-close">Отмена</button>
     </div>`;
   ceRefreshChecks();
+}
+
+/** 🔨 наказание вызвавшему: нет / мут / бан / мут или бан. Поля от–до/шанс видны по виду. */
+function cePunishHTML(p) {
+  const k = p?.kind || '';
+  const opt = (v, t) => `<option value="${v}"${k === v ? ' selected' : ''}>${t}</option>`;
+  return `<div class="rp-row ce-punish">
+      <label class="hint" title="что получит тот, кто вызвал команду (не цель @ник). Стримера Twitch наказать не даёт. Боту нужна модерка">🔨 наказание
+        <select class="ce-pun-kind">${opt('', 'нет')}${opt('timeout', 'мут')}${opt('ban', 'бан навсегда')}${opt('roulette', 'мут или бан (рулетка)')}</select>
+      </label>
+      <label class="hint ce-pun-t" title="длительность мута в секундах: от и до одинаковые — всегда одно время; разные — случайное между ними. Максимум 1209600 (2 недели)">мут от, сек <input class="ce-pun-min" type="number" min="1" max="1209600" value="${esc(p?.min ?? 60)}" /></label>
+      <label class="hint ce-pun-t" title="верхняя граница случайного мута, сек">до <input class="ce-pun-max" type="number" min="1" max="1209600" value="${esc(p?.max ?? p?.min ?? 60)}" /></label>
+      <label class="hint ce-pun-r" title="шанс, что вместо мута будет бан навсегда">шанс бана, % <input class="ce-pun-ban" type="number" min="0" max="100" value="${esc(p?.banChance ?? 10)}" /></label>
+      <label class="hint ce-pun-any" title="модера бот наказать не может — это делается от имени стримера, нужен «Вход как стример». Бан снимает с модера модерку"><span><input class="ce-pun-mods" type="checkbox" ${p?.mods ? 'checked' : ''} /> и модеров тоже</span></label>
+    </div>`;
 }
 
 /** DOM редактора → черновик (поля, которых сейчас нет на экране, остаются как были). */
@@ -1183,6 +1199,16 @@ function ceCollect() {
   d.cooldown = Number(q('.ce-cooldown')?.value || 0);
   d.enabled = Boolean(q('.ce-enabled')?.checked);
   d.reply = Boolean(q('.ce-asreply')?.checked);
+  const pk = q('.ce-pun-kind')?.value;
+  if (pk !== undefined) {
+    d.punish = pk ? {
+      kind: pk,
+      min: Number(q('.ce-pun-min')?.value || 60),
+      max: Number(q('.ce-pun-max')?.value || 60),
+      banChance: Number(q('.ce-pun-ban')?.value ?? 10),
+      mods: Boolean(q('.ce-pun-mods')?.checked),
+    } : null;
+  }
   const acc = q('.apicker-btn');
   if (acc) {
     d.level = acc.dataset.level || d.level || 'everyone';
@@ -1213,6 +1239,10 @@ function ceRefreshChecks() {
   const shownTrigger = d.name ? v.trigger : `${cmdPrefixOf(d, ctx.defaultPrefix)}…`;
   box.querySelector('.ce-trigger').innerHTML = `в чате: <code>${esc(shownTrigger)}</code>`;
   box.querySelector('.ce-pxown-wrap')?.classList.toggle('hidden', box.querySelector('.ce-pxmode')?.value !== 'own');
+  const pk = d.punish?.kind || '';
+  box.querySelectorAll('.ce-pun-t').forEach((el) => el.classList.toggle('hidden', !(pk === 'timeout' || pk === 'roulette')));
+  box.querySelectorAll('.ce-pun-r').forEach((el) => el.classList.toggle('hidden', pk !== 'roulette'));
+  box.querySelectorAll('.ce-pun-any').forEach((el) => el.classList.toggle('hidden', !pk));
 
   // превью: зритель пишет «триггер @кто-то», бот отвечает
   const lines = [];
@@ -1394,6 +1424,7 @@ async function ceSave() {
     // нет своего префикса → null: сервер сбросит его на общий
     prefix: d.prefix === undefined ? null : d.prefix,
     reply: Boolean(d.reply), // явное false — выключить
+    punish: d.punish || null, // null — снять наказание
 
     variants: (d.variants || []).map((x) => String(x).trim()).filter(Boolean),
     ranges: (d.ranges || []).map((r) => ({ ...r, text: String(r.text || '').trim() })).filter((r) => r.text),
