@@ -1859,6 +1859,22 @@ overlaySo.clients.clear();
   ok('слово дня-объявление: мердж — минимум повторов клампится до 10000', wCur.announceMinCount === 10000);
   mWod(wCur, { announceMinCount: 'abc' });
   ok('слово дня-объявление: мердж — мусор в минимуме → 5', wCur.announceMinCount === 5);
+  mWod(wCur, { ignoreLatin: 1, ignoreCyrillic: 0 });
+  ok('слово дня: мердж — галочки латиница/кириллица в boolean', wCur.ignoreLatin === true && wCur.ignoreCyrillic === false);
+  // игнор латиницы / кириллицы
+  annSettings.wordOfDay.announce = false;
+  annSettings.wordOfDay.ignoreLatin = true;
+  pAnn._wod = { date: new Date().toISOString().slice(0, 10), stats: {}, word: '', count: 0, streamWords: 0 };
+  await say('lol lol lol gg gg кот pogкот 2024'); await tick();
+  ok('слово дня: «игнорировать латиницу» — lol/gg и смешанные слова не считаются, кириллица и цифры считаются',
+    pAnn.wodState().word === 'кот' && !('lol' in pAnn._wod.stats) && !('pogкот' in pAnn._wod.stats) && pAnn._wod.stats['2024'] === 1);
+  annSettings.wordOfDay.ignoreLatin = false;
+  annSettings.wordOfDay.ignoreCyrillic = true;
+  pAnn._wod = { date: new Date().toISOString().slice(0, 10), stats: {}, word: '', count: 0, streamWords: 0 };
+  await say('кот кот кот ёжик lol'); await tick();
+  ok('слово дня: «игнорировать кириллицу» — русские слова не считаются, латиница считается',
+    pAnn.wodState().word === 'lol' && !('кот' in pAnn._wod.stats) && !('ёжик' in pAnn._wod.stats));
+  annSettings.wordOfDay.ignoreCyrillic = false;
 }
 
 // ---------- «Слово дня»: игнор-листы (ники и слова не участвуют в гонке) ----------

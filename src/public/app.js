@@ -3581,7 +3581,7 @@ $('#wod-enabled').addEventListener('change', async () => {
 
 $('#wod-save').addEventListener('click', async () => {
   try {
-    await putSettings({ wordOfDay: { enabled: $('#wod-enabled').checked, corner: $('#wod-corner').value, objects: wodEd.objects, ignoredUsers: $('#wod-ignored-users').value.trim(), ignoredWords: $('#wod-ignored-words').value.trim(), announce: $('#wod-announce').checked, announceAfterWords: Number($('#wod-announce-after').value) || 0, announceMinCount: Number($('#wod-announce-min').value) || 0, announceText: $('#wod-announce-text').value.trim() } });
+    await putSettings({ wordOfDay: { enabled: $('#wod-enabled').checked, corner: $('#wod-corner').value, objects: wodEd.objects, ignoredUsers: $('#wod-ignored-users').value.trim(), ignoredWords: $('#wod-ignored-words').value.trim(), ignoreLatin: $('#wod-ignore-latin').checked, ignoreCyrillic: $('#wod-ignore-cyrillic').checked, announce: $('#wod-announce').checked, announceAfterWords: Number($('#wod-announce-after').value) || 0, announceMinCount: Number($('#wod-announce-min').value) || 0, announceText: $('#wod-announce-text').value.trim() } });
     editorDirtyOff('wod'); // черновик стал сохранением (№16)
     toast('«Слово дня» сохранено ✅');
     loadWordOfDayCurrent();
@@ -3609,6 +3609,8 @@ async function loadWordOfDay() {
   $('#wod-corner').value = wodEd.corner;
   $('#wod-ignored-users').value = n.ignoredUsers;
   $('#wod-ignored-words').value = n.ignoredWords;
+  $('#wod-ignore-latin').checked = st.wordOfDay?.ignoreLatin === true;
+  $('#wod-ignore-cyrillic').checked = st.wordOfDay?.ignoreCyrillic === true;
   $('#wod-announce').checked = st.wordOfDay?.announce === true;
   $('#wod-announce-after').value = st.wordOfDay?.announceAfterWords ?? 10;
   $('#wod-announce-min').value = st.wordOfDay?.announceMinCount ?? 5;

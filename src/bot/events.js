@@ -222,6 +222,8 @@ export class EventProcessor {
     const prevWord = this._wod.word || '';
     for (const w of words) {
       if (ignoredWords.size && ignoredWords.has(w)) continue;
+      if (cfg.ignoreLatin === true && /\p{Script=Latin}/u.test(w)) continue;
+      if (cfg.ignoreCyrillic === true && /\p{Script=Cyrillic}/u.test(w)) continue;
       this._wod.stats[w] = (this._wod.stats[w] || 0) + 1;
       this._wod.streamWords = (Number(this._wod.streamWords) || 0) + 1;
       changed = true;
