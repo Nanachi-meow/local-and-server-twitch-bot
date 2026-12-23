@@ -9,7 +9,8 @@
  *
  * Не вышло вернуть сразу (чаще всего он заблокировал стримера — Twitch тогда не даёт
  * назначить его модером) → модуль запоминает его и пробует снова, когда он пишет
- * в чат (не чаще раза в минуту). Вернули руками — из списка ждущих убирается.
+ * в чат; паузы между попытками растут: 1, 2, 5, 10, 20, потом раз в 30 минут.
+ * Вернули руками — из списка ждущих убирается.
  *
  * Что нужно:
  *   • «Вход как стример» в панели. После включения модуля — ПОВТОРНЫЙ вход: модуль
@@ -82,7 +83,7 @@ export default {
       }, 'unmod');
     },
 
-    // запомненный беглец написал в чат → пробуем вернуть (не чаще раза в минуту на человека)
+    // запомненный беглец написал в чат → пробуем вернуть; паузы между попытками растут 1→2→5→10→20→30 мин
     async 'chat.message'(m, api) {
       if (api.settings?.вернутьПриСообщении === false) return;
       const id = m?.chatter_user_id;
@@ -91,7 +92,7 @@ export default {
       if (!w || !sameId(w.broadcasterId, m?.broadcaster_user_id)) return;
       if (isExcluded(api, w.login)) { const c = { ...wait }; delete c[id]; api.store.set(WAIT_KEY, c); return; }
       const now = Date.now();
-      if (now - (Number(w.lastTry) || 0) < RETRY_MS) return;
+      if (now - (Number(w.lastTry) || 0) < retryDelay(w.tries)) return;
       api.store.set(WAIT_KEY, { ...wait, [id]: { ...w, lastTry: now } });
       await remod(api, { ...w, name: m?.chatter_user_name || w.name }, 'chat');
     },
@@ -99,7 +100,15 @@ export default {
 };
 
 const WAIT_KEY = 'ждут';     // { userId: { login, name, broadcasterId, channel, since, lastTry } }
-const RETRY_MS = 60_000;
+const RETRY_MIN = [1, 2, 5, 10, 20, 30]; // пауза после 1-й, 2-й, … неудачи; дальше — раз в 30 минут
+
+/** Сколько ждать до следующей попытки после tries неудач (мс). */
+export function retryDelay(tries) {
+  const n = Math.max(1, Number(tries) || 1);
+  return RETRY_MIN[Math.min(n, RETRY_MIN.length) - 1] * 60_000;
+}
+
+const minutes = (ms) => `${Math.round(ms / 60_000)} мин`;
 
 function isExcluded(api, login) {
   const skip = String(api.settings?.исключения ?? '').split(',').map((x) => x.trim().toLowerCase().replace(/^@/, '')).filter(Boolean);
@@ -122,13 +131,15 @@ async function remod(api, w, why) {
     }
     const keep = api.settings?.вернутьПриСообщении !== false;
     if (keep && api.store) {
-      wait[w.userId] = { login: w.login, name: w.name, broadcasterId: w.broadcasterId, channel: w.channel, since: wait[w.userId]?.since ?? Date.now(), lastTry: Date.now(), userId: w.userId };
+      const tries = (Number(wait[w.userId]?.tries) || 0) + 1;
+      wait[w.userId] = { login: w.login, name: w.name, broadcasterId: w.broadcasterId, channel: w.channel, since: wait[w.userId]?.since ?? Date.now(), lastTry: Date.now(), tries, userId: w.userId };
       api.store.set(WAIT_KEY, wait);
     }
     if (why === 'unmod') {
       api.log(`🛡 @${w.login} сам снял с себя модерку, вернуть не вышло — ${reason} (Twitch: ${r.error})${keep ? '. Запомнила: попробую снова, когда он напишет в чат' : ''}`, 'warn');
     } else {
-      api.log(`🛡 @${w.login} написал в чат — модерку всё ещё не вернуть: ${reason}. Попробую на следующем сообщении (не чаще раза в минуту)`, 'warn');
+      const next = retryDelay(wait[w.userId]?.tries);
+      api.log(`🛡 @${w.login} написал в чат — модерку всё ещё не вернуть: ${reason}. Следующая попытка — на его сообщении не раньше чем через ${minutes(next)}`, 'warn');
     }
     return;
   }

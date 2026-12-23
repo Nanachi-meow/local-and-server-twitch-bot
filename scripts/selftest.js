@@ -597,6 +597,22 @@ ok('доступ: после отката мод снова может', soModBa
     ok('mod-guard: вернули модерку руками — из списка ждущих убран', !st['ждут']['7']);
     await guard.events.moderate(unmod('7', '7'), apiW({ вернутьПриСообщении: false }));
     ok('mod-guard: галочка выключена — не запоминает', !st['ждут']['7'] && !/Запомнила/.test(logsW.at(-1).m));
+    const { retryDelay } = await import('../modules/mod-guard.js');
+    ok('mod-guard: паузы растут 1→2→5→10→20→30 мин и дальше держатся на 30',
+      [1, 2, 3, 4, 5, 6, 7, 50].map((n) => retryDelay(n) / 60_000).join() === '1,2,5,10,20,30,30,30' && retryDelay(undefined) === 60_000);
+    // вторая неудача → пауза 2 минуты: через 90 сек не пробует, через 2+ — пробует
+    blocked = true;
+    await guard.events.moderate(unmod('7', '7'), apiW());
+    st['ждут']['7'].lastTry = 0;
+    await guard.events['chat.message'](msg('7'), apiW());
+    const nCalls = callsW.length;
+    ok('mod-guard: после 2-й неудачи счётчик попыток = 2 и в логе «через 2 мин»', st['ждут']['7'].tries === 2 && /через 2 мин/.test(logsW.at(-1).m));
+    st['ждут']['7'].lastTry = Date.now() - 90_000;
+    await guard.events['chat.message'](msg('7'), apiW());
+    ok('mod-guard: через 90 сек после 2-й неудачи — ещё ждёт', callsW.length === nCalls);
+    st['ждут']['7'].lastTry = Date.now() - 125_000;
+    await guard.events['chat.message'](msg('7'), apiW());
+    ok('mod-guard: через 2+ мин — пробует снова, следующая пауза 5 мин', callsW.length === nCalls + 1 && st['ждут']['7'].tries === 3 && /через 5 мин/.test(logsW.at(-1).m));
   }
 
   const idxG = fs.readFileSync(new URL('../src/index.js', import.meta.url), 'utf8');
