@@ -560,6 +560,9 @@
         <div class="evcard">
           <label><input type="checkbox" id="aso-enabled" /> автошатауты включены</label>
           <label title="общий чат (shared chat) — когда чаты нескольких каналов объединены. Выкл — человек из списка, пишущий из чата другого канала, шатаут не получает; вкл — получает, как будто написал у тебя"><input type="checkbox" id="aso-shared" /> учитывать общий чат</label>
+          <label title="тебя зарейдили → бот сам кидает шатаут Twitch (карточка + Follow) рейдеру и пишет строку в чат. Работает даже при выключенных автошатаутах. Рейдер из списка со своим текстом — получает свой текст"><input type="checkbox" id="aso-raid" /> 🚀 шатаут рейдеру</label>
+          <label class="aso-raid-opt" title="рейды меньше этого числа зрителей — без шатаута">мин. зрителей в рейде <input type="number" id="aso-raid-min" min="0" max="100000" style="width:90px" /></label>
+          <label class="aso-raid-opt" title="{target} — рейдер, {target_login} — его логин, {viewers} — сколько зрителей привёл, {channel} — твой канал">текст шатаута рейдеру <input type="text" id="aso-raid-text" class="wide" maxlength="400" /></label>
           <label>кулдаун на человека, минут <input type="number" id="aso-cooldown" min="1" max="1440" style="width:90px" /></label>
           <label>текст по умолчанию (если у человека нет своего) — его же пишет команда <code>!so ник</code></label>
           <input type="text" id="aso-default" maxlength="400" />

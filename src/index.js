@@ -1021,6 +1021,9 @@ const app = {
       if (a.enabled !== undefined) cur.enabled = Boolean(a.enabled);
       if (a.cooldownMinutes !== undefined) cur.cooldownMinutes = Math.max(1, Math.min(1440, Number(a.cooldownMinutes) || 240));
       if (a.countSharedChat !== undefined) cur.countSharedChat = Boolean(a.countSharedChat);
+      if (a.onRaid !== undefined) cur.onRaid = a.onRaid === true;
+      if (a.raidMinViewers !== undefined) cur.raidMinViewers = Math.max(0, Math.min(100000, Math.floor(Number(a.raidMinViewers)) || 0));
+      if (a.raidTemplate !== undefined) cur.raidTemplate = String(a.raidTemplate).slice(0, 400);
       if (a.defaultTemplate !== undefined) cur.defaultTemplate = String(a.defaultTemplate).slice(0, 400);
       if (Array.isArray(a.users)) cur.users = normalizeAutoShoutoutUsers(a.users); // потолок снят: анти-дурак кап 500
     }

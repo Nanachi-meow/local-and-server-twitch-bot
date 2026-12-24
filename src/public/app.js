@@ -1950,6 +1950,10 @@ function renderAso() {
   $('#aso-enabled').checked = Boolean(a.enabled);
   $('#aso-cooldown').value = a.cooldownMinutes ?? 240;
   $('#aso-shared').checked = Boolean(a.countSharedChat);
+  $('#aso-raid').checked = a.onRaid === true;
+  $('#aso-raid-min').value = a.raidMinViewers ?? 1;
+  $('#aso-raid-text').value = a.raidTemplate ?? '';
+  $$('.aso-raid-opt').forEach((el) => el.classList.toggle('hidden', a.onRaid !== true));
   $('#aso-default').value = a.defaultTemplate ?? '';
   asoLoad(window.__settings?.shoutoutOverlay);
   const body = $('#aso-body');
@@ -2139,6 +2143,8 @@ async function putSettings(patch) {
   return st; // важно: модалка алерта и другие вызовы кладут это в window.__settings
 }
 
+$('#aso-raid').addEventListener('change', (e) => { $$('.aso-raid-opt').forEach((el) => el.classList.toggle('hidden', !e.target.checked)); });
+
 $('#aso-save').addEventListener('click', async () => {
   try {
     await putSettings({
@@ -2146,6 +2152,9 @@ $('#aso-save').addEventListener('click', async () => {
         enabled: $('#aso-enabled').checked,
         cooldownMinutes: Number($('#aso-cooldown').value) || 240,
         countSharedChat: $('#aso-shared').checked,
+        onRaid: $('#aso-raid').checked,
+        raidMinViewers: Number($('#aso-raid-min').value) || 0,
+        raidTemplate: $('#aso-raid-text').value,
         defaultTemplate: $('#aso-default').value,
       },
     });

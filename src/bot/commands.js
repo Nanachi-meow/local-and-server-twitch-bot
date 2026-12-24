@@ -101,6 +101,8 @@ export function parseVoteArgs(args, limits, defSec = 120) {
 /** Старый дефолт шаблона !so (до объединения с автошатаутами) — для миграции. */
 export const OLD_SO_TEMPLATE = 'Залетайте поддержать {target}: twitch.tv/{target_login} ❤️';
 export const ASO_DEFAULT_TEMPLATE = 'Стример {target} у нас в чате! Поддержим: twitch.tv/{target_login} ❤️';
+export { ASO_RAID_TEMPLATE } from './events.js';
+import { ASO_RAID_TEMPLATE } from './events.js';
 
 /**
  * Текст !so: тот же, что у автошатаута — личный текст человека из списка
@@ -1793,6 +1795,9 @@ export function loadSettings() {
       enabled: true,
       cooldownMinutes: 240,
       countSharedChat: false, // писавшие из чата другого канала (общий чат) — не триггерят
+      onRaid: false, // шатаут рейдеру (новое — выкл по умолчанию)
+      raidMinViewers: 1, // рейды меньше — без шатаута
+      raidTemplate: ASO_RAID_TEMPLATE,
       defaultTemplate: ASO_DEFAULT_TEMPLATE,
       users: [],
       // миграция: !so раньше жил своим шаблоном. Если его меняли, а дефолт

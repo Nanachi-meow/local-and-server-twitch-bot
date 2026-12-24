@@ -1916,6 +1916,28 @@ ok('автошатаут: кулдаун держит', soCalls.length === 1 && 
   ok('автошатаут: новый эфир — шатаут снова', pSo.length === 2);
   fs.rmSync(soFile, { force: true });
 }
+// 🚀 шатаут рейдеру: выкл по умолчанию; вкл — карточка + текст с {viewers}; мин. зрителей; свой текст из списка
+{
+  const rSent = []; const rSo = [];
+  const rHelix = { ...fakeHelixSo, sendMessage: async (b) => { rSent.push(b); return { message_id: 'm' }; }, shoutout: async (q) => { rSo.push(q); return {}; } };
+  const rSettings = { events: {}, autoShoutouts: { enabled: false, cooldownMinutes: 240, defaultTemplate: 'd', users: [{ login: 'pal', text: 'Свой {target} +{viewers}' }] } };
+  const pR = new EventProcessor({ helix: rHelix, auth: fakeAuth, logs, settings: rSettings, state: { counters: {} }, channels: registry });
+  await pR.onRaid({ user: 'Raider', login: 'raider', viewers: 12, toId: '200' });
+  ok('шатаут рейдеру: по умолчанию выключен — ни карточки, ни текста', rSo.length === 0 && rSent.length === 0);
+  rSettings.autoShoutouts.onRaid = true;
+  rSettings.autoShoutouts.raidMinViewers = 5;
+  rSettings.autoShoutouts.raidTemplate = 'Рейд от {target} ({target_login}), {viewers} чел.';
+  await pR.onRaid({ user: 'Raider', login: 'raider2', viewers: 12, toId: '200' });
+  ok('шатаут рейдеру: включён — карточка Twitch и текст с {viewers} (даже при выключенных автошатаутах)',
+    rSo.length === 1 && rSent.length === 1 && /^Рейд от \S+ \(raider2\), 12 чел\.$/.test(rSent[0].text));
+  await pR.onRaid({ user: 'Small', login: 'small', viewers: 3, toId: '200' });
+  ok('шатаут рейдеру: рейд меньше минимума — молчим', rSo.length === 1 && rSent.length === 1);
+  await pR.onRaid({ user: 'Pal', login: 'pal', viewers: 7, toId: '200' });
+  ok('шатаут рейдеру: рейдер из списка со своим текстом — его текст', rSent.length === 2 && /^Свой \S+ \+7$/.test(rSent[1].text));
+  ok('шатаут рейдеру: время шатаута запомнено — сообщение рейдера потом не даст второй', pR._autoSo.has('200:pal'));
+  const { ASO_RAID_TEMPLATE } = await import('../src/bot/commands.js');
+  ok('шатаут рейдеру: дефолтный шаблон с {target} и {viewers}', ASO_RAID_TEMPLATE.includes('{target}') && ASO_RAID_TEMPLATE.includes('{viewers}'));
+}
 // общий чат: друг пишет из чата другого канала — по умолчанию не считается, с галочкой — считается
 {
   const shSent = []; const shSo = [];

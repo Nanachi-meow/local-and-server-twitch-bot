@@ -6,6 +6,9 @@ import { HelixError, sanitizeChatColor } from '../twitch/helix.js';
 import { overlay } from './alerts.js';
 import { loadJson, saveJson, WORDOFDAY_FILE } from '../store.js';
 
+/** Шатаут рейдеру: {target} — рейдер, {viewers} — сколько привёл. */
+export const ASO_RAID_TEMPLATE = 'Спасибо за рейд, {target}! Пришли {viewers} чел. — загляните и к нему: twitch.tv/{target_login} ❤️';
+
 export const EVENT_KINDS = ['follow', 'raid', 'sub', 'resub', 'subgift'];
 
 const TEST_VARS = {
@@ -385,6 +388,26 @@ export class EventProcessor {
       text: `РЕЙД от ${user}${viewers ? ` с ${viewers} зрителями` : ''}!`,
     });
     await this.fire('raid', { user, viewers: viewers ?? 0 }, { broadcasterId: toId });
+    try {
+      await this.maybeRaidShoutout(toId, login, viewers ?? 0);
+    } catch (e) {
+      this.logs.system.push({ level: 'error', message: `Шатаут рейдеру не сработал: ${e.message}` });
+    }
+  }
+
+  /** 📣 Шатаут рейдеру (Автошатауты → «шатаут рейдеру»): карточка Twitch + строка в чат. */
+  async maybeRaidShoutout(toId, login, viewers) {
+    const cfg = this.settings?.autoShoutouts;
+    if (cfg?.onRaid !== true) return;
+    const raider = String(login || '').toLowerCase().replace(/^@/, '');
+    if (!raider || raider === this.auth.tokens?.login) return;
+    if ((Number(viewers) || 0) < Math.max(0, Number(cfg.raidMinViewers ?? 1) || 0)) return;
+    // рейдер есть в списке со своим текстом — его текст; иначе — шаблон для рейдов
+    const listed = (cfg.users ?? []).find((u) => String(u?.login || '').toLowerCase() === raider && !u.off);
+    const ownText = listed && !listed.textOff ? String(listed.text || '').trim() : '';
+    const text = ownText || String(cfg.raidTemplate || '').trim() || ASO_RAID_TEMPLATE;
+    // force: рейд — повод сам по себе (кулдаун автошатаута не мешает, но время шатаута запоминается)
+    await this.autoShoutoutFor(toId, { login: raider, text }, { force: true, vars: { viewers: Number(viewers) || 0 } });
   }
 
   // ---------------- отправка сообщений о событиях ----------------
@@ -532,7 +555,7 @@ export class EventProcessor {
     await this.autoShoutoutFor(bId, entry);
   }
 
-  async autoShoutoutFor(broadcasterId, entry, { force = false } = {}) {
+  async autoShoutoutFor(broadcasterId, entry, { force = false, vars: extraVars = {} } = {}) {
     const cfg = this.settings?.autoShoutouts ?? {};
     const login = String(entry?.login || '').toLowerCase();
     const key = `${broadcasterId}:${login}`;
@@ -582,6 +605,7 @@ export class EventProcessor {
       user: displayName,
       target: displayName,
       target_login: login,
+      ...extraVars, // {viewers} у шатаута рейдеру
     });
     // 3) оверлей-виджет шатаута: аватарка/баннер + текст (раскладка как у плеера музыки)
     overlay.push({
