@@ -1049,6 +1049,39 @@ ok('легаси random: стал variants', hornyCmd.mode === 'variants' && hor
   ok('ленты: сама долистала до низа — снова прилипает', ctx.atBottom(el) === true);
 }
 
+// ---------- 🔗 общий чат: своя команда «срабатывает из общего чата» + галочки у источников в панели ----------
+{
+  engine.upsert({ name: 'общаякоманда', mode: 'text', response: 'ок из общего', level: 'everyone' });
+  const n0 = sent.length;
+  await engine.handleChatMessage({ userId: '601', login: 'guest', displayName: 'Guest', badges: [], text: '!общаякоманда', fromShared: true });
+  ok('общий чат: по умолчанию своя команда срабатывает и у зрителя из чужого чата (как раньше)', sent.length === n0 + 1);
+  const off = engine.upsert({ name: 'общаякоманда', mode: 'text', response: 'ок из общего', fromShared: false });
+  await engine.handleChatMessage({ userId: '601', login: 'guest', displayName: 'Guest', badges: [], text: '!общаякоманда', fromShared: true });
+  await engine.handleChatMessage({ userId: '602', login: 'local', displayName: 'Local', badges: [], text: '!общаякоманда' });
+  ok('общий чат: выключено — чужой чат молчит, свой работает', off.fromShared === false && sent.length === n0 + 2 && sent[n0 + 1] === 'ок из общего');
+  const kept = engine.upsert({ name: 'общаякоманда', mode: 'text', response: 'ок из общего' });
+  ok('общий чат: сохранение без поля (чат !editcmd) не сбрасывает запрет', kept.fromShared === false);
+  const back = engine.upsert({ name: 'общаякоманда', mode: 'text', response: 'ок из общего', fromShared: true });
+  ok('общий чат: fromShared:true снимает запрет, поля в данных нет', !Object.hasOwn(back, 'fromShared'));
+  ok('общий чат: старые команды без поля fromShared — ключа нет', !Object.hasOwn(engine.normalizeCommand({ name: 'x', response: 'y' }), 'fromShared'));
+  engine.remove('общаякоманда');
+
+  const evSrc = fs.readFileSync(new URL('../src/bot/events.js', import.meta.url), 'utf8');
+  ok('общий чат: events.js передаёт fromShared по source_broadcaster_user_id ≠ канал', /fromShared: Boolean\(m\?\.source_broadcaster_user_id && String\(m\.source_broadcaster_user_id\) !== String\(bId\)\)/.test(evSrc));
+
+  const appF = fs.readFileSync(new URL('../src/public/app.js', import.meta.url), 'utf8');
+  const htmlF = fs.readFileSync(new URL('../src/public/index.html', import.meta.url), 'utf8');
+  const keys = [...htmlF.matchAll(/data-sc-key="([^"]+)"/g)].map((m) => m[1]).sort();
+  ok('общий чат: в панели у источников — галочки «только в моём чате» (панель, цитаты, автозакреп, донаты, автошатауты, агент, генератор, TTS, награды, рулетка, слово дня)',
+    JSON.stringify(keys) === JSON.stringify(['agent', 'autopin', 'autoso', 'donations', 'modwriter', 'orders', 'panel', 'quotes', 'tts', 'wheel', 'wod']));
+  ok('общий чат: галочки и в карточках событий, встроенных командах, модулях, редакторах команды и таймера',
+    appF.includes('scInlineHTML(`event:${kind}`)') && appF.includes('data-sc-key="cmd:${esc(String(b.name)') && appF.includes('scInlineHTML(`mod:${m.name}`)')
+    && appF.includes("extraCls: 'ce-sc'") && appF.includes("extraCls: 'tm-sc'") && appF.includes('ce-fromshared'));
+  ok('общий чат: галочки «по умолчанию выкл» (во все чаты) и сохраняются через sharedChat.sourceOnly',
+    /function scIsOn\(key\) \{\n\s+return window\.__settings\?\.sharedChat\?\.sourceOnly\?\.\[key\] === true;/.test(appF)
+    && appF.includes('await putSettings({ sharedChat: { sourceOnly: { [key]: on } } });'));
+}
+
 // ---------- 🔨 наказание из своей команды: мут / бан / рулетка ----------
 {
   const { normalizePunish, rollPunish, fmtPunish, PUNISH_MAX_SEC } = await import('../src/bot/commands.js');

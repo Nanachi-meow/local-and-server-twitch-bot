@@ -415,6 +415,8 @@ export class CommandEngine {
       ...(typeof cmd?.prefix === 'string' && !prefixError(cmd.prefix) ? { prefix: cmd.prefix } : {}),
       // ответ реплаем на сообщение зрителя: только если включён (нет поля = выкл, старые команды как были)
       ...(cmd?.reply === true ? { reply: true } : {}),
+      // 🔗 общий чат: false — команду не вызывают зрители чужих каналов сессии (нет поля = вызывают, как раньше)
+      ...(cmd?.fromShared === false ? { fromShared: false } : {}),
       // 🔨 наказание вызвавшему: только если задано (нет поля = обычная команда)
       ...(normalizePunish(cmd?.punish) ? { punish: normalizePunish(cmd.punish) } : {}),
     };
@@ -463,6 +465,8 @@ export class CommandEngine {
     if (resetPrefix) delete next.prefix;
     // reply: явное false/null в запросе выключает; поля нет — остаётся прежнее
     if (Object.prototype.hasOwnProperty.call(cmd ?? {}, 'reply') && cmd.reply !== true) delete next.reply;
+    // fromShared: явное true/null в запросе возвращает «вызывают из общего чата»; поля нет — остаётся прежнее
+    if (Object.prototype.hasOwnProperty.call(cmd ?? {}, 'fromShared') && cmd.fromShared !== false) delete next.fromShared;
     // punish: явное «нет» (null/пусто) в запросе снимает наказание; поля нет — остаётся прежнее
     if (Object.prototype.hasOwnProperty.call(cmd ?? {}, 'punish') && !normalizePunish(cmd.punish)) delete next.punish;
     // уникальность триггера: две кастомные не могут вызываться одним и тем же словом
@@ -580,7 +584,7 @@ export class CommandEngine {
   // ---------------- обработка сообщений чата ----------------
 
   /** Обработка сообщения чата. */
-  async handleChatMessage({ broadcasterId, userId, login, displayName, text, badges, messageId = null, replyTo = null } = {}) {
+  async handleChatMessage({ broadcasterId, userId, login, displayName, text, badges, messageId = null, replyTo = null, fromShared = false } = {}) {
     this.state.counters.messagesSeen = (this.state.counters.messagesSeen || 0) + 1;
     // сообщение нормализуется: края обрезаны, серии пробелов → один пробел (регистр — у аргументов).
     // Ответ (reply) на чужое сообщение: Twitch приклеивает в начало «@автор » — срезаем, иначе
@@ -596,6 +600,8 @@ export class CommandEngine {
     const custom = hit?.cmd ?? null;
     const startsPx = !custom && (pxN === '' || msg.slice(0, pxN.length).toLowerCase() === pxN);
     if (!custom && !startsPx) return false;
+    // 🔗 своя команда с выключенным «срабатывает из общего чата»: зрители чужих каналов сессии её не вызывают
+    if (custom && fromShared && custom.fromShared === false) return false;
     if (login === this.auth.tokens?.login) return false; // свои сообщения не обрабатываем
     const bId = broadcasterId ?? this.ctx.broadcasterId;
     const channelLogin = this.channels?.loginOf(bId) ?? this.ctx.channel;

@@ -863,8 +863,9 @@ async function loadCommands() {
       <td class="cellname"><code>${esc(b.trigger ?? b.name)}</code></td>
       <td class="cellresp"><span title="${esc(b.label)}">${esc(b.desc || b.label)}</span></td>
       <td class="celllevel">${accessBtnHTML('builtin', b.name, b.level, b.allow)}</td>
+      <td class="cellsc" title="${esc(SC_INLINE_TITLE)}"><input type="checkbox" class="sc-inl" data-sc-key="cmd:${esc(String(b.name).replace(/^!/, ''))}" ${scIsOn(`cmd:${String(b.name).replace(/^!/, '')}`) ? 'checked' : ''} /></td>
       <td class="cellon"><input class="b-enabled" type="checkbox" ${b.enabled ? 'checked' : ''} /></td>
-    </tr>`).join('') || '<tr><td colspan="4" class="hint">Встроенных команд нет 🤷</td></tr>';
+    </tr>`).join('') || '<tr><td colspan="5" class="hint">Встроенных команд нет 🤷</td></tr>';
 
   // открыт редактор команды, которую удалили (в чате !delcmd) — закрываем; черновик правок не трогаем
   if (ceState && ceState.originalName && !custom.some((c) => c.name === ceState.originalName)) ceClose(true);
@@ -1058,6 +1059,7 @@ function ceOpen(name) {
   const c = __cmdCache.find((x) => x.name === name);
   if (!c) return;
   const draft = JSON.parse(JSON.stringify({ ...ceBlankDraft(cmdMode(c)), ...c, mode: cmdMode(c) }));
+  draft.__sc = scIsOn(`cmd:${c.name}`); // 🔗 «только в моём чате» — живёт в settings.sharedChat, не в команде
   ceState = { draft, originalName: name, step: 'edit', dirty: false, sampleRoll: null };
   editorDirtyOff('ce');
   ceRender();
@@ -1184,6 +1186,8 @@ function ceRender() {
       <label class="hint">кулдаун, сек <input class="ce-cooldown" type="number" min="0" max="3600" value="${esc(d.cooldown ?? 0)}" /></label>
       <label class="hint">доступ ${accessBtnHTML('custom', d.name, d.level, d.allow)}</label>
       <label class="hint"><span><input class="ce-asreply" type="checkbox" ${d.reply ? 'checked' : ''} /> ↩ ответом на сообщение</span></label>
+      <label class="hint" title="общий чат (Shared Chat): вкл — команду могут вызвать и зрители из чатов других каналов сессии; выкл — только зрители твоего чата"><span><input class="ce-fromshared" type="checkbox" ${d.fromShared !== false ? 'checked' : ''} /> 🔗 срабатывает из общего чата</span></label>
+      ${scInlineHTML('', { instant: false, extraCls: 'ce-sc', checked: Boolean(d.__sc) })}
       <label class="hint"><span><input class="ce-enabled" type="checkbox" ${d.enabled !== false ? 'checked' : ''} /> включена</span></label>
     </div>
     ${cePunishHTML(d.punish)}
@@ -1229,6 +1233,8 @@ function ceCollect() {
   d.cooldown = Number(q('.ce-cooldown')?.value || 0);
   d.enabled = Boolean(q('.ce-enabled')?.checked);
   d.reply = Boolean(q('.ce-asreply')?.checked);
+  if (q('.ce-fromshared')) d.fromShared = q('.ce-fromshared').checked;
+  if (q('.ce-sc')) d.__sc = q('.ce-sc').checked;
   const pk = q('.ce-pun-kind')?.value;
   if (pk !== undefined) {
     d.punish = pk ? {
@@ -1455,6 +1461,8 @@ async function ceSave() {
     prefix: d.prefix === undefined ? null : d.prefix,
     reply: Boolean(d.reply), // явное false — выключить
     punish: d.punish || null, // null — снять наказание
+    fromShared: d.fromShared !== false, // true — снять запрет «из общего чата»
+    __sc: undefined,
 
     variants: (d.variants || []).map((x) => String(x).trim()).filter(Boolean),
     ranges: (d.ranges || []).map((r) => ({ ...r, text: String(r.text || '').trim() })).filter((r) => r.text),
@@ -1466,6 +1474,14 @@ async function ceSave() {
       try {
         await api(`/api/commands?name=${encodeURIComponent(oldName)}`, { method: 'DELETE' });
       } catch (err) { toast(`Новая сохранена, но старую «${oldName}» убрать не вышло: ${err.message}`, true); }
+    }
+    // 🔗 «только в моём чате»: ключ cmd:<имя>; переименовали — старый ключ снимаем
+    const scName = command?.name ?? body.name;
+    const scPatch = {};
+    if (Boolean(d.__sc) !== scIsOn(`cmd:${scName}`)) scPatch[`cmd:${scName}`] = Boolean(d.__sc);
+    if (oldName && oldName !== scName && scIsOn(`cmd:${oldName}`)) scPatch[`cmd:${oldName}`] = false;
+    if (Object.keys(scPatch).length) {
+      try { await putSettings({ sharedChat: { sourceOnly: scPatch } }); } catch (err) { toast(`Общий чат: ${err.message}`, true); }
     }
     ceState.dirty = false;
     editorDirtyOff('ce');
@@ -1543,6 +1559,7 @@ async function loadSettings() {
     div.dataset.kind = kind;
     div.innerHTML = `
       <h3>${KIND_RU[kind] ?? kind}</h3>
+      ${scInlineHTML(`event:${kind}`)}
       <input type="text" class="f-template" value="${esc(cfg.template)}" maxlength="400" />
       <label>режим
         <select class="f-mode">
@@ -1573,6 +1590,7 @@ async function loadSettings() {
   renderObs();
   renderRedemptions();
   refreshOverlayWidgets(); // карточка «🎛 Виджеты на оверлее» — из первых настроек после загрузки панели
+  scSyncInline();
 }
 
 // однострочный статус алерта на кнопке карточки: клик = открыть модалку
@@ -2072,6 +2090,40 @@ const SETTINGS_SECTION_RENDERERS = {
   redemptions: () => renderRedemptions(),
 };
 
+// ═══════ 🔗 Общий чат: галочка «только в моём чате» прямо у источника ═══════
+// Ключи — те же, что в Настройки → «🔗 Общий чат» (settings.sharedChat.sourceOnly).
+// По умолчанию всё выключено: бот пишет во все чаты общего чата.
+const SC_INLINE_TITLE = 'общий чат (Shared Chat): вкл — это сообщение бота видно только в твоём чате; выкл — во всех чатах общего чата. Цветные анонсы Twitch так ограничить не даёт';
+function scIsOn(key) {
+  return window.__settings?.sharedChat?.sourceOnly?.[key] === true;
+}
+/** instant — сохраняется сразу по клику (data-sc-key); иначе — часть черновика редактора (класс extraCls). */
+function scInlineHTML(key, { instant = true, extraCls = '', checked } = {}) {
+  const on = checked ?? scIsOn(key);
+  return `<label class="hint sc-inl-wrap" title="${esc(SC_INLINE_TITLE)}"><span><input type="checkbox" class="sc-inl${extraCls ? ` ${extraCls}` : ''}"${instant ? ` data-sc-key="${esc(key)}"` : ''} ${on ? 'checked' : ''} /> 🔗 только в моём чате</span></label>`;
+}
+function scSyncInline() {
+  $$('.sc-inl[data-sc-key]').forEach((cb) => { if (!cb.disabled) cb.checked = scIsOn(cb.dataset.scKey); });
+}
+document.addEventListener('change', async (e) => {
+  const cb = e.target?.closest?.('.sc-inl[data-sc-key]');
+  if (!cb) return;
+  const key = cb.dataset.scKey;
+  const on = cb.checked;
+  cb.disabled = true;
+  try {
+    await putSettings({ sharedChat: { sourceOnly: { [key]: on } } });
+    if (typeof scState !== 'undefined') scMarkState(key, on);
+    toast(on ? '🔗 Только в твоём чате' : '🔗 Во всех чатах общего чата');
+  } catch (err) {
+    cb.checked = !on;
+    toast(`Общий чат: ${err.message}`, true);
+  } finally {
+    cb.disabled = false;
+    scSyncInline();
+  }
+});
+
 async function putSettings(patch) {
   const st = await api('/api/settings', { method: 'PUT', body: JSON.stringify(patch) });
   // сервер мог молча не принять часть значений (занятое имя и т.п.) — говорим об этом,
@@ -2083,6 +2135,7 @@ async function putSettings(patch) {
   window.__settings = st;
   for (const key of Object.keys(patch ?? {})) SETTINGS_SECTION_RENDERERS[key]?.();
   refreshOverlayWidgets(); // галки «🎛 Виджеты на оверлее» и родные чек-боксы — из свежего среза
+  scSyncInline(); // 🔗 галочки «только в моём чате» у источников
   return st; // важно: модалка алерта и другие вызовы кладут это в window.__settings
 }
 
@@ -2269,7 +2322,7 @@ function tmOpen(id) {
   } else {
     const x = currentTimers().find((t) => t.id === id);
     if (!x) return;
-    tmState = { id, dirty: false, draft: { ...x, order: x.order || 'chain', steps: timerStepsOf(x) } };
+    tmState = { id, dirty: false, draft: { ...x, order: x.order || 'chain', steps: timerStepsOf(x), __sc: scIsOn(`timer:${id}`) } };
   }
   tmRender();
   tmRenderList();
@@ -2321,6 +2374,7 @@ function tmRender() {
     <div class="tm-row">
       <label class="hint">название (для себя) <input class="tm-name" value="${esc(d.name || '')}" maxlength="40" placeholder="например: соцсети" /></label>
       <label class="hint"><span><input class="tm-enabled" type="checkbox" ${d.enabled !== false ? 'checked' : ''} /> включён</span></label>
+      ${scInlineHTML('', { instant: false, extraCls: 'tm-sc', checked: Boolean(d.__sc) })}
     </div>
     <div class="tm-row">
       <label class="hint">когда <select class="tm-mode">${TIMER_MODES.map(([v, l]) => `<option value="${v}"${(d.mode || 'time') === v ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
@@ -2351,6 +2405,8 @@ function tmSync() {
   const d = tmState.draft;
   d.name = box.querySelector('.tm-name').value;
   d.enabled = box.querySelector('.tm-enabled').checked;
+  const sc = box.querySelector('.tm-sc');
+  if (sc) d.__sc = sc.checked;
   d.mode = box.querySelector('.tm-mode').value;
   d.intervalMinutes = Number(box.querySelector('.tm-interval').value) || 15;
   d.minMessages = Number(box.querySelector('.tm-minmsg').value) || 5;
@@ -2443,6 +2499,8 @@ $('#tm-editor').addEventListener('click', async (e) => {
       if (!steps.length) { toast('Нужен текст хотя бы одного сообщения', true); return; }
       const items = currentTimers();
       const next = { ...d, steps, text: steps[0].text, style: steps[0].style, color: steps[0].color };
+      const wantSc = Boolean(d.__sc);
+      delete next.__sc; // 🔗 живёт в settings.sharedChat, не в таймере
       if (tmState.id) {
         const idx = items.findIndex((x) => x.id === tmState.id);
         if (idx < 0) { toast('Таймер уже удалён', true); return; }
@@ -2453,14 +2511,16 @@ $('#tm-editor').addEventListener('click', async (e) => {
         items.push(next);
       }
       await putSettings({ timers: { items } });
+      if (wantSc !== scIsOn(`timer:${next.id}`)) await putSettings({ sharedChat: { sourceOnly: { [`timer:${next.id}`]: wantSc } } });
       const saved = (window.__settings?.timers?.items ?? []).find((x) => x.id === next.id);
-      tmState = { id: next.id, dirty: false, draft: { ...(saved ?? next), order: (saved ?? next).order || 'chain', steps: timerStepsOf(saved ?? next) } };
+      tmState = { id: next.id, dirty: false, draft: { ...(saved ?? next), order: (saved ?? next).order || 'chain', steps: timerStepsOf(saved ?? next), __sc: scIsOn(`timer:${next.id}`) } };
       tmRender();
       tmRenderList();
       toast('Таймер сохранён ✅');
     } else if (e.target.closest('.tm-del')) {
       if (!confirm('Удалить этот таймер?')) return;
       await putSettings({ timers: { items: currentTimers().filter((x) => x.id !== tmState.id) } });
+      if (scIsOn(`timer:${tmState.id}`)) await putSettings({ sharedChat: { sourceOnly: { [`timer:${tmState.id}`]: false } } }).catch(() => {});
       tmState = null;
       tmClose();
       toast('Таймер удалён 🗑');
@@ -7177,6 +7237,7 @@ async function loadModules() {
           const href = `/m/${encodeURIComponent(m.name)}${pg ? `/${encodeURIComponent(pg)}` : ''}`;
           return m.enabled ? `<a href="${esc(href)}" target="_blank" rel="noopener"><code>${esc(href)}</code></a>` : `<code>${esc(href)}</code>`;
         }).join(' ')}${m.enabled ? '' : ' (включи модуль, чтобы открылись)'}</label>` : ''}
+        ${scInlineHTML(`mod:${m.name}`)}
         <label class="hint">настройки (хранятся в data/modules.json)</label>
         <div class="rp-row">${settingsRows}</div>
         <div class="rp-row">
@@ -10663,6 +10724,11 @@ function renderSharedChat() {
     return `<div class="evcard" style="margin-top:10px"><h3>${esc(g.title)}</h3>${items.map((it) => `
       <label title="${esc(it.key)}"><input type="checkbox" class="sc-cb" data-key="${esc(it.key)}" ${scState.sourceOnly[it.key] ? 'checked' : ''} /> ${esc(evLabel(it))}</label>`).join('')}</div>`;
   }).join('') || '<p class="hint">ничего не нашлось</p>';
+}
+function scMarkState(key, on) {
+  if (on) scState.sourceOnly[key] = true;
+  else delete scState.sourceOnly[key];
+  if ($('#sc-list .sc-cb')) renderSharedChat();
 }
 const scMark = (key, on) => {
   if (on) scState.sourceOnly[key] = true;

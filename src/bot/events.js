@@ -168,6 +168,8 @@ export class EventProcessor {
         displayName: m?.chatter_user_name,
         text: m?.message?.text ?? '',
         badges: m?.badges ?? [],
+        // 🔗 общий чат: сообщение пришло из чата другого канала сессии (у своей команды можно запретить)
+        fromShared: Boolean(m?.source_broadcaster_user_id && String(m.source_broadcaster_user_id) !== String(bId)),
         messageId: m?.message_id ?? null, // для ответа реплаем (опция команды «↩ ответом на сообщение»)
         // команда, отправленная ответом на чужое сообщение: автор того сообщения = цель
         replyTo: m?.reply?.parent_user_login ? {

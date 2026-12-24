@@ -64,7 +64,7 @@
 
       <div class="grid2 grid2-dash">
         <div class="card">
-          <h2>⚡ Быстрые действия</h2>
+          <h2>⚡ Быстрые действия <label class="hint sc-inl-wrap" title="общий чат (Shared Chat): вкл — это сообщение бота видно только в твоём чате; выкл — во всех чатах общего чата. Цветные анонсы Twitch так ограничить не даёт"><span><input type="checkbox" class="sc-inl" data-sc-key="panel" /> 🔗 только в моём чате</span></label></h2>
           <div class="qa">
             <span class="lbl">в канал:</span>
             <select id="qa-channel" style="min-width:170px"></select>
@@ -196,13 +196,13 @@
           <p class="hint">Работают из коробки. Сними галочку — команда замолчит и перестанет отвечать в чате (имя остаётся за ней зарезервированным, чтобы не путаться с кастомными). Включить обратно — той же галочкой. «Доступ» — набором ролей: ткни кнопку и выбери, кому можно (владелец канала может всегда).</p>
           <table class="cmds" id="builtins-table">
             <thead>
-              <tr><th>Команда</th><th>Описание</th><th>Доступ</th><th>Вкл</th></tr>
+              <tr><th>Команда</th><th>Описание</th><th>Доступ</th><th title="только в моём чате (общий чат)">🔗</th><th>Вкл</th></tr>
             </thead>
             <tbody id="builtins-body"></tbody>
           </table>
         </div>
         <div class="card">
-          <h2>📖 Цитаты</h2>
+          <h2>📖 Цитаты <label class="hint sc-inl-wrap" title="общий чат (Shared Chat): вкл — это сообщение бота видно только в твоём чате; выкл — во всех чатах общего чата. Цветные анонсы Twitch так ограничить не даёт"><span><input type="checkbox" class="sc-inl" data-sc-key="quotes" /> 🔗 только в моём чате</span></label></h2>
           <p class="hint">Лучшие высказывания чата — те же, что живут в <code>data/quotes.json</code> и выпадают по <code>!цитата</code>. Добавленные отсюда помечаются автором «Панель»; номера не переиспользуются после удаления. В чате: <code>!цитата добавить [@автор] текст</code> или ответом на сообщение <code>!цитата добавить</code> (мод+), <code>!цитата удалить N</code> (мод+).</p>
           <table class="cmds">
             <thead><tr><th style="width:60px">№</th><th>Цитата</th><th style="width:130px" title="кто сказал (под ним мелко — кто добавил)">Автор</th><th></th></tr></thead>
@@ -269,7 +269,7 @@
         <div id="media-files" class="chips"></div>
       </div>
       <div class="card">
-        <h2>📌 Автозакреп на старте стрима</h2>
+        <h2>📌 Автозакреп на старте стрима <label class="hint sc-inl-wrap" title="общий чат (Shared Chat): вкл — это сообщение бота видно только в твоём чате; выкл — во всех чатах общего чата. Цветные анонсы Twitch так ограничить не даёт"><span><input type="checkbox" class="sc-inl" data-sc-key="autopin" /> 🔗 только в моём чате</span></label></h2>
         <p class="hint">Стрим стартанул → бот сам отправит сообщение и закрепит его в чате. Режим «до конца стрима» — Twitch снимет закреп сам, когда стрим закончится. Если бот перезапустили во время стрима, закреп обновится только там, где его нет (чужой закреп не трогаем). Работает в каждом канале, где бот модератор.</p>
         <div class="evcard">
           <label><input type="checkbox" id="ap-enabled" /> автозакреп включен</label>
@@ -291,7 +291,7 @@
 
       <div id="sub-events-donate" class="hidden">
         <div class="card da-card">
-          <h2>💰 Донаты: перехват и алерты</h2>
+          <h2>💰 Донаты: перехват и алерты <label class="hint sc-inl-wrap" title="общий чат (Shared Chat): вкл — это сообщение бота видно только в твоём чате; выкл — во всех чатах общего чата. Цветные анонсы Twitch так ограничить не даёт"><span><input type="checkbox" class="sc-inl" data-sc-key="donations" /> 🔗 только в моём чате</span></label></h2>
           <p class="hint">Донат прилетает из любого источника (webhook, опрос 15 сек, вручную) → бот выбирает алерт по сумме и показывает его на оверлее, алерты играют по очереди. Правила сумм: <b>ровно</b> и <b>от–до</b> — точные, бьют приоритетом над <b>от</b>/<b>до</b>/<b>любая</b>; среди равноприоритетных подходящих — <b>случайный</b> выбор по весу (<b>редко</b>/<b>средне</b>/<b>часто</b>, по умолчанию у всех «средне» — шансы равные). Вариант с условием <b>«случайно»</b> подходит под любую сумму и соревнуется с подошедшими по сумме своей частотой. Нет подходящего включённого алерта — тихо, таймер донатона работает как раньше. Дублирование в чат — галкой в редакторе алерта (вкладка «Дополнительно»).</p>
           <div class="addrow">
             <input id="da-embed-url" class="wide" readonly />
@@ -555,7 +555,7 @@
     <!-- ============ АВТОШАТАУТЫ ============ -->
     <section id="tab-autoso" class="tabpane">
       <div class="card">
-        <h2>📣 Автошатауты</h2>
+        <h2>📣 Автошатауты <label class="hint sc-inl-wrap" title="общий чат (Shared Chat): вкл — это сообщение бота видно только в твоём чате; выкл — во всех чатах общего чата. Цветные анонсы Twitch так ограничить не даёт"><span><input type="checkbox" class="sc-inl" data-sc-key="autoso" /> 🔗 только в моём чате</span></label></h2>
         <p class="hint">Кто-то из списка пишет <u>любое</u> сообщение в канале → бот сам кидает настоящий шатаут Twitch (карточка + кнопка Follow) и пишет строку с текстом. Лимиты Twitch: карточка — раз в 2 минуты на канал, одному человеку — раз в час; поэтому у автошатаутов свой кулдаун (по умолчанию 4 часа). Переменные: <code>{target}</code>, <code>{target_login}</code>, <code>{channel}</code>.</p>
         <div class="evcard">
           <label><input type="checkbox" id="aso-enabled" /> автошатауты включены</label>
@@ -826,6 +826,7 @@
       <details class="guide-box">
         <summary><b>🎰 Рулетка</b></summary>
         <div class="guide-body">
+          <p><label class="hint sc-inl-wrap" title="общий чат (Shared Chat): вкл — это сообщение бота видно только в твоём чате; выкл — во всех чатах общего чата. Цветные анонсы Twitch так ограничить не даёт"><span><input type="checkbox" class="sc-inl" data-sc-key="wheel" /> 🔗 только в моём чате</span></label></p>
           <p class="hint">Зритель тратит награду → бот запускает рулетку на оверлее (canvas-колесо с торможением, стрелка, тик-звук, победитель). Кулдаун общий на юзера.</p>
           <div class="evcard">
             <label><input type="checkbox" id="wh-enabled" /> включено</label>
@@ -1081,6 +1082,7 @@
             <label title="в начале стрима слово дня скачет на каждом сообщении — объявления начинаются только после этого количества слов за стрим (счётчик обнуляется на старте эфира)">после первых слов за стрим <input type="number" id="wod-announce-after" min="0" max="10000" style="width:90px" /></label>
             <label title="объявлять слово только когда его само написали столько раз (не дотянуло — бот подождёт и объявит, когда наберёт). 0 — без минимума">слово написали ≥ <input type="number" id="wod-announce-min" min="0" max="10000" style="width:90px" /> раз</label>
             <label title="{word} — слово, {count} — сколько раз его написали, {channel} — канал">текст в чат <input type="text" id="wod-announce-text" class="wide" maxlength="400" placeholder="Новое слово дня: {word} 🏆" /></label>
+            <label class="hint sc-inl-wrap" title="общий чат (Shared Chat): вкл — это сообщение бота видно только в твоём чате; выкл — во всех чатах общего чата. Цветные анонсы Twitch так ограничить не даёт"><span><input type="checkbox" class="sc-inl" data-sc-key="wod" /> 🔗 только в моём чате</span></label>
           </div>
           <div id="wod-stage"></div>
           <div class="evcard" style="margin-top:10px">
@@ -1114,7 +1116,7 @@
     <!-- ============ 🤖 АГЕНТ ============ -->
     <section id="tab-agent" class="tabpane">
       <div class="card">
-        <h2>🤖 Настройки агента</h2>
+        <h2>🤖 Настройки агента <label class="hint sc-inl-wrap" title="общий чат (Shared Chat): вкл — это сообщение бота видно только в твоём чате; выкл — во всех чатах общего чата. Цветные анонсы Twitch так ограничить не даёт"><span><input type="checkbox" class="sc-inl" data-sc-key="agent" /> 🔗 только в моём чате</span></label></h2>
         <p class="hint">ИИ-ассистент в чате: откликается на триггер-слово в начале сообщения и может вызывать инструменты бота — категория, название, OBS-сцены, музыка, донат-таймер и др. <b>Из коробки агент молчит</b> — включи тумблер после вставки ключа провайдера.</p>
         <div class="evcard">
           <label><input type="checkbox" id="agent-enabled" /> включён <span class="hint">— из коробки выключен: агент молчит, пока ты не включишь его после вставки ключа</span></label>
@@ -1184,7 +1186,7 @@
       </div>
 
       <div class="card">
-        <h2>🧬 Генератор модулей</h2>
+        <h2>🧬 Генератор модулей <label class="hint sc-inl-wrap" title="общий чат (Shared Chat): вкл — это сообщение бота видно только в твоём чате; выкл — во всех чатах общего чата. Цветные анонсы Twitch так ограничить не даёт"><span><input type="checkbox" class="sc-inl" data-sc-key="modwriter" /> 🔗 только в моём чате</span></label></h2>
         <p class="hint">Хозяйка пишет в чате «<b>модуль</b>, сделай команду !погладить кота с рандомным ответом» → ИИ пишет код модуля → бот проверяет его (размер, синтаксис, пробная загрузка <b>без прав</b>: Node permission model — ни файлов, ни сети, ни процессов) → «<b>модуль да</b>» кладёт модуль <b>на рассмотрение</b> (ниже, карточка «Модули на рассмотрении») → ты читаешь ПОЛНЫЙ код и жмёшь «Установить» — только тогда файл попадает в modules\ <b>выключенным</b>. ⚠️ Установленный модуль — обычный модуль бота: при загрузке его код работает с полными правами, даже выключенный. Ставь только то, что прочитала. Круг генератора держи узким — из коробки только стример. Откат установки — кнопка «↩» в журнале.</p>
         <p class="hint" id="mw-status-line"></p>
         <div class="evcard">
@@ -1595,7 +1597,7 @@
 
       <div id="sub-settings-tts" class="hidden">
         <div class="card">
-          <h2>🗣 Озвучка чата голосами Silero (через Telegram)</h2>
+          <h2>🗣 Озвучка чата голосами Silero (через Telegram) <label class="hint sc-inl-wrap" title="общий чат (Shared Chat): вкл — это сообщение бота видно только в твоём чате; выкл — во всех чатах общего чата. Цветные анонсы Twitch так ограничить не даёт"><span><input type="checkbox" class="sc-inl" data-sc-key="tts" /> 🔗 только в моём чате</span></label></h2>
           <div class="tts-risk">
             <b>⚠️ Прочитай перед включением.</b>
             <ul>
@@ -1806,7 +1808,7 @@
         <p class="hint">Это внутренние баллы проекта (за активность/награды в системе бота), не Twitch Channel Points — их баланс публичному API недоступен.</p>
       </div>
       <div class="card">
-        <h2>👑 Награды канала (Channel Points)</h2>
+        <h2>👑 Награды канала (Channel Points) <label class="hint sc-inl-wrap" title="общий чат (Shared Chat): вкл — это сообщение бота видно только в твоём чате; выкл — во всех чатах общего чата. Цветные анонсы Twitch так ограничить не даёт"><span><input type="checkbox" class="sc-inl" data-sc-key="orders" /> 🔗 только в моём чате</span></label></h2>
         <div id="broadcaster-info" class="hint"></div>
         <div class="authbtns">
           <a class="act" id="broadcaster-login" href="/auth/broadcaster">Войти как стример</a>

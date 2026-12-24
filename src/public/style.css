@@ -1149,3 +1149,8 @@ p.hint.hint-pop code { font-size: 12px; }
   background: var(--accent); color: #fff; font: 600 11px/18px system-ui, sans-serif; text-align: center;
 }
 .log-jump-n.hidden { display: none; }
+
+/* 🔗 общий чат: галочка «только в моём чате» у источника (в заголовках карточек — мелко, не жирно) */
+h2 .sc-inl-wrap, h3 + .sc-inl-wrap { font-size: 12px; font-weight: 400; }
+h2 .sc-inl-wrap { margin-left: 10px; display: inline-flex; vertical-align: middle; }
+td.cellsc { text-align: center; }
