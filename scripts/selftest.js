@@ -6138,7 +6138,7 @@ ok('obs: ошибка переключения подсказывает дост
       /<details class="guide-box" id="ov-common-box">/.test(idxOvSrc)
       && idxOvSrc.includes('🗂 Общий оверлей')
       && idxOvSrc.indexOf('id="ov-common-box"') > idxOvSrc.indexOf('Оверлей алертов для OBS')
-      && idxOvSrc.indexOf('id="ov-common-box"') < idxOvSrc.indexOf('🎰 Рулетка за баллы канала')
+      && idxOvSrc.indexOf('id="ov-common-box"') < idxOvSrc.indexOf('<b>🎰 Рулетка</b>')
       && idxOvSrc.indexOf('🎛 Виджеты на оверлее') > idxOvSrc.indexOf('guide-body')
       && idxOvSrc.includes('id="ov-canvas-select"') && idxOvSrc.includes('1920×1080') && idxOvSrc.includes('1280×720')
       && idxOvSrc.includes('2560×1440') && idxOvSrc.includes('id="ov-canvas-custom-w"')
