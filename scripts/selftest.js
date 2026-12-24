@@ -1049,6 +1049,13 @@ ok('легаси random: стал variants', hornyCmd.mode === 'variants' && hor
   ok('ленты: сама долистала до низа — снова прилипает', ctx.atBottom(el) === true);
 }
 
+// цитаты в панели: под текстом дата и время, а не только время
+{
+  const appQ = fs.readFileSync(new URL('../src/public/app.js', import.meta.url), 'utf8');
+  ok('цитаты: в панели под цитатой дата + время (fmtDateTime)', appQ.includes('<div class="hint">${fmtDateTime(q.at)}</div>')
+    && /function fmtDateTime\(ts\) \{[\s\S]{0,200}day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit'/.test(appQ));
+}
+
 // ---------- 🔗 общий чат: своя команда «срабатывает из общего чата» + галочки у источников в панели ----------
 {
   engine.upsert({ name: 'общаякоманда', mode: 'text', response: 'ок из общего', level: 'everyone' });

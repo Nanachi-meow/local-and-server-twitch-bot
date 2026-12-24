@@ -33,6 +33,13 @@ function fmtTime(ts) {
   return new Date(ts).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 }
 
+/** «24.12.2026, 20:17» — дата и время (цитаты и т.п., где одного времени мало). */
+function fmtDateTime(ts) {
+  const d = new Date(ts);
+  if (!ts || Number.isNaN(d.getTime())) return '';
+  return d.toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+}
+
 function fmtDuration(ms) {
   const s = Math.floor(ms / 1000);
   const h = Math.floor(s / 3600);
@@ -901,7 +908,7 @@ async function loadQuotes() {
   $('#quotes-body').innerHTML = quotes.map((q) => `
     <tr data-id="${q.id}">
       <td class="cellcd">#${q.id}</td>
-      <td class="cellresp">${esc(q.text)}<div class="hint">${fmtTime(q.at)}</div></td>
+      <td class="cellresp">${esc(q.text)}<div class="hint">${fmtDateTime(q.at)}</div></td>
       <td class="cellname">${esc(q.author || '—')}<div class="hint" title="кто добавил">${esc(q.by || '')}</div></td>
       <td><button class="act ghost q-del" title="удалить цитату">🗑</button></td>
     </tr>`).join('')
