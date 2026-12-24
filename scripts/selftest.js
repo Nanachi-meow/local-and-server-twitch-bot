@@ -1000,6 +1000,55 @@ ok('легаси рп: action переехал в response', hugCmd.mode === 'te
 const hornyCmd = engine.custom.find((c) => c.name === 'хорни');
 ok('легаси random: стал variants', hornyCmd.mode === 'variants' && hornyCmd.variants.length === 1);
 
+// ---------- 📜 ленты панели (живой чат / события): прилипание к новым, скрытая вкладка, кнопка ↓ ----------
+{
+  const vmS = await import('node:vm');
+  const appS = fs.readFileSync(new URL('../src/public/app.js', import.meta.url), 'utf8');
+  const code = appS.slice(appS.indexOf('function appendLog('), appS.indexOf("attachJumpButton($('#log-chat'));"));
+  const ro = [];
+  const cls = () => { const s = new Set(); return { add: (c) => s.add(c), remove: (c) => s.delete(c), toggle: (c, on) => (on ? s.add(c) : s.delete(c)), contains: (c) => s.has(c) }; };
+  const mkEl = (clientH) => {
+    const ls = {};
+    return {
+      children: [], clientH, _top: 0,
+      get clientHeight() { return this.clientH; },
+      get scrollHeight() { return this.clientH ? this.children.length * 20 : 0; },
+      get scrollTop() { return this._top; },
+      set scrollTop(v) { if (!this.clientH) return; this._top = Math.max(0, Math.min(v, this.scrollHeight - this.clientH)); ls.scroll?.(); },
+      scrollTo({ top }) { this.scrollTop = top; },
+      appendChild(c) { this.children.push(c); },
+      removeChild() { this.children.shift(); },
+      get firstChild() { return this.children[0]; },
+      addEventListener(t, f) { ls[t] = f; },
+      parentNode: { insertBefore() {} },
+    };
+  };
+  const btns = [];
+  const ctx = {
+    ResizeObserver: class { constructor(cb) { ro.push(cb); } observe() {} },
+    setTimeout: () => 0, clearTimeout: () => {},
+    document: { createElement: () => { const b = { classList: cls(), appendChild() {}, set innerHTML(v) {}, querySelector: () => ({ classList: cls(), set textContent(v) {} }), addEventListener(t, f) { b.click = f; } }; btns.push(b); return b; } },
+  };
+  vmS.createContext(ctx);
+  vmS.runInContext(`${code}; this.appendLog = appendLog; this.atBottom = atBottom; this.attach = attachJumpButton;`, ctx);
+  const el = mkEl(0);
+  ctx.attach(el);
+  const btn = btns[btns.length - 1];
+  for (let i = 0; i < 100; i++) ctx.appendLog(el, 'x', ctx.atBottom(el));
+  el.clientH = 400; ro[ro.length - 1]();
+  ok('ленты: чат, наполненный на скрытой вкладке, при открытии стоит на новых', el.scrollTop === el.scrollHeight - 400);
+  ctx.appendLog(el, 'x', ctx.atBottom(el));
+  ok('ленты: новое сообщение — лента едет вниз', el.scrollTop === el.scrollHeight - 400 && btn.classList.contains('hidden'));
+  el.scrollTop = 100;
+  ctx.appendLog(el, 'x', ctx.atBottom(el));
+  ok('ленты: отлистала вверх — место не прыгает, видна кнопка ↓', el.scrollTop === 100 && !btn.classList.contains('hidden'));
+  btn.click();
+  ok('ленты: кнопка ↓ — вниз, кнопка прячется, дальше снова к новым', el.scrollTop === el.scrollHeight - 400 && btn.classList.contains('hidden')
+    && (ctx.appendLog(el, 'x', ctx.atBottom(el)), el.scrollTop === el.scrollHeight - 400));
+  el.scrollTop = 0; el.scrollTop = 1e9;
+  ok('ленты: сама долистала до низа — снова прилипает', ctx.atBottom(el) === true);
+}
+
 // ---------- 🔨 наказание из своей команды: мут / бан / рулетка ----------
 {
   const { normalizePunish, rollPunish, fmtPunish, PUNISH_MAX_SEC } = await import('../src/bot/commands.js');

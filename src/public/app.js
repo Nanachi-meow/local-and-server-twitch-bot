@@ -193,13 +193,21 @@ function appendLog(container, html, isAtBottom) {
   div.innerHTML = html;
   container.appendChild(div);
   while (container.children.length > 250) container.removeChild(container.firstChild);
-  if (isAtBottom) container.scrollTop = container.scrollHeight;
+  if (isAtBottom) { if (container._jump) container._jump.toBottom(); else container.scrollTop = container.scrollHeight; }
   else container._jump?.bump(); // листаешь историю — копим «новых» на кнопке ↓
 }
 
+/**
+ * «Прилипла ли лента к низу». Скрытая лента (вкладка не открыта, высота 0) меряться не может —
+ * раньше она считалась «внизу», scrollTop на скрытом элементе не срабатывал, и после открытия
+ * вкладки чат стоял на старых сообщениях и дальше не листался. Теперь помним выбор человека:
+ * пока он сам не отлистал вверх — лента едет к новым.
+ */
 function atBottom(el) {
+  if (el && el._stick !== undefined) return el._stick;
   return el.scrollHeight - el.scrollTop - el.clientHeight < 40;
 }
+const measureBottom = (el) => el.scrollHeight - el.scrollTop - el.clientHeight < 40;
 
 /**
  * Кнопка «↓ к новым» поверх ленты (как в Telegram): видна, пока лента пролистана вверх,
@@ -219,15 +227,36 @@ function attachJumpButton(el) {
   wrap.appendChild(btn);
   const nEl = btn.querySelector('.log-jump-n');
   let unread = 0;
+  el._stick = true; // по умолчанию — к новым
+  let auto = false; // наш собственный скролл к низу не считается «человек отлистал»
   const sync = () => {
-    const bottom = atBottom(el);
+    const bottom = el._stick;
     if (bottom) { unread = 0; nEl.classList.add('hidden'); }
     btn.classList.toggle('hidden', bottom);
   };
-  el.addEventListener('scroll', sync, { passive: true });
+  let autoTimer = null;
+  const toBottom = (smooth = false) => {
+    if (!el.clientHeight) return; // скрыта — докрутим, когда откроют (ResizeObserver)
+    if (measureBottom(el) && !smooth) { el.scrollTop = el.scrollHeight; return; }
+    auto = true; // промежуточные события плавной прокрутки — не «человек отлистал»
+    clearTimeout(autoTimer);
+    autoTimer = setTimeout(() => { auto = false; }, 1000); // страховка
+    el.scrollTo({ top: el.scrollHeight, behavior: smooth ? 'smooth' : 'auto' });
+  };
+  el.addEventListener('scroll', () => {
+    if (!el.clientHeight) return; // скрытая вкладка — не меряем
+    if (measureBottom(el)) { el._stick = true; auto = false; } // доехали — дальше всё снова от человека
+    else if (!auto) el._stick = false;
+    sync();
+  }, { passive: true });
+  // вкладку открыли / окно поменяло размер: прилипшую ленту — сразу к новым
+  if (typeof ResizeObserver === 'function') {
+    new ResizeObserver(() => { if (el.clientHeight && el._stick) toBottom(); }).observe(el);
+  }
   btn.addEventListener('click', () => {
-    el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
-    unread = 0; nEl.classList.add('hidden');
+    el._stick = true;
+    toBottom(true);
+    sync();
   });
   el._jump = {
     bump() {
@@ -236,6 +265,7 @@ function attachJumpButton(el) {
       nEl.classList.remove('hidden');
       btn.classList.remove('hidden');
     },
+    toBottom,
   };
 }
 attachJumpButton($('#log-chat'));
