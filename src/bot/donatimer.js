@@ -171,6 +171,9 @@ export function humanizeSourceError(sourceTitle, e) {
   return `${sourceTitle}: ${msg || 'непонятная ошибка'}`;
 }
 
+/** Эфир вернулся быстрее этого — считаем обрывом того же стрима, а не новым (мс). */
+export const RECONNECT_GRACE_MS = 15 * 60_000;
+
 export class DonaTimer {
   constructor({ logs, settings, live, modules = null, fetcher = globalThis.fetch?.bind(globalThis) } = {}) {
     this.logs = logs;
@@ -211,6 +214,7 @@ export class DonaTimer {
       startedAt: null,   // когда начали тикать (для вычитания прошедших секунд)
       totalRub: 0,       // сумма донатов этого стрима, ₽
       manualSec: 0,      // ручные добавки/списания времени, сек (может быть < 0)
+      endedAt: null,     // когда эфир кончился (мс) — отличить обрыв от нового стрима
       ...(stored ?? {}),
     };
     delete this._state.seen; // seen живёт Set'ом, в стейт не копируем
@@ -247,23 +251,46 @@ export class DonaTimer {
   onStreamStart() {
     this.startPolling(); // опрос источников живёт независимо от тумблера таймера (№4)
     if (this.cfg().enabled === false) return;
+    if (this._state.running && this._tick) return; // уже бежит — повторный «старт» ничего не сбрасывает
+    const left = Math.max(0, Number(this._state.pausedAtSec) || 0);
+    const endedAt = Number(this._state.endedAt) || 0;
+    // обрыв эфира (переподключение OBS / сети): стрим вернулся быстрее RECONNECT_GRACE_MS —
+    // это тот же стрим, продолжаем с остатка, донаты/дедуп не трогаем
+    const reconnect = endedAt > 0 && Date.now() - endedAt < RECONNECT_GRACE_MS;
+    // донатон идёт с остатка: новый стрим продолжает, где кончился прошлый. Стартовое
+    // время — только для самого первого стрима или когда остаток дошёл до нуля
+    const carry = !reconnect && left > 0;
+    if (!reconnect) {
+      this._seen.clear();
+      this._primed.clear(); // чистый лист: первый опрос каждого источника снова «грунтуется»
+      this._state.totalRub = 0;
+      this._state.manualSec = 0;
+    }
     this._state.running = true;
     this._state.startedAt = Date.now();
     this._state.pausedAtSec = 0;
-    this._seen.clear();
-    this._primed.clear(); // чистый лист: первый опрос каждого источника снова «грунтуется»
-    this._state.totalRub = 0;
-    this._state.manualSec = 0;
+    this._state.endedAt = null;
+    // остаток выставляем сдвигом manualSec: бюджет = ровно left сек с этого момента
+    if (reconnect || carry) this._state.manualSec += left - this._totalSec();
     this.saveNow();
     this.push(true);
-    this.start();
+    if (this.secondsLeft() > 0) this.start();
+    this.logs?.events?.push?.({
+      kind: 'таймер',
+      channel: null,
+      text: reconnect ? '⏱ Эфир вернулся после обрыва — таймер донатона продолжает с того же места'
+        : carry ? '⏱ Таймер донатона продолжает с остатка прошлого стрима'
+        : '⏱ Таймер донатона стартовал со стартового времени',
+    });
   }
   onStreamEnd() {
     // фикс: сначала фиксируем остаток (secondsLeft зависит от running), потом гасим
+    if (!this._state.running) return; // уже на паузе — второй «конец» не трогает остаток
     const left = this.secondsLeft();
     this._state.running = false;
     this._state.pausedAtSec = left;
     this._state.startedAt = null;
+    this._state.endedAt = Date.now(); // для «обрыв или новый стрим» в onStreamStart
     this.saveNow();
     this.push(true);
     this.stop();

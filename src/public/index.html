@@ -908,7 +908,7 @@
           <div class="evcard">
             <label><input type="checkbox" id="dt-enabled" /> таймер включён</label>
             <label title="виджет таймера исчезает с общего оверлея алертов /overlay; отдельная страница «только таймер» /dtimer продолжает работать в OBS как отдельный источник"><input type="checkbox" id="dt-hide-overlay" /> не показывать на общем оверлее (/dtimer продолжает работать)</label>
-            <label>стартовое время <span class="hint">— встанет при старте стрима</span>
+            <label title="с него начинается первый стрим донатона; дальше каждый новый стрим продолжает с остатка прошлого. Стартовое время снова нужно, только когда остаток дошёл до нуля (или выстави «сейчас» вручную)">стартовое время <span class="hint">— для первого стрима донатона</span>
               <input type="number" id="dt-base-h" min="0" max="999999" placeholder="ч" style="width:64px" title="часы (до 999999)" />
               <input type="number" id="dt-base-m" min="0" max="59" placeholder="мин" style="width:52px" title="минуты" />
               <input type="number" id="dt-base-s" min="0" max="59" placeholder="сек" style="width:52px" title="секунды" />

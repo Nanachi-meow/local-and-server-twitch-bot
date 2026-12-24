@@ -3348,11 +3348,13 @@ ok('obs: ошибка переключения подсказывает дост
   ok('донатон: донат засчитан, дубль по тому же id — нет',
     addFirst === true && addDup === false && dt.state().totalRub === 100);
 
-  dt.onStreamStart(); // новый стрим: счётчики этого стрима обнуляются
+  dt.onStreamEnd(); dt._state.endedAt = Date.now() - 16 * 60_000; // эфир кончился давно (не обрыв)
+  dt.onStreamStart(); // новый стрим: донаты стрима обнуляются, остаток прошлого идёт дальше
+  const sCarried = dt.secondsLeft();
   dt.addDonation({ id: 'd2', amount: 100, currency: 'RUB' });
   const sDonated = dt.secondsLeft();
   ok('донатон: донат 100₽ при цене 50₽/мин добавляет ~120 сек',
-    sDonated > 6000 && sDonated - 6000 >= 100 && sDonated - 6000 <= 121);
+    dt.state().totalRub === 100 && sDonated - sCarried >= 100 && sDonated - sCarried <= 121);
 
   // ---------- 💰 цена за ЧАС (pricePerHour) + переходный геттер ----------
   const phPrice = await import('../src/bot/donatimer.js');
@@ -3398,6 +3400,54 @@ ok('obs: ошибка переключения подсказывает дост
   const dtZero = new DonaTimer({ logs: dtLogs, settings: { donaTimer: { enabled: true, baseMinutes: 0, pricePerMinute: 50 }, donations: {} } });
   dtZero.onStreamStart();
   ok('донатон: нулевая база без донатов → почти ноль сразу', dtZero.secondsLeft() <= 1);
+
+  // ---------- марафон: обрыв эфира / «продолжать с прошлого стрима» / чужой канал ----------
+  {
+    const { RECONNECT_GRACE_MS } = await import('../src/bot/donatimer.js');
+    const mk = (extra = {}) => new DonaTimer({ logs: dtLogs, settings: { donaTimer: { enabled: true, baseMinutes: 860 * 60, pricePerHour: 1800, ...extra }, donations: {} } });
+    const H = 3600;
+    // старый стейт: прошлый стрим кончился давно на 839 ч
+    const b = mk();
+    b._load({ pausedAtSec: 839 * H, endedAt: Date.now() - 5 * 3600_000, totalRub: 500 });
+    b.onStreamStart();
+    ok('донатон-марафон: новый стрим продолжает с 839 ч, а не 860', Math.abs(b.secondsLeft() - 839 * H) <= 2 && b.state().totalRub === 0);
+    b.addDonation({ id: 'mar-1', amount: 1800, currency: 'RUB' });
+    ok('донатон-марафон: донат поверх остатка добавляет час', Math.abs(b.secondsLeft() - 840 * H) <= 2);
+    b.stop();
+    const c = mk();
+    c._load({ pausedAtSec: 0, endedAt: Date.now() - 5 * 3600_000 });
+    c.onStreamStart();
+    ok('донатон-марафон: остаток 0 → честная база', Math.abs(c.secondsLeft() - 860 * H) <= 2);
+    c.stop();
+    // обрыв: без галки, вернулись через минуту — тот же стрим, донаты на месте
+    const d = mk();
+    d.onStreamStart();
+    d.addDonation({ id: 'rc-1', amount: 1800, currency: 'RUB' });
+    d.setRemainingSec(839 * H);
+    d.onStreamEnd();
+    d._state.endedAt = Date.now() - 60_000;
+    d.onStreamStart();
+    ok('донатон-обрыв: эфир вернулся за минуту → остаток 839 ч сохранён, донаты не обнулились',
+      Math.abs(d.secondsLeft() - 839 * H) <= 2 && d.state().totalRub === 1800 && d.addDonation({ id: 'rc-1', amount: 1800 }) === false);
+    // повторный online на бегущем таймере ничего не сбрасывает, двойной offline не трогает остаток
+    const before = d.secondsLeft();
+    d.onStreamStart();
+    ok('донатон: повторный onStreamStart на бегущем таймере — без сброса', Math.abs(d.secondsLeft() - before) <= 1 && d.state().totalRub === 1800);
+    d.onStreamEnd();
+    const frozen = d.secondsLeft();
+    d._state.pausedAtSec = frozen; d.onStreamEnd();
+    ok('донатон: второй onStreamEnd не трогает остаток', d.secondsLeft() === frozen && d.state().running === false);
+    d.stop();
+    // обрыв дольше грейса → новый стрим (без галки — база)
+    const e = mk();
+    e._load({ pausedAtSec: 100, endedAt: Date.now() - RECONNECT_GRACE_MS - 1, totalRub: 900 });
+    e.onStreamStart();
+    ok('донатон-обрыв: вернулись позже 15 мин → новый стрим: донаты стрима обнулены, остаток тот же', Math.abs(e.secondsLeft() - 100) <= 2 && e.state().totalRub === 0);
+    e.stop();
+    const srcIdx = fs.readFileSync(new URL('../src/index.js', import.meta.url), 'utf8');
+    ok('донатон: watcher дёргает таймер только эфиром основного канала',
+      /const mainDt = [^\n]*state\.channels\[0\]\.login/.test(srcIdx) && /if \(mainDt\) donaTimer\.onStreamStart\(\)/.test(srcIdx) && /kind === 'offline' && mainDt\) donaTimer\.onStreamEnd/.test(srcIdx));
+  }
 
   // ---------- установить время ровно (поля ч/мин/сек панели) ----------
   const dtSet = new DonaTimer({ logs: dtLogs, settings: { donaTimer: { enabled: true, baseMinutes: 10, pricePerMinute: 50 }, donations: {} } });

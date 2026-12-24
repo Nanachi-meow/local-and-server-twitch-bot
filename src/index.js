@@ -226,11 +226,13 @@ async function onSongDonation({ amount, name = '', message = '' } = {}) {
   await sayMainChannel(`💰🎵 ${who}: ${r.song.title} — ${pos}`.slice(0, 400));
 }
 live.setWatcher((kind, entry) => {
+  // таймер донатона живёт эфиром ОСНОВНОГО канала: эфир другого канала бота его не сбрасывает
+  const mainDt = !state.channels?.[0]?.login || entry?.login === state.channels[0].login;
   if (kind === 'online') {
-    donaTimer.onStreamStart();
+    if (mainDt) donaTimer.onStreamStart();
     agent.onStreamOnline(); // 🤖 счётчик токенов «за эфир» обнуляется на старте стрима
     if (entry?.login && state.channels?.[0]?.login === entry.login) void chatWidget.refreshSevenTvNow(); // 7TV: свежий список на новый стрим
-  } else if (kind === 'offline') donaTimer.onStreamEnd();
+  } else if (kind === 'offline' && mainDt) donaTimer.onStreamEnd();
 });
 // 💰 источники донатов опрашиваются с самого старта, если включён хотя бы один:
 // алерты донатов НЕ зависят от тумблера таймера (см. handleWebhook в donatimer.js).
