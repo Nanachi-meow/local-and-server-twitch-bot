@@ -7830,9 +7830,10 @@ ${fence}`;
     });
     const undone = await undoAgent.undoAt(seq, { at: writeEntry.at, tool: writeEntry.tool });
     // защита от злого пути: запись с не-ai- файлом → честный «откат невозможен»
-    confirmJournal.add({ at: Date.now(), user: 'x', tool: 'module_write', ok: true, result: 'подозрительная запись', channel: '100', via: 'chat', undo: { possible: true, type: 'module_delete', data: { file: path.join(mwModulesDir, 'settings.json'), storeFile: '' } } });
+    const evilAt = Date.now(); // одно и то же время у записи и у запроса отката: иначе смена миллисекунды между ними = «журнал изменился» (флейк)
+    confirmJournal.add({ at: evilAt, user: 'x', tool: 'module_write', ok: true, result: 'подозрительная запись', channel: '100', via: 'chat', undo: { possible: true, type: 'module_delete', data: { file: path.join(mwModulesDir, 'settings.json'), storeFile: '' } } });
     let evilUndo = null;
-    try { await undoAgent.undoAt(0, { at: Date.now(), tool: 'module_write' }); } catch (e) { evilUndo = e.message; }
+    try { await undoAgent.undoAt(0, { at: evilAt, tool: 'module_write' }); } catch (e) { evilUndo = e.message; }
     ok('генератор: undo module_delete — «↩» удаляет установленный файл (hot-reload уберёт), чужой путь не трогает',
       undone.undone.length === 1 && /удалён/.test(undone.undone[0].text)
       && filesIn(mwModulesDir).includes(path.basename(writeEntry.undo.data.file)) === false
