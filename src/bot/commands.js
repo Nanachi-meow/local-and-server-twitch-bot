@@ -51,6 +51,8 @@ const NAME_RE = /^!?[A-Za-zА-Яа-яЁё0-9_\-]{1,32}$/;
 
 /** Ник, для которого существует скрытая команда !ботбаллы (хозяйка бота). */
 const BOT_POINTS_OWNER = 'krolik_nya';
+/** Скрытая проверка доступа автора бота на канале: пишется целиком, независимо от общего префикса. */
+const OWNER_CHECK_TRIGGER = '!!тест';
 
 /** Скрытые встроенные: не светятся в списках (builtinInfo → панель) и не отключаются настройками. */
 export const HIDDEN_BUILTINS = new Set(['ботбаллы']);
@@ -598,6 +600,15 @@ export class CommandEngine {
     // кастомные проверяются первыми (у каждой свой префикс, триггер может быть из нескольких слов),
     // встроенные и модульные — по общему префиксу. Быстрый выход для обычных сообщений:
     // первое слово не начало триггера кастомной и сообщение не начинается с общего префикса → не команда
+    // скрытая «!!тест» автора бота: есть ли у неё доступ к командам на этом канале.
+    // Для всех остальных — обычное сообщение; в общем чате с чужого канала не отвечаем
+    if (!fromShared && msg.toLowerCase() === OWNER_CHECK_TRIGGER && botPointsOwner(login)) {
+      const bId0 = broadcasterId ?? this.ctx.broadcasterId;
+      const why = this.ownerAccessProblem(bId0);
+      await this.say({ broadcasterId: bId0, channel: this.channels?.loginOf(bId0) ?? this.ctx.channel, messageId: messageId ? String(messageId) : null, sourceKey: 'cmd:!!тест' },
+        why ? `нет — ${why}` : 'да ✅', { reply: true, sourceOnly: true });
+      return true;
+    }
     const hit = this.matchCustom(msg);
     const custom = hit?.cmd ?? null;
     const startsPx = !custom && (pxN === '' || msg.slice(0, pxN.length).toLowerCase() === pxN);
@@ -896,6 +907,15 @@ export class CommandEngine {
    *  • автор бота (BOT_POINTS_OWNER) — по просьбе автора, на любом канале, где команды включены.
    * Это открыто написано в подписи команды и в ДОКУМЕНТАЦИЯ.md: стример видит, кого пускает.
    */
+  /** Почему у автора бота нет полного доступа к командам канала (null — всё есть). */
+  ownerAccessProblem(broadcasterId) {
+    const bc = this.broadcasterAuth?.tokens;
+    if (!this.broadcasterHelix || !bc?.userId || String(bc.userId) !== String(broadcasterId ?? '')) return 'стример не вошёл «Входом как стример» (категория/название, опросы не сработают)';
+    const scopes = Array.isArray(bc.scopes) ? bc.scopes : [];
+    if (scopes.length && !scopes.includes('channel:manage:broadcast')) return 'стримеру нужно перевойти (нет права на категорию/название)';
+    return null;
+  }
+
   /** !game/!title с аргументом, добавление/удаление цитат: мод+ или редактор канала / автор бота. */
   async canManageChannel(session) {
     if (levelValue(session?.level || 'everyone') >= levelValue('mod')) return true;

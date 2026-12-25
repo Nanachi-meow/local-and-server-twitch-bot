@@ -1208,6 +1208,24 @@ ok('легаси random: стал variants', hornyCmd.mode === 'variants' && hor
       /Цитата #\d+ добавлена/.test(sent[n]) && /только модераторы/.test(sent[n + 1]));
     engine.quotes = oldQ;
   }
+  {
+    const owner = { userId: '603', login: 'krolik_nya', displayName: 'krolik_nya', badges: [] };
+    n = sent.length;
+    const r1 = await engine.handleChatMessage({ ...owner, text: '!!тест' });
+    ok('!!тест: автор, стример вошёл на этом канале → «да»', r1 === true && sent[n] === 'да ✅');
+    n = sent.length;
+    const r2 = await engine.handleChatMessage({ ...viewer, text: '!!тест' });
+    const r3 = await engine.handleChatMessage({ ...mod, text: '!!ТЕСТ' });
+    ok('!!тест: для остальных команды нет — молчание', r2 === false && r3 === false && sent.length === n);
+    const r4 = await engine.handleChatMessage({ ...owner, text: '!!тест', fromShared: true });
+    ok('!!тест: из общего чата с чужого канала — не отвечает', r4 !== true && sent.length === n);
+    const keepBA = engine.broadcasterAuth; const keepBH = engine.broadcasterHelix;
+    engine.setBroadcaster({ tokens: { userId: '999', scopes: [] } }, { call: async () => ({}) });
+    n = sent.length;
+    await engine.handleChatMessage({ ...owner, text: '!!тест' });
+    ok('!!тест: стример не вошёл на этом канале → «нет — …»', /^нет — /.test(sent[n] ?? ''));
+    engine.setBroadcaster(keepBA, keepBH);
+  }
   engine.setBroadcaster({ tokens: { userId: '999', scopes: [] } }, { call: async () => { bcCalls.push(1); return {}; } });
   n = sent.length;
   await engine.handleChatMessage({ ...mod, text: '!game Minecraft' });
