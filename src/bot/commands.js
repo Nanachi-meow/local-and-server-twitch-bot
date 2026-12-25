@@ -1087,7 +1087,7 @@ export class CommandEngine {
         },
       },
       game: {
-        level: 'everyone', label: 'что стримится · !game <категория> — сменить (мод+, редакторы, автор бота)', desc: 'что сейчас стримится; моды: сменить категорию',
+        level: 'everyone', label: 'что стримится · !game <категория> — сменить (мод+)', desc: 'что сейчас стримится; моды: сменить категорию',
         async run(session, args) {
           if (args.length && await engine.canManageChannel(session)) {
             await engine.say(session, await engine.setChannelInfo(session, { category: args.join(' ') }));
@@ -1098,7 +1098,7 @@ export class CommandEngine {
         },
       },
       title: {
-        level: 'everyone', label: 'название стрима · !title <текст> — сменить (мод+, редакторы, автор бота)', desc: 'название стрима; моды: сменить название',
+        level: 'everyone', label: 'название стрима · !title <текст> — сменить (мод+)', desc: 'название стрима; моды: сменить название',
         async run(session, args) {
           if (args.length && await engine.canManageChannel(session)) {
             await engine.say(session, await engine.setChannelInfo(session, { title: args.join(' ') }));
@@ -1447,7 +1447,7 @@ export class CommandEngine {
 
       // ---------- цитаты канала ----------
       цитата: {
-        level: 'everyone', label: 'цитата: !цитата [N] · поиск · добавить [@автор] (мод+, редакторы, автор бота; можно ответом на сообщение) · удалить (те же)', desc: 'цитаты канала',
+        level: 'everyone', label: 'цитата: !цитата [N] · поиск · добавить [@автор] (мод+, можно ответом на сообщение) · удалить (мод+)', desc: 'цитаты канала',
         async run(session, args) {
           if (!engine.quotes) { await engine.say(session, 'Цитаты не настроены'); return; }
           const q = engine.quotes;
