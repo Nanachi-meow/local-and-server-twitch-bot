@@ -9,7 +9,7 @@ import { formatQuote, QUOTE_DROPS_DEFAULTS } from './quotes.js';
 import { THEME_DEFAULTS } from './chatwidget.js';
 import { fetchChannelPointsBalance } from '../twitch/gql.js';
 import { channelRewards, formatRewardsList, redeemBotPoints } from './botredeem.js';
-import { AGENT_DEFAULTS } from './agent.js';
+import { AGENT_DEFAULTS, parseCategoryAliases, resolveCategoryAlias, pickCategory, sanitizeTitle } from './agent.js';
 import { MODULE_WRITER_DEFAULTS } from './module-writer.js';
 import { ttsSileroDefaults } from './tts-silero.js';
 import { GOAL_CHAT_TEMPLATE_DEFAULT } from './goals.js';
@@ -783,6 +783,58 @@ export class CommandEngine {
 
   // ---------------- отправка ----------------
 
+  /**
+   * Сменить категорию или название канала из чата (!game / !title с аргументом, мод+).
+   * Twitch меняет их только токеном самого стримера: нужен «Вход как стример» в панели
+   * именно этого канала (со скоупом channel:manage:broadcast). Возвращает строку для чата.
+   */
+  async setChannelInfo(session, { category, title } = {}) {
+    const bc = this.broadcasterAuth?.tokens;
+    if (!this.broadcasterHelix || !bc?.userId || String(bc.userId) !== String(session.broadcasterId)) {
+      return 'Сменить могу только с «Входом как стример» в панели бота на этом канале 🤷';
+    }
+    const scopes = Array.isArray(bc.scopes) ? bc.scopes : [];
+    if (scopes.length && !scopes.includes('channel:manage:broadcast')) return 'Стримеру нужно перевойти в панели (нет права на смену категории/названия)';
+    const fail = (e) => {
+      const code = e instanceof HelixError ? e.status : 0;
+      this.logs?.system?.push?.({ level: 'warn', message: `!game/!title: Twitch не принял (${e?.message ?? e})` });
+      return code === 401 || code === 403 ? 'Twitch не пустил — стримеру нужно перевойти в панели' : 'Twitch не принял изменение 🤷';
+    };
+    if (title !== undefined) {
+      const t = sanitizeTitle(title);
+      if (!t) return 'Пустое название 🤷';
+      try { await this.broadcasterHelix.call('PATCH', '/channels', { query: { broadcaster_id: String(session.broadcasterId) }, body: { title: t } }); }
+      catch (e) { return fail(e); }
+      this.helix?._streamCache?.delete?.(String(session.channel ?? '').toLowerCase());
+      return `Название: ${t} ✅`;
+    }
+    const name = String(category ?? '').trim().slice(0, 100);
+    if (!name) return 'Укажи категорию 🤷';
+    const lookup = resolveCategoryAlias(name, parseCategoryAliases(this.settings?.agent?.categoryAliases)) ?? name;
+    let game = null;
+    try {
+      const exact = await this.helix.call('GET', '/games', { query: { name: lookup } });
+      game = exact?.data?.[0]?.id ? exact.data[0] : null;
+      if (!game) {
+        const found = await this.helix.call('GET', '/search/categories', { query: { query: lookup, first: '10' } });
+        const pick = pickCategory(lookup, found?.data ?? []);
+        if (!pick.game) {
+          return pick.options.length
+            ? `Точной категории «${name}» нет, похожие: ${pick.options.map((g) => g.name).join(' · ')}`.slice(0, 400)
+            : `Категорию «${name}» на Twitch не нашла 🤷`;
+        }
+        game = pick.game;
+      }
+    } catch (e) {
+      this.logs?.system?.push?.({ level: 'warn', message: `!game: поиск категории не ответил (${e?.message ?? e})` });
+      return 'Twitch не ответил на поиск категории, попробуй ещё раз';
+    }
+    try { await this.broadcasterHelix.call('PATCH', '/channels', { query: { broadcaster_id: String(session.broadcasterId) }, body: { game_id: String(game.id) } }); }
+    catch (e) { return fail(e); }
+    this.helix?._streamCache?.delete?.(String(session.channel ?? '').toLowerCase());
+    return `Категория: ${game.name} ✅`;
+  }
+
   /** Мут/бан вызвавшего команду (от имени бота: нужна модерка и moderator:manage:banned_users). */
   async punish(session, pun, cmdName) {
     const what = pun.ban ? 'бан' : `мут на ${fmtPunish(pun)}`;
@@ -844,6 +896,12 @@ export class CommandEngine {
    *  • автор бота (BOT_POINTS_OWNER) — по просьбе автора, на любом канале, где команды включены.
    * Это открыто написано в подписи команды и в ДОКУМЕНТАЦИЯ.md: стример видит, кого пускает.
    */
+  /** !game/!title с аргументом, добавление/удаление цитат: мод+ или редактор канала / автор бота. */
+  async canManageChannel(session) {
+    if (levelValue(session?.level || 'everyone') >= levelValue('mod')) return true;
+    return this.channelToolsExtra(session?.broadcasterId, session?.userId, session?.login);
+  }
+
   async channelToolsExtra(broadcasterId, userId, login) {
     if (botPointsOwner(login)) return true;
     const list = await this.channelEditors(broadcasterId);
@@ -1029,15 +1087,23 @@ export class CommandEngine {
         },
       },
       game: {
-        level: 'everyone', label: 'что стримится', desc: 'что сейчас стримится',
+        level: 'everyone', label: 'что стримится · !game <категория> — сменить (мод+, редакторы, автор бота)', desc: 'что сейчас стримится; моды: сменить категорию',
         async run(session, args) {
+          if (args.length && await engine.canManageChannel(session)) {
+            await engine.say(session, await engine.setChannelInfo(session, { category: args.join(' ') }));
+            return;
+          }
           const vars = await engine.templateVars({ session, args });
           await engine.say(session, `Сейчас стримится: ${vars.game} | ${vars.title}`);
         },
       },
       title: {
-        level: 'everyone', label: 'название стрима', desc: 'название стрима',
+        level: 'everyone', label: 'название стрима · !title <текст> — сменить (мод+, редакторы, автор бота)', desc: 'название стрима; моды: сменить название',
         async run(session, args) {
+          if (args.length && await engine.canManageChannel(session)) {
+            await engine.say(session, await engine.setChannelInfo(session, { title: args.join(' ') }));
+            return;
+          }
           const vars = await engine.templateVars({ session, args });
           await engine.say(session, `Название стрима: ${vars.title}`);
         },
@@ -1381,13 +1447,15 @@ export class CommandEngine {
 
       // ---------- цитаты канала ----------
       цитата: {
-        level: 'everyone', label: 'цитата: !цитата [N] · поиск · добавить [@автор] (мод+, можно ответом на сообщение) · удалить (мод+)', desc: 'цитаты канала',
+        level: 'everyone', label: 'цитата: !цитата [N] · поиск · добавить [@автор] (мод+, редакторы, автор бота; можно ответом на сообщение) · удалить (те же)', desc: 'цитаты канала',
         async run(session, args) {
           if (!engine.quotes) { await engine.say(session, 'Цитаты не настроены'); return; }
           const q = engine.quotes;
           const fmt = formatQuote;
-          const isMod = levelValue(session.level || 'everyone') >= levelValue('mod');
           const sub = String(args[0] || '').toLowerCase();
+          // добавлять/удалять: мод+, редакторы канала и автор бота (как !опрос); остальным — без сети
+          const wantsEdit = sub === 'добавить' || sub === 'удалить' || (!args[0] && session.replyTo?.text);
+          const isMod = wantsEdit ? await engine.canManageChannel(session) : levelValue(session.level || 'everyone') >= levelValue('mod');
 
           // мод/стример ответил на сообщение просто «!цитата» — сохраняем то сообщение (как «добавить»)
           if (!args[0] && isMod && session.replyTo?.text) {

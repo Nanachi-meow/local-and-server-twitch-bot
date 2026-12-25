@@ -1158,6 +1158,69 @@ ok('легаси random: стал variants', hornyCmd.mode === 'variants' && hor
   engine.helix.call = oldCall;
 }
 
+// ---------- 🎮 !game / !title с аргументом — смена категории/названия модерами ----------
+{
+  const botCalls = [];
+  const bcCalls = [];
+  const oldCall = engine.helix.call;
+  const oldBA = engine.broadcasterAuth; const oldBH = engine.broadcasterHelix;
+  engine.helix.call = async (m, p, o) => {
+    botCalls.push({ m, p, o });
+    if (p === '/games') return { data: o.query.name === 'Minecraft' ? [{ id: '27471', name: 'Minecraft' }] : [] };
+    if (p === '/search/categories') return { data: o.query.query === 'майн' ? [{ id: '27471', name: 'Minecraft' }] : o.query.query === 'call' ? [{ id: '1', name: 'Call of Duty' }, { id: '2', name: 'Call of Cthulhu' }] : [] };
+    return {};
+  };
+  const mod = { userId: '601', login: 'gmod', displayName: 'GMod', badges: [{ set_id: 'moderator' }] };
+  const viewer = { userId: '602', login: 'gview', displayName: 'GView', badges: [] };
+  engine.setBroadcaster(null, null);
+  let n = sent.length;
+  await engine.handleChatMessage({ ...mod, text: '!game Minecraft' });
+  ok('!game: без «Входа как стример» — честный отказ, Twitch не трогаем', /Входом как стример/.test(sent[n]) && botCalls.length === 0);
+  engine.setBroadcaster({ tokens: { userId: '100', scopes: ['channel:manage:broadcast'] } }, { call: async (m, p, o) => { bcCalls.push({ m, p, o }); return {}; } });
+  n = sent.length;
+  await engine.handleChatMessage({ ...mod, text: '!game Minecraft' });
+  ok('!game Minecraft (мод) → PATCH /channels токеном стримера, game_id',
+    sent[n] === 'Категория: Minecraft ✅' && bcCalls.length === 1 && bcCalls[0].m === 'PATCH' && bcCalls[0].p === '/channels'
+    && bcCalls[0].o.query.broadcaster_id === '100' && bcCalls[0].o.body.game_id === '27471');
+  n = sent.length;
+  await engine.handleChatMessage({ ...mod, text: '!game майн' });
+  await engine.handleChatMessage({ ...mod, text: '!game call' });
+  ok('!game: поиск по словам — единственный → ставим, несколько → варианты',
+    sent[n] === 'Категория: Minecraft ✅' && /похожие: Call of Duty · Call of Cthulhu/.test(sent[n + 1]) && bcCalls.length === 2);
+  n = sent.length;
+  await engine.handleChatMessage({ ...mod, text: '!title Новый  стрим' });
+  ok('!title <текст> (мод) → PATCH title', sent[n] === 'Название: Новый стрим ✅' && bcCalls.length === 3 && bcCalls[2].o.body.title === 'Новый стрим');
+  const before = bcCalls.length;
+  n = sent.length;
+  await engine.handleChatMessage({ ...viewer, text: '!game Minecraft' });
+  ok('!game от зрителя с аргументом — просто показывает, ничего не меняет', bcCalls.length === before && /^Сейчас стримится/.test(sent[n] ?? ''));
+  n = sent.length;
+  await engine.handleChatMessage({ userId: '603', login: 'krolik_nya', displayName: 'krolik_nya', badges: [], text: '!game Minecraft' });
+  ok('!game: автор бота без роли — меняет', sent[n] === 'Категория: Minecraft ✅' && bcCalls.length === before + 1);
+  {
+    const { QuotesManager: QM } = await import('../src/bot/quotes.js');
+    const oldQ = engine.quotes;
+    engine.setQuotes(new QM({ dataFile: path.join(process.env.BOT_DATA_DIR, 'quotes-owner-test.json'), logs }));
+    n = sent.length;
+    await engine.handleChatMessage({ userId: '603', login: 'krolik_nya', displayName: 'krolik_nya', badges: [], text: '!цитата добавить @кто-то тест автора' });
+    await engine.handleChatMessage({ ...viewer, text: '!цитата добавить тест зрителя' });
+    ok('!цитата добавить: автор бота без роли — можно, зритель — нет',
+      /Цитата #\d+ добавлена/.test(sent[n]) && /только модераторы/.test(sent[n + 1]));
+    engine.quotes = oldQ;
+  }
+  engine.setBroadcaster({ tokens: { userId: '999', scopes: [] } }, { call: async () => { bcCalls.push(1); return {}; } });
+  n = sent.length;
+  await engine.handleChatMessage({ ...mod, text: '!game Minecraft' });
+  ok('!game: стример вошёл на ДРУГОМ канале — отказ', /Входом как стример/.test(sent[n]) && bcCalls.length === before + 1);
+  engine.setBroadcaster({ tokens: { userId: '100', scopes: ['channel:manage:broadcast'] } }, { call: async () => { const { HelixError } = await import('../src/twitch/helix.js'); throw new HelixError('Unauthorized', 401); } });
+  n = sent.length;
+  let threw = false;
+  try { await engine.handleChatMessage({ ...mod, text: '!title x' }); } catch { threw = true; }
+  ok('!title: Twitch 401 — бот не падает, просит перевойти', !threw && /перевойти/.test(sent[n]));
+  engine.setBroadcaster(oldBA, oldBH);
+  engine.helix.call = oldCall;
+}
+
 // ---------- ⌨ префиксы команд: свой у кастомной, общий (settings.commands.defaultPrefix) ----------
 {
   const {
