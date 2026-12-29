@@ -115,7 +115,8 @@
   .cw-plate .cw-bubble { padding: 9px 18px; }
   .cw-msgbox.cw-ind { margin-left: var(--cw-ind); max-width: calc(100% - var(--cw-ind)); }
 
-  .cw-narrow .cw-bubble { max-width: min(100%, var(--cw-msgmax)); }
+  /* ограничиваем сам блок, а не плашку: искры и ушки держатся за его края; 50px — отступ обычной раскладки */
+  #scaler.cw-narrow .cw-msgbox { max-width: min(calc(100% - max(50px, var(--cw-ind, 0px))), var(--cw-msgmax)); }
 
   /* свой цвет каждой роли и свечение */
   .cw-role .cw-chip { background: linear-gradient(100deg, var(--r-bg), var(--r-bg2)); }
