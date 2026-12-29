@@ -575,6 +575,7 @@ export const THEME_DEFAULTS = {
   // раскладка и украшения
   layout: 'chip',         // chip — ник в плашке (как всегда) | plate — ник над плашкой, значок слева
   badges: true,           // значки ролей из Twitch рядом с ником
+  msgMaxWidth: 0,         // макс. ширина сообщения, px (0 — на всю колонку); длинное переносится на строки
   glow: 0,                // свечение плашек, px
   sparkle: false,         // искра в углу сообщения
   // своё оформление каждой роли (выключено — работают цвета выше)
@@ -663,6 +664,7 @@ export function normalizeTheme(raw = {}) {
     smooth: src.smooth === true,
     layout: oneOf(src.layout, ['chip', 'plate'], 'chip'),
     badges: src.badges !== false,
+    msgMaxWidth: num(src.msgMaxWidth, 0, 1900, THEME_DEFAULTS.msgMaxWidth),
     glow: num(src.glow, 0, 40, THEME_DEFAULTS.glow),
     sparkle: src.sparkle === true,
     roleStyle: src.roleStyle === true,

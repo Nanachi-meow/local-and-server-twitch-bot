@@ -115,6 +115,8 @@
   .cw-plate .cw-bubble { padding: 9px 18px; }
   .cw-msgbox.cw-ind { margin-left: var(--cw-ind); max-width: calc(100% - var(--cw-ind)); }
 
+  .cw-narrow .cw-bubble { max-width: min(100%, var(--cw-msgmax)); }
+
   /* свой цвет каждой роли и свечение */
   .cw-role .cw-chip { background: linear-gradient(100deg, var(--r-bg), var(--r-bg2)); }
   .cw-role .cw-bubble { border-color: var(--r-border); }
@@ -200,7 +202,7 @@ const DEFAULTS = {
     colorBroadcaster: '#f1592a', colorModerator: '#edb872', colorVip: '#a672ed',
     ghost: false, webs: false, subStar: true, animIn: 'scale',
     animOut: 'shrink', animAlert: 'scale', animInMs: 450, animOutMs: 400, smooth: false,
-    layout: 'chip', badges: true, glow: 0, sparkle: false, roleStyle: false, icons: false, iconSize: 30, roles: {},
+    layout: 'chip', badges: true, msgMaxWidth: 0, glow: 0, sparkle: false, roleStyle: false, icons: false, iconSize: 30, roles: {},
     alertBg: '#ffe3f1', alertBg2: '#e9c8ff', alertText: '#4a1f52', alertBorder: '#ffffff', alertGlow: '#ff9fd2', alertDecor: 'ears',
   },
 };
@@ -267,6 +269,8 @@ function applyCfg(c = {}) {
     b.style.setProperty('--cw-y', `${t.y - padY}px`);
     chatRoot.style.width = `${cwColumnWidth(window.innerWidth, t.x, t.maxWidth) + padX}px`;
   }
+  b.style.setProperty('--cw-msgmax', `${t.msgMaxWidth}px`);
+  root.classList.toggle('cw-narrow', t.msgMaxWidth > 0);
   b.style.setProperty('--cw-glow', `${t.glow}px`);
   b.style.setProperty('--cw-icon', `${t.iconSize}px`);
   b.style.setProperty('--cw-ind', `${t.icons ? t.iconSize + 22 : 0}px`);

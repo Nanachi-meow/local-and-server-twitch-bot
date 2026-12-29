@@ -5449,7 +5449,7 @@ const CW_ROLE_COLORS = [['bg', 'фон'], ['bg2', 'фон, край'], ['text', 
 const CW_ICONS = [['none', 'нет'], ['crown', 'корона'], ['swords', 'мечи'], ['shield', 'щит'], ['gem', 'кристалл'], ['brush', 'кисть'], ['star', 'звезда'], ['heart', 'сердце'], ['moon', 'луна'], ['paw', 'лапка'], ['bunny', 'кролик'], ['flower', 'цветок'], ['bolt', 'молния']];
 const CW_NOTICES = [['follow', 'фоллоу'], ['raid', 'рейд'], ['sub', 'подписка'], ['resub', 'продление'], ['subgift', 'подарок'], ['subbomb', 'пачка подарков'], ['cheer', 'битсы'], ['tip', 'донат']];
 const CW_EXTRA = {
-  layout: ['#cw-layout', 'chip'], badges: ['#cw-badges', true], sparkle: ['#cw-sparkle', false], glow: ['#cw-glow', 0],
+  layout: ['#cw-layout', 'chip'], badges: ['#cw-badges', true], sparkle: ['#cw-sparkle', false], glow: ['#cw-glow', 0], msgMaxWidth: ['#cw-msgmax', 0],
   animOut: ['#cw-animout', 'shrink'], animAlert: ['#cw-animalert', 'scale'], animInMs: ['#cw-animinms', 450], animOutMs: ['#cw-animoutms', 400], smooth: ['#cw-smooth', false],
   roleStyle: ['#cw-rolestyle', false], icons: ['#cw-icons', false], iconSize: ['#cw-iconsize', 30],
   alertBg: ['#cw-abg', '#ffe3f1'], alertBg2: ['#cw-abg2', '#e9c8ff'], alertText: ['#cw-atext', '#4a1f52'], alertBorder: ['#cw-aborder', '#ffffff'], alertGlow: ['#cw-aglow', '#ff9fd2'], alertDecor: ['#cw-adecor', 'ears'],
@@ -5465,7 +5465,7 @@ const CW_ROLE_DEFAULTS = {
   all: { bg: '#241a33', bg2: '#35264a', text: '#efe8f8', border: '#ad98cf', glow: '#6f5598', icon: 'heart' },
 };
 // готовые темы: место на экране, ширина и масштаб остаются свои
-const CW_PLATE = { layout: 'plate', badges: false, glow: 9, sparkle: true, smooth: true, roleStyle: true, icons: true, iconSize: 30, animIn: 'rise', animOut: 'blur', animAlert: 'swing', chipCase: false, useTwitchColor: false, msgBorderWidth: 2, msgRadius: 12, gap: 14, fontSize: 18 };
+const CW_PLATE = { layout: 'plate', msgMaxWidth: 460, badges: false, glow: 9, sparkle: true, smooth: true, roleStyle: true, icons: true, iconSize: 30, animIn: 'rise', animOut: 'blur', animAlert: 'swing', chipCase: false, useTwitchColor: false, msgBorderWidth: 2, msgRadius: 12, gap: 14, fontSize: 18 };
 const CW_WARM = (bg, bg2, border, glow, icon) => ({ bg, bg2, text: '#fff6ec', border, glow, icon });
 const CW_PRESETS = {
   'сумерки': { ...CW_PLATE, roles: CW_ROLE_DEFAULTS },

@@ -5001,7 +5001,7 @@ ok('obs: ошибка переключения подсказывает дост
     const old = CW.normalizeTheme({ name: 'старая', gap: 5 });
     ok('тема: старый файл без новых полей — всё новое выключено, вид прежний',
       old.layout === 'chip' && old.roleStyle === false && old.icons === false && old.glow === 0 && old.sparkle === false && old.smooth === false
-      && old.badges === true && old.animOut === 'shrink' && old.animInMs === 450 && old.animOutMs === 400);
+      && old.msgMaxWidth === 0 && old.badges === true && old.animOut === 'shrink' && old.animInMs === 450 && old.animOutMs === 400);
     const own = `file:${'a'.repeat(40)}.png`;
     const th = CW.normalizeTheme({ layout: 'plate', animIn: 'rise', animOut: 'мусор', glow: 999, iconSize: 1,
       roles: { vip: { bg: '#112233', icon: own }, mod: { bg: 'красный', icon: 'file:../../settings.json' }, левая: { bg: '#ffffff' } } });
