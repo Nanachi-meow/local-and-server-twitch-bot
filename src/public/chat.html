@@ -651,20 +651,20 @@ if (!PREVIEW) {
 if (PREVIEW) {
   const T = (text) => [{ type: 'text', text }];
   const SAMPLES = [
-    { roleEx: 'broadcaster', role: 'broadcaster', user: 'Стример', sub: true, parts: T('всем привет на стриме!') },
-    { roleEx: 'lead', role: 'mod', user: 'ГлавныйМодер', parts: T('слежу за порядком') },
-    { roleEx: 'mod', role: 'mod', user: 'Модер', parts: T('и я слежу') },
-    { roleEx: 'vip', role: 'vip', user: 'Випка', color: '#d946ef', parts: T('лови лучи добра ✨') },
-    { roleEx: 'artist', role: 'all', user: 'Художник', parts: T('что нарисовать сегодня?') },
-    { roleEx: 'sub', role: 'sub', user: 'Саб', sub: true, parts: T('ура, стрим!') },
-    { roleEx: 'all', role: 'all', user: 'зритель', reply: { user: 'Саб', text: 'ура, стрим!' }, parts: T('@Саб длинное сообщение переносится на несколько строк и всё равно влезает в окно чата') },
+    { roleEx: 'broadcaster', role: 'broadcaster', user: 'Luna_Fox', sub: true, parts: T('всем привет, я стример!') },
+    { roleEx: 'lead', role: 'mod', user: 'tikhiy_son', parts: T('я главный модер, слежу за порядком') },
+    { roleEx: 'mod', role: 'mod', user: 'Mochi4ka', parts: T('а я просто модер') },
+    { roleEx: 'vip', role: 'vip', user: 'zefirka', color: '#d946ef', parts: T('я вип, лови лучи добра ✨') },
+    { roleEx: 'artist', role: 'all', user: 'inkpaw', parts: T('я художник, что нарисовать?') },
+    { roleEx: 'sub', role: 'sub', user: 'nochnoy_kot', sub: true, parts: T('я саб, ура, стрим!') },
+    { roleEx: 'all', role: 'all', user: 'just_viewer', reply: { user: 'nochnoy_kot', text: 'я саб, ура, стрим!' }, parts: T('@nochnoy_kot длинное сообщение переносится на несколько строк и всё равно влезает в окно чата') },
   ];
   let last = null;
   const draw = (animate) => {
     root.textContent = '';
     const show = (fn) => { fn(); if (!animate) for (const r of root.children) r.style.animation = 'none'; };
     const list = [...SAMPLES.map((s) => () => addMessage({ ...s, test: true })),
-      ...Object.entries({ follow: {}, resub: { months: 12, tier: '2000' } }).filter(([k]) => cfg.notices?.[k]).map(([k, v]) => () => addNotice(k, { user: 'Зритель', ...v, test: true }))];
+      ...Object.entries({ follow: {}, resub: { months: 12, tier: '2000' } }).filter(([k]) => cfg.notices?.[k]).map(([k, v]) => () => addNotice(k, { user: 'new_friend', ...v, test: true }))];
     clearTimeout(draw.timer);
     if (!animate) { list.forEach(show); return; }
     const next = () => { const f = list.shift(); if (!f) { draw.timer = setTimeout(() => { if (root.firstElementChild) removeRow(root.firstElementChild); }, 900); return; } show(f); draw.timer = setTimeout(next, 650); };
