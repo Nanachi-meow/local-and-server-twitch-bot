@@ -328,12 +328,12 @@ export class EventProcessor {
     }
     if (notice === 'sub' && n?.sub) {
       this.state.counters.sub = (this.state.counters.sub || 0) + 1;
-      await this.fire('sub', { user: chatter }, { broadcasterId: bId });
+      await this.fire('sub', { user: chatter, tier: n.sub.sub_tier ?? '', prime: n.sub.is_prime === true }, { broadcasterId: bId });
       return;
     }
     if (notice === 'resub' && n?.resub) {
       this.state.counters.sub = (this.state.counters.sub || 0) + 1;
-      await this.fire('resub', { user: chatter, months: n.resub.cumulative_months ?? 0 }, { broadcasterId: bId });
+      await this.fire('resub', { user: chatter, months: n.resub.cumulative_months ?? 0, tier: n.resub.sub_tier ?? '', prime: n.resub.is_prime === true }, { broadcasterId: bId });
       return;
     }
     if (notice === 'sub_gift' && n?.sub_gift) {
@@ -341,6 +341,8 @@ export class EventProcessor {
       await this.fire('subgift', {
         user: chatter,
         recipient: n.sub_gift.recipient_user_name || 'зрителю',
+        tier: n.sub_gift.sub_tier ?? '',
+        bulk: Boolean(n.sub_gift.community_gift_id), // часть пачки: чат-виджет покажет пачку одной строкой
       }, { broadcasterId: bId });
       return;
     }
@@ -349,6 +351,8 @@ export class EventProcessor {
         kind: 'subgift', channel,
         text: `${chatter} подарил(а) ${n.community_sub_gift.count ?? '?'} подписок сообществу!`,
       });
+      // только для чат-виджета: одна строка на всю пачку (сами подарки придут отдельно, с bulk)
+      overlay.push({ kind: 'subbomb', channel, user: chatter, count: n.community_sub_gift.count ?? n.community_sub_gift.total ?? 1, tier: n.community_sub_gift.sub_tier ?? '' });
       return;
     }
     // всё остальное — просто в ленту событий

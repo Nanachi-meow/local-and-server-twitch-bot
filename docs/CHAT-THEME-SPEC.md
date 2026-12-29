@@ -56,7 +56,37 @@
 | `ghost` | bool | — | false | Призрак, парящий над чипом сабскрайбера |
 | `webs` | bool | — | false | Паутинка в углу бабла |
 | `subStar` | bool | — | true | Звёздочка саба на чипе |
-| `animIn` | строка | `scale` \| `slide` \| `fade` | `scale` | Анимация появления сообщения |
+| `animIn` | строка | `scale` `slide` `fade` `slide-right` `rise` `drop` `flip` `blur` `swing` | `scale` | Анимация появления сообщения |
+| `animOut` | строка | `shrink` `fade` `slide-left` `slide-right` `rise` `flip` `blur` | `shrink` | Анимация ухода: автоскрытие, удаление модером, лимит (лимит — только со `smooth`) |
+| `animAlert` | строка | как у `animIn` | `scale` | Появление уведомления в чате |
+| `animInMs`, `animOutMs` | число | 100–3000 | 450, 400 | Длительность, мс |
+| `smooth` | bool | — | false | Старые сообщения плавно едут вверх, лишние уходят с анимацией |
+| `layout` | строка | `chip` \| `plate` | `chip` | `chip` — ник в цветной плашке; `plate` — ник текстом над сообщением |
+| `badges` | bool | — | true | Значки ролей самого Twitch рядом с ником |
+| `glow` | число | 0–40 | 0 | Свечение плашек, px |
+| `sparkle` | bool | — | false | Искра в углу сообщения |
+| `roleStyle` | bool | — | false | Включить оформление из `roles` (тогда `chipBg`, `colorBroadcaster`, `colorModerator`, `colorVip` не работают) |
+| `icons`, `iconSize` | bool, число | 12–96 | false, 30 | Значок роли слева от сообщения и его размер, px |
+| `roles` | объект | см. ниже | — | Цвета и значок каждой роли |
+| `alertBg`, `alertBg2`, `alertText`, `alertBorder`, `alertGlow` | цвет | hex | светлые розово-сиреневые | Уведомление: фон (градиент из двух), текст, рамка, свечение |
+| `alertDecor` | строка | `ears` \| `sparks` \| `none` | `ears` | Украшение уведомления: ушки или искры |
+
+### `roles`
+
+Ключи: `broadcaster`, `lead` (главный модератор), `mod`, `vip`, `artist`, `sub`, `all` (обычный зритель).
+У каждой: `bg`, `bg2` (градиент; без `bg2` фон ровный), `text`, `border`, `glow` — цвета, `icon` — одно из
+`none` `crown` `swords` `shield` `gem` `brush` `star` `heart` `moon` `paw` `bunny` `flower` `bolt`.
+
+```json
+"roleStyle": true, "icons": true, "layout": "plate", "glow": 9,
+"roles": { "vip": { "bg": "#7a2458", "bg2": "#a8407a", "text": "#fff0f8", "border": "#ff9fd2", "glow": "#f06ab0", "icon": "gem" } }
+```
+
+Свой рисунок загружается кнопкой 📁 в конструкторе, в теме он записан как `file:<хеш>.png`. При экспорте
+картинки кладутся в тот же файл рядом с `theme` (`iconFiles`: `{ "file:…": "<base64>" }`), при импорте
+возвращаются на место. ИИ собственные `file:` придумывать не должен.
+
+Какие уведомления показывать, цитаты в ответах и BTTV — настройки виджета, а не темы: в файл не входят.
 
 Цвета — строки `#rrggbb` (можно `#rgb`, `#rrggbbaa`). Лимиты жёсткие: числа вне
 диапазона зажимаются, не-цвет заменяется дефолтом — кривой файл не сломает виджет.

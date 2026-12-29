@@ -18,7 +18,7 @@ import { DonaTimer } from './bot/donatimer.js';
 import { DonateAlerts } from './bot/donatealerts.js';
 // 🎯 сборы (цели донатов): из коробки выключены (settings.donationGoals.enabled=false)
 import { GoalsManager } from './bot/goals.js';
-import { ChatWidget, normalizeTheme, buildParts, chatRole, sanitizeHexColor, badgeInfo } from './bot/chatwidget.js';
+import { ChatWidget, normalizeTheme, normalizeNotices, buildParts, chatRole, sanitizeHexColor, badgeInfo } from './bot/chatwidget.js';
 import { chatWidgetFeed, isValidWidgetName as isChatWidgetName } from './bot/chat-widgets.js';
 import { VodAutoSave } from './bot/vod.js';
 // 🗣 озвучка чата через @silero_voice_bot (Telegram-юзербот, GramJS — необязательная зависимость)
@@ -232,6 +232,7 @@ live.setWatcher((kind, entry) => {
     if (mainDt) donaTimer.onStreamStart();
     agent.onStreamOnline(); // 🤖 счётчик токенов «за эфир» обнуляется на старте стрима
     if (entry?.login && state.channels?.[0]?.login === entry.login) void chatWidget.refreshSevenTvNow(); // 7TV: свежий список на новый стрим
+    if (entry?.login && state.channels?.[0]?.login === entry.login) void chatWidget.refreshBttv();
   } else if (kind === 'offline' && mainDt) donaTimer.onStreamEnd();
 });
 // 💰 источники донатов опрашиваются с самого старта, если включён хотя бы один:
@@ -670,6 +671,7 @@ async function startRuntime() {
     state.broadcasterName = first.displayName;
     // 💬 7TV-смайлы для чат-виджета: карта на основной канал (первый из каналов бота)
     chatWidget.startSevenTv({ broadcasterId: first.id, log: (msg, lvl) => logSystem(msg, lvl) });
+    chatWidget.startBttv({ broadcasterId: first.id });
     commands.setChannels(channels);
     processor.setChannels(channels);
 
@@ -1165,6 +1167,9 @@ const app = {
       if (a.ignoredUsers !== undefined) cur.ignoredUsers = String(a.ignoredUsers).slice(0, 500);
       if (a.roleColors !== undefined) cur.roleColors = Boolean(a.roleColors);
       if (a.showPronouns !== undefined) cur.showPronouns = Boolean(a.showPronouns);
+      if (a.showReplies !== undefined) cur.showReplies = Boolean(a.showReplies);
+      if (a.notices !== undefined && a.notices !== null && typeof a.notices === 'object') cur.notices = normalizeNotices(a.notices, cur.notices);
+      if (a.bttv !== undefined && Boolean(a.bttv) !== (cur.bttv === true)) { cur.bttv = Boolean(a.bttv); try { chatWidget.startBttv(); } catch {} }
       // 💬 свои чат-виджеты: тумблер ленты /chatw/feed и выбор для рамки 💬 общего оверлея
       if (a.customEnabled !== undefined) { cur.customEnabled = Boolean(a.customEnabled); try { chatWidgetFeed.status(); } catch {} }
       if (a.overlayCustom !== undefined) cur.overlayCustom = isChatWidgetName(a.overlayCustom) ? a.overlayCustom : '';
@@ -1559,6 +1564,8 @@ const app = {
           role: String(body?.role || 'all'),
           user: String(body?.user || 'Тест'),
           text: String(body?.text || ''),
+          reply: body?.reply === true,
+          notice: String(body?.notice || ''),
           color: body?.color, // личный цвет ника (панель не шлёт — берётся дефолт #d946ef)
         });
       }
@@ -1695,7 +1702,8 @@ const app = {
         return r;
       }
       case 'seventvrefresh': { // 💬 перекачать список 7TV-смайлов сейчас (иначе — по кешу до старта стрима)
-        return (await chatWidget.refreshSevenTvNow()) || { ok: false, error: 'нет канала' };
+        const [seven, btv] = await Promise.all([chatWidget.refreshSevenTvNow(), chatWidget.refreshBttv()]);
+        return { ...(seven || { ok: false, error: 'нет канала' }), bttv: btv };
       }
       case 'srplaylistoff': { // 📃 выключить плейлист
         const r = songs.playlistStop();

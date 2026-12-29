@@ -2072,6 +2072,9 @@ export function loadSettings() {
       ignoredUsers: '',    // ники-игнор через запятую
       roleColors: true,    // красить чип юзера по роли (стример/мод/vip)
       showPronouns: false, // местоимения из pronouns.alejo.io (внешний API, по умолчанию выключено)
+      showReplies: false,  // цитата над сообщением-ответом
+      bttv: false,         // смайлы BetterTTV (внешний сайт, по умолчанию выключено)
+      notices: {},         // уведомления строкой в чате: { follow, raid, sub, resub, subgift, cheer, tip }
       customEnabled: false, // 💬 свои чат-виджеты (/chatw/<имя>/): лента сообщений — только когда включено
       overlayCustom: '',    // свой виджет в рамке 💬 общего оверлея ('' = встроенный /chat)
       theme: { ...THEME_DEFAULTS }, // дизайн (конструктор + импорт/экспорт; спека: docs/CHAT-THEME-SPEC.md)

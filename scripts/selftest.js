@@ -4852,9 +4852,9 @@ ok('obs: ошибка переключения подсказывает дост
   });
   const cwLibRt = {};
   mergeChatWidgetThemes(cwLibRt, { themes: { [cwThemeRoundTrip.name]: cwThemeRoundTrip } }, []);
-  ok('темы-библиотека: round-trip normalizeTheme → библиотека идентичен, 27 полей без потерь (в т.ч. альфа msgBg)',
+  ok('темы-библиотека: round-trip normalizeTheme → библиотека идентичен, все поля без потерь (в т.ч. альфа msgBg)',
     JSON.stringify(cwLibRt.themes[cwThemeRoundTrip.name]) === JSON.stringify(cwThemeRoundTrip)
-    && Object.keys(cwLibRt.themes[cwThemeRoundTrip.name]).length === 27
+    && Object.keys(cwLibRt.themes[cwThemeRoundTrip.name]).length === Object.keys(THEME_DEFAULTS).length
     && cwLibRt.themes[cwThemeRoundTrip.name].msgBg === '#FEFEFE00');
   const cwHtmlSrc = fs.readFileSync(new URL('../src/public/index.html', import.meta.url), 'utf8');
   const cwPanelSrc = fs.readFileSync(new URL('../src/public/app.js', import.meta.url), 'utf8');
@@ -4915,7 +4915,7 @@ ok('obs: ошибка переключения подсказывает дост
       srv7.includes('const cached = emoteCacheRead(raw);') && srv7.includes('emoteCacheWrite(raw, body);')
       && srv7.includes('emoteInflight'));
     ok('7TV: /chat берёт 7TV-картинки сразу через бота (/emoteimg), Twitch-эмоты — напрямую с фолбэком',
-      chat7.includes('if (part.seven && part.url) {') && chat7.includes("img.src = `/emoteimg?u=${encodeURIComponent(part.url)}`;"));
+      chat7.includes('if ((part.seven || part.bttv) && part.url) {') && chat7.includes("img.src = `/emoteimg?u=${encodeURIComponent(part.url)}`;"));
     ok('7TV: свежий список на старте стрима + кнопка «обновить» в панели (seventvrefresh)',
       idx7.includes('void chatWidget.refreshSevenTvNow(); // 7TV') && idx7.includes("case 'seventvrefresh':"));
     const { emoteCachePath } = await import('../src/server.js');
@@ -4983,6 +4983,90 @@ ok('obs: ошибка переключения подсказывает дост
       return okEmpty;
     })());
 
+  // ---------- оформление по ролям, ответы, уведомления, BTTV ----------
+  {
+    const CW = await import('../src/bot/chatwidget.js');
+    const { overlay: ovBus } = await import('../src/bot/alerts.js');
+    const { alertToWidgetEvents } = await import('../src/bot/chat-widgets.js');
+    const D = CW.THEME_DEFAULTS;
+    const b = (...ids) => mkMsg({ badges: ids.map((set_id) => ({ set_id })) });
+    ok('чат-роли: главный модер и художник отдельно, vip/мод важнее художника, саб-художник — художник',
+      CW.chatRoleEx(b('lead_moderator'), '1') === 'lead' && CW.chatRoleEx(b('moderator'), '1') === 'mod'
+      && CW.chatRoleEx(b('artist-badge', 'subscriber'), '1') === 'artist' && CW.chatRoleEx(b('vip', 'artist-badge'), '1') === 'vip'
+      && CW.chatRoleEx(b('subscriber'), '1') === 'sub' && CW.chatRoleEx(mkMsg(), '1') === 'all' && CW.chatRoleEx(mkMsg({ chatter_user_id: '1' }), '1') === 'broadcaster');
+    ok('чат-ответы: ник и текст родителя, без reply — null',
+      JSON.stringify(CW.chatReply({ reply: { parent_user_name: 'Аня', parent_message_body: 'привет' } })) === '{"user":"Аня","text":"привет"}'
+      && CW.chatReply({}) === null && CW.chatReply({ reply: {} }) === null);
+
+    const old = CW.normalizeTheme({ name: 'старая', gap: 5 });
+    ok('тема: старый файл без новых полей — всё новое выключено, вид прежний',
+      old.layout === 'chip' && old.roleStyle === false && old.icons === false && old.glow === 0 && old.sparkle === false && old.smooth === false
+      && old.badges === true && old.animOut === 'shrink' && old.animInMs === 450 && old.animOutMs === 400);
+    const own = `file:${'a'.repeat(40)}.png`;
+    const th = CW.normalizeTheme({ layout: 'plate', animIn: 'rise', animOut: 'мусор', glow: 999, iconSize: 1,
+      roles: { vip: { bg: '#112233', icon: own }, mod: { bg: 'красный', icon: 'file:../../settings.json' }, левая: { bg: '#ffffff' } } });
+    ok('тема: роли — мусорный цвет/значок → дефолт, свой файл только по хешу, лишних ролей нет',
+      th.layout === 'plate' && th.animIn === 'rise' && th.animOut === 'shrink' && th.glow === 40 && th.iconSize === 12
+      && th.roles.vip.bg === '#112233' && th.roles.vip.icon === own && th.roles.mod.bg === D.roles.mod.bg && th.roles.mod.icon === D.roles.mod.icon
+      && Object.keys(th.roles).join() === CW.THEME_ROLES.join());
+    ok('чат-уведомления: из коробки выключены, патч меняет только присланное, мусор отброшен',
+      Object.values(CW.normalizeNotices()).every((v) => v === false)
+      && JSON.stringify(CW.normalizeNotices({ raid: false, x: true, tip: 'yes' }, { follow: true, raid: true }))
+        === JSON.stringify({ follow: true, raid: false, sub: false, resub: false, subgift: false, cheer: false, tip: false }));
+
+    // BTTV: канал перекрывает глобальные; 7TV важнее; выключено — карта пустая
+    const pairs = CW.bttvPairs([{ code: 'catJAM', id: 'g1' }, { code: 'LUL', id: 'g2' }], { channelEmotes: [{ code: 'catJAM', id: 'c1' }], sharedEmotes: [{ code: 'peepo', id: 's1' }] });
+    ok('BTTV: разбор ответов — глобальные + общие + канал, канал перекрывает имя', JSON.stringify(pairs) === '[["catJAM","c1"],["LUL","g2"],["peepo","s1"]]' && CW.bttvPairs(null, null).length === 0);
+    const saved7 = CW.sevenTv.map;
+    CW.sevenTv.map = new Map([['LUL', 'https://cdn.7tv.app/emote/z/2x.webp']]);
+    CW.bttv.map = new Map(pairs.map(([n, id]) => [n, CW.bttvUrl(id)]));
+    const pr = CW.buildParts({ text: 'LUL peepo ок' }).filter((p) => p.type === 'emote');
+    ok('BTTV: слова становятся смайлами, при совпадении имени берётся 7TV', pr.length === 2 && pr[0].seven === true && pr[1].bttv === true && pr[1].url === 'https://cdn.betterttv.net/emote/s1/2x.webp');
+    const cwB = new CW.ChatWidget({ settings: { chatWidget: { bttv: false } } });
+    cwB.startBttv({ broadcasterId: '1' });
+    ok('BTTV: галка снята — смайлы не подставляются и в сеть не ходим', CW.bttv.map.size === 0 && (await cwB.refreshBttv()).off === true);
+    CW.sevenTv.map = saved7;
+
+    const got = [];
+    const tap = (ev) => got.push(ev);
+    ovBus.listeners.add(tap);
+    cwSettings.chatWidget.enabled = true;
+    cw.test({ role: 'artist' }); cw.test({ role: 'lead', reply: true }); cw.test({ notice: 'subbomb', user: 'Аня' });
+    const badNotice = cw.test({ notice: 'левое' });
+    cw.handleChat({ ...b('artist-badge'), cheer: { bits: 50 }, reply: { parent_user_login: 'kto', parent_message_body: 'что' } }, '1');
+    ovBus.listeners.delete(tap);
+    ok('чат-виджет: payload несёт roleEx, reply и битсы; тест уведомления идёт отдельным видом (алерты не дёргает)',
+      got[0].role === 'all' && got[0].roleEx === 'artist' && got[1].role === 'mod' && got[1].roleEx === 'lead' && got[1].reply.user === 'Зритель'
+      && got[2].kind === 'chatnotice' && got[2].of === 'subbomb' && got[2].count === 5 && Boolean(badNotice.error)
+      && got[3].roleEx === 'artist' && got[3].role === 'all' && got[3].bits === 50 && got[3].reply.user === 'kto');
+    ok('свои чат-виджеты: уровень сабки доходит (наш 1/2/3, SE 1000/2000/3000/prime), без уровня — первый',
+      alertToWidgetEvents({ kind: 'sub', user: 'a', tier: '3000' }).n.data.tier === 3 && alertToWidgetEvents({ kind: 'resub', user: 'a', months: 2, tier: '2000' }).se.event.tier === '2000'
+      && alertToWidgetEvents({ kind: 'sub', user: 'a', tier: '1000', prime: true }).se.event.tier === 'prime' && alertToWidgetEvents({ kind: 'sub', user: 'a' }).n.data.tier === 1);
+
+    // страница и панель держат те же списки, что сервер
+    const chatP2 = fs.readFileSync(new URL('../src/public/chat.html', import.meta.url), 'utf8');
+    const panelP2 = fs.readFileSync(new URL('../src/public/app.js', import.meta.url), 'utf8');
+    const htmlP2 = fs.readFileSync(new URL('../src/public/index.html', import.meta.url), 'utf8');
+    ok('чат-страница: есть все анимации и все значки из списков темы',
+      CW.THEME_ANIM_IN.every((a) => chatP2.includes(`@keyframes cw-in-${a} `)) && CW.THEME_ANIM_OUT.every((a) => chatP2.includes(`@keyframes cw-out-${a} `))
+      && CW.THEME_ICONS.filter((i) => i !== 'none').every((i) => chatP2.includes(`\n  ${i}: svg24(`)));
+    const rd = /const CW_ROLE_DEFAULTS = (\{[\s\S]*?\n\});/.exec(panelP2);
+    ok('панель: цвета ролей по умолчанию = серверные, анимации и значки в списках все',
+      JSON.stringify(new Function(`return ${rd[1]}`)()) === JSON.stringify(D.roles)
+      && [...CW.THEME_ANIM_IN, ...CW.THEME_ANIM_OUT].every((a) => htmlP2.includes(`<option value="${a}">`)) && CW.THEME_ICONS.every((i) => panelP2.includes(`['${i}', `)));
+
+    const { saveChatIcon } = await import('../src/server.js');
+    const icDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cw-icons-'));
+    const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(8)]);
+    const ic1 = saveChatIcon(png.toString('base64'), icDir), ic2 = saveChatIcon(`data:image/png;base64,${png.toString('base64')}`, icDir);
+    const bad = (v) => { try { saveChatIcon(v, icDir); return false; } catch { return true; } };
+    ok('значки ролей: имя по хешу (повтор — тот же файл), svg/не картинка/пусто/больше 512 КБ — отказ',
+      CW.CHAT_ICON_RE.test(ic1) && ic1 === ic2 && fs.readdirSync(icDir).length === 1
+      && bad(Buffer.from('<svg onload="x"/>').toString('base64')) && bad(Buffer.from('текст').toString('base64')) && bad('')
+      && bad(Buffer.concat([png, Buffer.alloc(513 * 1024)]).toString('base64')));
+    fs.rmSync(icDir, { recursive: true, force: true });
+  }
+
   // ---------- /emoteimg: голый allowlist хостов ----------
   const { emoteUrlAllowed, EMOTE_HOSTS, isAllowedHost } = await import('../src/server.js');
   ok('emoteimg: jtvnw и cdn.7tv.app в белом списке, сторонний домен/http/мусор — отказ',
@@ -4992,7 +5076,7 @@ ok('obs: ошибка переключения подсказывает дост
     && emoteUrlAllowed('http://static-cdn.jtvnw.net/emoticons/v2/25/default/dark/3.0') === false
     && emoteUrlAllowed('не url') === false
     && emoteUrlAllowed('https://static-cdn.jtvnw.net.evil.com/25') === false
-    && EMOTE_HOSTS.size === 2);
+    && EMOTE_HOSTS.size === 3);
 
   // ---------- /api/avatar: аватарка твич-стримера в карточках «Благодарностей» ----------
   const { sanitizeAvatarLogin, resolveAvatarUrl } = await import('../src/server.js');

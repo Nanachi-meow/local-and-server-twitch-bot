@@ -32,10 +32,7 @@
     width: 100%;
   }
 
-  .cw-row { animation: cw-in-scale .45s ease; max-width: 100%; }
-  [data-anim="slide"] .cw-row { animation-name: cw-in-slide; }
-  [data-anim="fade"] .cw-row { animation-name: cw-in-fade; }
-  .cw-row.cw-out { animation: cw-out .4s ease forwards !important; }
+  .cw-row { max-width: 100%; } /* анимации появления/ухода ставит playIn/removeRow (имя и длительность — из темы) */
 
   .cw-namebox { display: flex; align-items: center; position: relative; margin-left: 13px; }
   .cw-gem { position: absolute; left: -13px; width: 26px; height: 26px; }
@@ -96,7 +93,53 @@
     100% { transform: translateX(0); opacity: 1; }
   }
   @keyframes cw-in-fade { 0% { opacity: 0; } 100% { opacity: 1; } }
-  @keyframes cw-out { to { transform: translateY(10px) scale(.8); opacity: 0; } }
+  @keyframes cw-in-slide-right { 0% { transform: translateX(60px); opacity: 0; } 100% { transform: none; opacity: 1; } }
+  @keyframes cw-in-rise { 0% { transform: translateY(36px); opacity: 0; } 100% { transform: none; opacity: 1; } }
+  @keyframes cw-in-drop { 0% { transform: translateY(-40px); opacity: 0; } 70% { transform: translateY(5px); opacity: 1; } 100% { transform: none; } }
+  @keyframes cw-in-flip { 0% { transform: perspective(700px) rotateX(-85deg); opacity: 0; } 100% { transform: perspective(700px) rotateX(0); opacity: 1; } }
+  @keyframes cw-in-blur { 0% { filter: blur(14px); opacity: 0; } 100% { filter: blur(0); opacity: 1; } }
+  @keyframes cw-in-swing { 0% { transform: rotate(-9deg) translateX(-30px); opacity: 0; } 55% { transform: rotate(3deg); opacity: 1; } 80% { transform: rotate(-1deg); } 100% { transform: none; } }
+  @keyframes cw-out-shrink { to { transform: translateY(10px) scale(.8); opacity: 0; } }
+  @keyframes cw-out-fade { to { opacity: 0; } }
+  @keyframes cw-out-slide-left { to { transform: translateX(-70px); opacity: 0; } }
+  @keyframes cw-out-slide-right { to { transform: translateX(70px); opacity: 0; } }
+  @keyframes cw-out-rise { to { transform: translateY(-36px); opacity: 0; } }
+  @keyframes cw-out-flip { to { transform: perspective(700px) rotateX(85deg); opacity: 0; } }
+  @keyframes cw-out-blur { to { filter: blur(14px); opacity: 0; } }
+
+  /* ---- раскладка «плашка»: ник над сообщением ---- */
+  .cw-plate .cw-namebox { margin-left: var(--cw-ind, 0px); padding-left: 8px; }
+  .cw-plate .cw-chip { background: none !important; padding: 0; border-radius: 0; overflow: visible; text-shadow: 0 1px 3px rgba(0, 0, 0, .85), 0 0 var(--cw-glow, 0px) var(--r-glow, transparent); }
+  .cw-plate .cw-substar { position: static; transform: none; display: inline-block; width: .95em; height: .95em; margin-left: .35em; vertical-align: -.1em; }
+  .cw-plate .cw-msgbox { margin-left: 0; margin-top: 4px; max-width: 100%; }
+  .cw-plate .cw-bubble { padding: 9px 18px; }
+  .cw-msgbox.cw-ind { margin-left: var(--cw-ind); max-width: calc(100% - var(--cw-ind)); }
+
+  /* свой цвет каждой роли и свечение */
+  .cw-role .cw-chip { background: linear-gradient(100deg, var(--r-bg), var(--r-bg2)); }
+  .cw-role .cw-bubble { border-color: var(--r-border); }
+  .cw-role.cw-plate .cw-bubble { background: linear-gradient(100deg, var(--r-bg), var(--r-bg2)); color: var(--r-text); }
+  .cw-glow .cw-bubble { box-shadow: 0 0 var(--cw-glow) var(--r-glow, var(--msg-border)); }
+
+  /* значок роли и точки к сообщению */
+  .cw-icon { position: absolute; top: 50%; left: calc(-1 * var(--cw-ind)); width: var(--cw-icon); height: var(--cw-icon); margin-top: calc(var(--cw-icon) / -2); color: var(--r-border, #fff); filter: drop-shadow(0 0 4px var(--r-glow, rgba(0, 0, 0, .7))); }
+  .cw-icon svg, .cw-icon img { width: 100%; height: 100%; display: block; object-fit: contain; }
+  .cw-dots { position: absolute; top: 50%; left: -17px; width: 13px; height: 3px; margin-top: -1.5px; background: radial-gradient(circle, var(--r-border, #fff) 1.4px, transparent 1.6px) 0 0 / 4.4px 3px; opacity: .75; }
+  .cw-spark { position: absolute; top: -11px; right: -11px; width: 23px; height: 23px; color: var(--r-border, #fff); filter: drop-shadow(0 0 4px var(--r-glow, transparent)); animation: cw-twinkle 3.2s ease-in-out infinite; }
+  .cw-spark.left { right: auto; left: -11px; animation-delay: -1.6s; }
+  @keyframes cw-twinkle { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(.72) rotate(14deg); opacity: .65; } }
+
+  /* ответ: цитата над текстом */
+  .cw-quote { display: block; max-width: 26em; margin-bottom: 5px; padding: 3px 9px; border-left: 3px solid var(--r-border, var(--msg-border)); border-radius: 5px; background: rgba(255, 255, 255, .1); font-size: .78em; line-height: 1.35; opacity: .9; }
+  .cw-quote b, .cw-quote span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  /* уведомление в чате */
+  .cw-notice .cw-namebox { margin-left: var(--cw-ind, 0px); padding-left: 8px; }
+  .cw-notice .cw-cap { font-weight: 700; font-size: .85em; color: var(--n-bg); text-shadow: 0 1px 3px rgba(0, 0, 0, .85), 0 0 var(--cw-glow, 0px) var(--r-glow); }
+  .cw-notice .cw-msgbox { margin-left: 0; margin-top: 4px; max-width: 100%; }
+  .cw-notice .cw-msgbox.cw-ind { margin-left: var(--cw-ind); max-width: calc(100% - var(--cw-ind)); }
+  .cw-notice .cw-bubble { background: linear-gradient(100deg, var(--n-bg), var(--n-bg2)); color: var(--n-text); border-color: var(--r-border); padding: 9px 20px; }
+  .cw-ears { position: absolute; top: -15px; right: 16px; width: 50px; height: 19px; }
   @keyframes cw-float { 0%, 100% { transform: translateY(0); } 60% { transform: translateY(-10px); } }
   @keyframes cw-blink { 0%, 100% { opacity: 1; } 48% { opacity: 1; } 50% { opacity: 0; } 52% { opacity: 1; } }
 </style>
@@ -122,6 +165,25 @@ const GHOST_SVG = `<svg class="cw-ghost" viewBox="0 0 40 46">
   <path d="M16 27q4 3 8 0" stroke="#141520" stroke-width="2" fill="none" stroke-linecap="round"/>
 </svg>`;
 
+const svg24 = (body) => `<svg viewBox="0 0 24 24" fill="currentColor" stroke-linejoin="round" stroke-linecap="round">${body}</svg>`;
+const ICONS = {
+  crown: svg24('<path d="M3 18.5 1.8 7.6 7 11.4 12 4l5 7.4 5.2-3.8L21 18.5Z"/><rect x="3" y="19.6" width="18" height="2.2" rx="1"/>'),
+  swords: svg24('<g fill="none" stroke="currentColor" stroke-width="2.4"><path d="M4 3.5 17 17M20 3.5 7 17M13.6 20l6-6M10.4 20l-6-6M17.6 18l3 3M6.4 18l-3 3"/></g>'),
+  shield: svg24('<path d="M12 1.8 21 5v6.6c0 5-3.6 8.7-9 10.8-5.4-2.1-9-5.8-9-10.8V5Z"/><path d="m8 11.6 3 3 5.2-5.6" fill="none" stroke="rgba(0,0,0,.45)" stroke-width="2.2"/>'),
+  gem: svg24('<path d="M6.2 3.5h11.6L22.5 9.4 12 21.5 1.5 9.4Z"/><path d="M1.5 9.4h21M8.3 9.4 12 21M15.7 9.4 12 21M8.3 9.4 12 3.5l3.7 5.9" fill="none" stroke="rgba(0,0,0,.35)" stroke-width="1.2"/>'),
+  brush: svg24('<path d="M21.7 2.3c-1.2-1.2-2.8-.6-3.8.3L9 11.2l3.8 3.8 8.6-8.9c.9-1 1.5-2.6.3-3.8Z"/><path d="M7.7 12.5c-2.7 0-4 1.9-4 4 0 1.9-.9 3-2 3.5 1.3 1.2 3.2 1.9 5 1.9 3 0 5.1-2 5.1-4.9 0-.3 0-.6-.1-.8Z"/>'),
+  star: svg24('<path d="M12 1.8 15 8.5l7.3.8-5.4 4.9 1.5 7.2L12 17.7l-6.4 3.7 1.5-7.2L1.7 9.3 9 8.5Z"/>'),
+  heart: svg24('<path d="M12 21.3C5.5 16.5 1.8 12.9 1.8 8.5c0-3.2 2.4-5.5 5.4-5.5 2 0 3.8 1 4.8 2.7C13 4 14.8 3 16.8 3c3 0 5.4 2.3 5.4 5.5 0 4.4-3.7 8-10.2 12.8Z"/>'),
+  moon: svg24('<path d="M20.8 14.8A9.7 9.7 0 0 1 9.2 3.2a9.7 9.7 0 1 0 11.6 11.6Z"/><path d="m17.5 3 .9 2.6 2.6.9-2.6.9-.9 2.6-.9-2.6-2.6-.9 2.6-.9Z"/>'),
+  paw: svg24('<ellipse cx="4.8" cy="11" rx="2.3" ry="3"/><ellipse cx="9.2" cy="5.8" rx="2.4" ry="3.2"/><ellipse cx="14.8" cy="5.8" rx="2.4" ry="3.2"/><ellipse cx="19.2" cy="11" rx="2.3" ry="3"/><path d="M12 11.3c-3.3 0-6.4 3.6-6.4 6.7 0 2 1.5 3 3.2 3 1.2 0 2-.5 3.2-.5s2 .5 3.2.5c1.7 0 3.2-1 3.2-3 0-3.1-3.1-6.7-6.4-6.7Z"/>'),
+  bunny: svg24('<path d="M7.3 1.5c-2 0-2.5 3-1.9 5.7.3 1.5.9 2.9 1.7 4A6.6 6.6 0 0 0 5 16c0 3.6 3.1 6 7 6s7-2.4 7-6a6.6 6.6 0 0 0-2.1-4.8c.8-1.1 1.4-2.5 1.7-4 .6-2.7.1-5.7-1.9-5.7-2.1 0-3.3 3.7-3.5 7.7a10 10 0 0 0-2.4 0c-.2-4-1.4-7.7-3.5-7.7Z"/><g fill="rgba(0,0,0,.5)"><circle cx="9.3" cy="15.3" r="1.1"/><circle cx="14.7" cy="15.3" r="1.1"/><path d="M11 17.6h2l-1 1.2Z"/></g>'),
+  flower: svg24('<g><circle cx="12" cy="5.6" r="4"/><circle cx="18.2" cy="10.1" r="4"/><circle cx="15.8" cy="17.4" r="4"/><circle cx="8.2" cy="17.4" r="4"/><circle cx="5.8" cy="10.1" r="4"/></g><circle cx="12" cy="12.2" r="3" fill="rgba(0,0,0,.4)"/>'),
+  bolt: svg24('<path d="M14.5 1.5 4 13.7h6.6L9.2 22.5 20 9.9h-6.9Z"/>'),
+  gift: svg24('<path d="M2.5 7.5h8.3v4H2.5Zm10.7 0h8.3v4h-8.3ZM4 13h6.8v8.5H4Zm9.2 0H20v8.5h-6.8Z"/><path d="M12 7C9.5 7 6 6.3 6 4.2 6 1.2 10.5 1.3 12 7Zm0 0c2.5 0 6-.7 6-2.8C18 1.2 13.5 1.3 12 7Z" fill="none" stroke="currentColor" stroke-width="1.9"/>'),
+};
+const SPARK_SVG = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M10 3c.9 5 2.2 6.5 7 7.5-4.8 1-6.1 2.5-7 7.5-.9-5-2.2-6.5-7-7.5 4.8-1 6.1-2.5 7-7.5Z"/><path d="M19 14.5c.4 2.2 1 2.9 3 3.3-2 .4-2.6 1.1-3 3.3-.4-2.2-1-2.9-3-3.3 2-.4 2.6-1.1 3-3.3Z"/></svg>';
+const EARS_SVG = '<svg class="cw-ears" viewBox="0 0 50 19"><g fill="var(--n-bg2)" stroke="var(--r-border)" stroke-width="2" stroke-linejoin="round"><path d="M2 19C3 11 5 5 9 1.5c4.5 3 7.5 8 9 17.5M32 19c1.5-9.5 4.5-14.5 9-17.5C45 5 47 11 48 19"/></g><path d="M6.3 19c.4-5 1.3-8.5 3-11 2 2.5 3.5 6 4.2 11ZM36.5 19c.7-5 2.2-8.5 4.2-11 1.7 2.5 2.6 6 3 11Z" fill="var(--r-glow)"/></svg>';
+
 const root = document.getElementById('scaler');
 const chatRoot = document.getElementById('chat-root');
 const conn = document.getElementById('conn');
@@ -129,7 +191,7 @@ const conn = document.getElementById('conn');
 // ---------- настройки (тема — см. docs/CHAT-THEME-SPEC.md) ----------
 const DEFAULTS = {
   enabled: false, limit: 15, hideAfter: 999, hideCommands: true, ignoredUsers: '',
-  roleColors: true, showPronouns: false,
+  roleColors: true, showPronouns: false, showReplies: false, notices: {},
   theme: {
     name: 'чистая', x: 40, y: 40, maxWidth: 80, gap: 24, scale: 100,
     fontFamily: '', fontSize: 16,
@@ -137,9 +199,13 @@ const DEFAULTS = {
     msgBg: '#141520', msgColor: '#a6a9d3', msgBorder: '#6a6d98', msgBorderWidth: 2, msgRadius: 15, msgPaper: false,
     colorBroadcaster: '#f1592a', colorModerator: '#edb872', colorVip: '#a672ed',
     ghost: false, webs: false, subStar: true, animIn: 'scale',
+    animOut: 'shrink', animAlert: 'scale', animInMs: 450, animOutMs: 400, smooth: false,
+    layout: 'chip', badges: true, glow: 0, sparkle: false, roleStyle: false, icons: false, iconSize: 30, roles: {},
+    alertBg: '#ffe3f1', alertBg2: '#e9c8ff', alertText: '#4a1f52', alertBorder: '#ffffff', alertGlow: '#ff9fd2', alertDecor: 'ears',
   },
 };
 let cfg = JSON.parse(JSON.stringify(DEFAULTS));
+const PREVIEW = new URLSearchParams(location.search).get('preview') === '1';
 let cfgReady = false;      // конфиг загружен (до этого — события в буфер)
 const pending = [];        // события, пришедшие раньше конфига
 
@@ -192,7 +258,18 @@ function applyCfg(c = {}) {
   b.style.setProperty('--cw-y', `${t.y}px`);   // низ колонки (CSS: bottom)
   // ширина колонки — точная математика cwColumnWidth: башня не шире окна
   chatRoot.style.width = `${cwColumnWidth(window.innerWidth, t.x, t.maxWidth)}px`;
-  chatRoot.dataset.anim = t.animIn;
+  // свечение, искры и ушки выступают за плашки, а колонка режет всё снаружи — раздвигаем её края за счёт отступов
+  const need = t.glow || t.sparkle ? Math.max(14, Math.round(t.glow * 1.6)) : 0;
+  const padX = Math.min(t.x, need), padY = Math.min(t.y, need);
+  chatRoot.style.padding = need ? `0 ${need}px ${padY}px ${padX}px` : '';
+  if (need) {
+    b.style.setProperty('--cw-x', `${t.x - padX}px`);
+    b.style.setProperty('--cw-y', `${t.y - padY}px`);
+    chatRoot.style.width = `${cwColumnWidth(window.innerWidth, t.x, t.maxWidth) + padX}px`;
+  }
+  b.style.setProperty('--cw-glow', `${t.glow}px`);
+  b.style.setProperty('--cw-icon', `${t.iconSize}px`);
+  b.style.setProperty('--cw-ind', `${t.icons ? t.iconSize + 22 : 0}px`);
   root.style.transform = `scale(${t.scale / 100})`;
   root.style.fontFamily = t.fontFamily || '';
 }
@@ -232,16 +309,146 @@ function chipColor(role) {
   return cfg.roleColors ? (chipColorMap()[role] ?? cfg.theme.chipBg) : cfg.theme.chipBg;
 }
 
+// подробная роль; от старого бота (без roleEx) приходит только role
+const roleKey = (ev) => ev.roleEx || (ev.role === 'viewer' ? 'all' : ev.role) || 'all';
+/** Оформление роли из темы или null (выключено — работают общие цвета). */
+function roleStyleOf(ev) {
+  const t = cfg.theme;
+  if (!t.roleStyle) return null;
+  return t.roles?.[cfg.roleColors ? roleKey(ev) : 'all'] ?? t.roles?.all ?? null;
+}
+function setVars(el, vars) { for (const [k, v] of Object.entries(vars)) el.style.setProperty(k, v); }
+
+/** Значок: встроенный рисунок по имени, свой файл или null. Имена и адреса проверяются — в разметку чужое не попадает. */
+function iconEl(name) {
+  const el = document.createElement('div');
+  el.className = 'cw-icon';
+  if (Object.prototype.hasOwnProperty.call(ICONS, name)) { el.innerHTML = ICONS[name]; return el; }
+  const m = /^file:([0-9a-f]{40}\.(?:png|gif|webp|jpg))$/.exec(String(name ?? ''));
+  if (!m) return null;
+  const img = document.createElement('img');
+  img.src = `/chat-icon/${m[1]}`;
+  img.onerror = () => el.remove();
+  el.appendChild(img);
+  return el;
+}
+function addIcon(msgbox, name) {
+  if (!cfg.theme.icons) return;
+  msgbox.classList.add('cw-ind'); // место держим и без значка — плашки стоят ровно
+  const el = iconEl(name);
+  if (!el) return;
+  const dots = document.createElement('div');
+  dots.className = 'cw-dots';
+  msgbox.append(el, dots);
+}
+function addSpark(msgbox, left = false) {
+  const s = document.createElement('div');
+  s.className = 'cw-spark' + (left ? ' left' : '');
+  s.innerHTML = SPARK_SVG;
+  msgbox.appendChild(s);
+}
+
+// ---------- появление, уход, плавный сдвиг ----------
+function playIn(row, name) {
+  row.style.animation = `cw-in-${name} ${cfg.theme.animInMs}ms ease both`;
+  row.addEventListener('animationend', (e) => { if (e.target === row && !row.classList.contains('cw-out')) row.style.animation = ''; });
+}
+/** Расстояния рядов до низа колонки (по раскладке, без учёта анимаций). */
+function rowsFromBottom() {
+  const first = root.firstElementChild;
+  const map = new Map();
+  if (first) for (const r of root.children) map.set(r, root.offsetHeight - (r.offsetTop - first.offsetTop));
+  return map;
+}
+/** Меняем DOM, а оставшиеся ряды доезжают до новых мест. composite:'add' — не спорит с анимацией появления. */
+function shiftRows(change) {
+  if (!cfg.theme.smooth) { change(); return; }
+  const before = rowsFromBottom();
+  change();
+  for (const [r, d] of rowsFromBottom()) {
+    const dy = before.has(r) ? d - before.get(r) : 0;
+    if (dy) r.animate([{ transform: `translateY(${dy}px)` }, { transform: 'translateY(0)' }], { duration: Math.min(600, cfg.theme.animInMs), easing: 'ease-out', composite: 'add' });
+  }
+}
+function removeRow(row) {
+  if (row.classList.contains('cw-out')) return;
+  row.classList.add('cw-out');
+  row.style.animation = `cw-out-${cfg.theme.animOut} ${cfg.theme.animOutMs}ms ease forwards`;
+  setTimeout(() => shiftRows(() => row.remove()), cfg.theme.animOutMs + 50);
+}
+/** Ряд на экран: лимит, автоскрытие — общее для сообщений и уведомлений. */
+function putRow(row, anim) {
+  shiftRows(() => root.appendChild(row));
+  playIn(row, anim);
+  // лимит: старые сообщения улетают
+  if (cfg.theme.smooth) {
+    const live = [...root.children].filter((r) => !r.classList.contains('cw-out'));
+    for (const r of live.slice(0, Math.max(0, live.length - cfg.limit))) removeRow(r);
+    while (root.children.length > cfg.limit + 10) root.firstChild.remove(); // шквал сообщений: не копим уходящие
+  } else {
+    while (root.children.length > cfg.limit) root.firstChild.remove();
+  }
+  // авто-скрытие
+  const secs = Math.max(3, Number(cfg.hideAfter) || 999);
+  if (secs < 999 && !PREVIEW) setTimeout(() => removeRow(row), secs * 1000);
+}
+
+// ---------- уведомления строкой в чате (фоллоу, рейд, сабки, битсы, донаты) ----------
+const plural = (n, one, few, many) => { const a = Math.abs(n) % 100, b = a % 10; return a > 10 && a < 20 ? many : b === 1 ? one : b > 1 && b < 5 ? few : many; };
+const tierText = (ev) => { const n = Math.round(Number(ev.tier) / 1000); return n === 2 || n === 3 ? `, уровень ${n}` : ''; };
+const NOTICES = {
+  follow: () => ['новый фолловер', 'heart', 'теперь с нами!'],
+  raid: (e) => { const n = Math.max(0, Number(e.viewers) || 0); return ['рейд', 'bolt', n ? `приводит ${n} ${plural(n, 'зрителя', 'зрителей', 'зрителей')}!` : 'врывается с рейдом!']; },
+  sub: (e) => ['новая подписка', 'star', `оформляет подписку${tierText(e)}!`],
+  resub: (e) => { const n = Math.max(1, Number(e.months) || 1); return ['продление подписки', 'star', `с нами уже ${n} ${plural(n, 'месяц', 'месяца', 'месяцев')}${tierText(e)}!`]; },
+  subgift: (e) => ['подарок', 'gift', `дарит подписку → ${e.recipient || 'зрителю'}${tierText(e)}`],
+  subbomb: (e) => { const n = Math.max(1, Number(e.count) || 1); return ['подарки', 'gift', `дарит чату ${n} ${plural(n, 'подписку', 'подписки', 'подписок')}${tierText(e)}!`]; },
+  cheer: (e) => { const n = Number(e.bits) || 0; return ['битсы', 'gem', `отправляет ${n} ${plural(n, 'битс', 'битса', 'битсов')}!`]; },
+  tip: (e) => ['донат', 'flower', `поддерживает на ${e.amount}!`],
+};
+function addNotice(kind, ev) {
+  const make = NOTICES[kind];
+  if (!make || (!ev.test && !(cfg.enabled && cfg.notices?.[kind === 'subbomb' ? 'subgift' : kind] === true))) return;
+  if (kind === 'subgift' && ev.bulk) return; // пачка уже показана одной строкой
+  const t = cfg.theme;
+  const [cap, icon, text] = make(ev);
+  const row = document.createElement('div');
+  row.className = 'cw-row cw-notice' + (t.glow ? ' cw-glow' : '');
+  setVars(row, { '--n-bg': t.alertBg, '--n-bg2': t.alertBg2, '--n-text': t.alertText, '--r-border': t.alertBorder, '--r-glow': t.alertGlow });
+  const namebox = document.createElement('div');
+  namebox.className = 'cw-namebox';
+  const capEl = document.createElement('div');
+  capEl.className = 'cw-cap';
+  capEl.textContent = cap;
+  namebox.appendChild(capEl);
+  const msgbox = document.createElement('div');
+  msgbox.className = 'cw-msgbox';
+  if (t.alertDecor === 'ears') msgbox.insertAdjacentHTML('beforeend', EARS_SVG);
+  const bubble = document.createElement('div');
+  bubble.className = 'cw-bubble cw-nopaper';
+  const who = document.createElement('b');
+  who.textContent = ev.user || 'кто-то';
+  bubble.append(who, ` ${text}`);
+  msgbox.appendChild(bubble);
+  addIcon(msgbox, icon);
+  if (t.alertDecor === 'sparks') { addSpark(msgbox); addSpark(msgbox, true); }
+  row.append(namebox, msgbox);
+  putRow(row, t.animAlert);
+}
+
 function addMessage(ev) {
   const t = cfg.theme;
   if (!cfg.enabled && !ev.test) return;
   const row = document.createElement('div');
-  row.className = 'cw-row';
+  const rs = roleStyleOf(ev);
+  row.className = 'cw-row' + (t.layout === 'plate' ? ' cw-plate' : '') + (rs ? ' cw-role' : '') + (t.glow ? ' cw-glow' : '');
   if (ev.msgId) row.dataset.msgId = ev.msgId;   // модер удалил сообщение — убираем (kind:'chatdel')
   if (ev.userId) row.dataset.userId = ev.userId; // бан/таймаут — убираем все сообщения юзера
   const emotes = (ev.parts ?? []).filter((p) => p?.type === 'emote');
   const emoteOnly = emotes.length && (ev.parts ?? []).every((p) => p?.type !== 'text' || !String(p.text).trim());
-  const color = chipColor(ev.role);
+  const color = rs ? rs.bg : chipColor(ev.role);
+  if (rs) setVars(row, { '--r-bg': rs.bg, '--r-bg2': rs.bg2, '--r-text': rs.text, '--r-border': rs.border, '--r-glow': rs.glow });
+  else setVars(row, { '--r-border': color, '--r-glow': color });
 
   // чип юзера
   const namebox = document.createElement('div');
@@ -249,9 +456,10 @@ function addMessage(ev) {
   if (t.gem) namebox.innerHTML = GEM_SVG(color);
   const chip = document.createElement('div');
   chip.className = 'cw-chip' + ((ev.sub && t.subStar) ? '' : ' no-star');
-  chip.style.background = color;
-  // значки ролей из Twitch (broadcaster/mod/vip/artist) — базовое поведение, от темы не зависит
-  for (const b of (ev.badges ?? [])) {
+  if (rs) chip.style.color = t.layout === 'plate' ? rs.border : rs.text;
+  else chip.style.background = color;
+  // значки ролей из Twitch (broadcaster/mod/vip/artist)
+  for (const b of (t.badges === false ? [] : ev.badges ?? [])) {
     const url = ev.badgeUrls?.[b.id];
     if (!url) continue;
     const img = document.createElement('img');
@@ -263,7 +471,7 @@ function addMessage(ev) {
   }
   chip.appendChild(document.createTextNode(ev.user || ev.login || 'зритель'));
   // личный цвет ника из Twitch (тумблер темы useTwitchColor); фон чипа не трогаем
-  if (t.useTwitchColor !== false && ev.color) chip.style.color = nickTextColor(ev.color, color, t.chipColor);
+  if (t.useTwitchColor !== false && ev.color) chip.style.color = t.layout === 'plate' ? ev.color : nickTextColor(ev.color, color, rs ? rs.text : t.chipColor);
   if (ev.sub && t.subStar) chip.insertAdjacentHTML('beforeend', SUBSTAR_SVG);
   if (ev.sub && t.ghost) {
     const ghost = document.createElement('div');
@@ -288,6 +496,16 @@ function addMessage(ev) {
   }
   const bubble = document.createElement('div');
   bubble.className = 'cw-bubble' + (t.msgPaper ? '' : ' cw-nopaper') + (emoteOnly ? ' cw-emote-only' : '');
+  if (cfg.showReplies && ev.reply?.user) {
+    const q = document.createElement('div');
+    q.className = 'cw-quote';
+    const qn = document.createElement('b');
+    qn.textContent = `↩ ${ev.reply.user}`;
+    const qt = document.createElement('span');
+    qt.textContent = ev.reply.text || '';
+    q.append(qn, qt);
+    bubble.appendChild(q);
+  }
   const p = document.createElement('p');
   if (ev.isAction) p.className = 'cw-action';
   for (const part of (ev.parts ?? [{ type: 'text', text: ev.text ?? '' }])) {
@@ -297,8 +515,8 @@ function addMessage(ev) {
       img.alt = part.name || 'emote';
       img.title = part.name || '';
       // 7TV прилетает готовым url; Twitch-эмоты — стандартный CDN (3.0 — крупнее/чётче)
-      if (part.seven && part.url) {
-        // 7TV — сразу через бота: его CDN у нас режется/виснет, а бот держит картинки в кеше на диске
+      if ((part.seven || part.bttv) && part.url) {
+        // 7TV и BTTV — сразу через бота: его CDN у нас режется/виснет, а бот держит картинки в кеше на диске
         img.src = `/emoteimg?u=${encodeURIComponent(part.url)}`;
         img.onerror = () => img.remove();
       } else {
@@ -316,20 +534,11 @@ function addMessage(ev) {
   }
   bubble.appendChild(p);
   msgbox.appendChild(bubble);
+  addIcon(msgbox, (rs ?? t.roles?.[roleKey(ev)])?.icon);
+  if (t.sparkle) addSpark(msgbox);
   row.append(namebox, msgbox);
-  root.appendChild(row);
-
-  // лимит: старые сообщения улетают
-  while (root.children.length > cfg.limit) root.firstChild.remove();
-
-  // авто-скрытие
-  const secs = Math.max(3, Number(cfg.hideAfter) || 999);
-  if (secs < 999) {
-    setTimeout(() => {
-      row.classList.add('cw-out');
-      setTimeout(() => row.remove(), 450);
-    }, secs * 1000);
-  }
+  putRow(row, t.animIn);
+  if (ev.bits > 0) addNotice('cheer', ev);
 }
 
 // удаления в чате (channel.chat.message_delete / clear_user_messages / clear): ряд уезжает той же анимацией
@@ -337,16 +546,21 @@ function onChatDelete(ev) {
   const rows = [...root.querySelectorAll('.cw-row')].filter((r) => ev.all
     || (ev.msgId && r.dataset.msgId === ev.msgId)
     || (ev.userId && r.dataset.userId === ev.userId));
-  for (const row of rows) {
-    row.classList.add('cw-out');
-    setTimeout(() => row.remove(), 450);
-  }
+  for (const row of rows) removeRow(row);
 }
 
 function onChatEvent(ev) {
   if (!cfgReady) { pending.push(ev); return; } // конфиг ещё не приехал — буфер
-  addMessage(ev);
+  addAny(ev);
 }
+/** Событие ленты → сообщение или уведомление. */
+function addAny(ev) {
+  if (ev.kind === 'chatnotice') addNotice(ev.of, ev); // тест из панели
+  else if (ev.kind === 'donate-alert') addNotice('tip', ev);
+  else if (Object.prototype.hasOwnProperty.call(NOTICES, ev.kind)) addNotice(ev.kind, ev);
+  else addMessage(ev);
+}
+const NOTICE_KINDS = ['follow', 'raid', 'sub', 'resub', 'subgift', 'subbomb', 'donate-alert', 'chatnotice'];
 
 // ---------- SSE: живой реконнект (рестарт бота не убивает страницу) ----------
 // Багрепорт хозяйки ×2: после рестарта бота нативный автоконнект EventSource в
@@ -400,16 +614,16 @@ function connectFeed() {
         applyCfg(ev);
         if (!cfgReady) {
           cfgReady = true;
-          for (const evp of pending.splice(0)) addMessage(evp);
+          for (const evp of pending.splice(0)) addAny(evp);
         }
         return;
       }
-      if (ev.kind === 'chat') onChatEvent(ev);
+      if (ev.kind === 'chat' || NOTICE_KINDS.includes(ev.kind)) onChatEvent(ev);
       if (ev.kind === 'chatdel') onChatDelete(ev);
     } catch {}
   };
 }
-connectFeed(); // старт: первый коннект
+if (!PREVIEW) connectFeed(); // старт: первый коннект
 
 // конфиг каждые 30с; заодно страховка: fetch упал И лента мёртва (onerror без
 // onopen после него) — бот поднимается, не ждём бэкоффа, коннект сейчас
@@ -422,14 +636,50 @@ async function loadCfg() {
     applyCfg(st.chatWidget ?? {});
     if (!cfgReady) {
       cfgReady = true;
-      for (const ev of pending.splice(0)) addMessage(ev); // Dolina bufer: события, пришедшие раньше конфига
+      for (const ev of pending.splice(0)) addAny(ev); // Dolina bufer: события, пришедшие раньше конфига
     }
   } catch {
     if (!ok && !lastEsOk) connectFeed();
   }
 }
-loadCfg();
-setInterval(loadCfg, 30_000);
+if (!PREVIEW) {
+  loadCfg();
+  setInterval(loadCfg, 30_000);
+}
+// /chat?preview=1 — превью конструктора: панель шлёт несохранённые настройки, мы рисуем примеры.
+// Лента и /api/settings здесь не нужны.
+if (PREVIEW) {
+  const T = (text) => [{ type: 'text', text }];
+  const SAMPLES = [
+    { roleEx: 'broadcaster', role: 'broadcaster', user: 'Стример', sub: true, parts: T('всем привет на стриме!') },
+    { roleEx: 'lead', role: 'mod', user: 'ГлавныйМодер', parts: T('слежу за порядком') },
+    { roleEx: 'mod', role: 'mod', user: 'Модер', parts: T('и я слежу') },
+    { roleEx: 'vip', role: 'vip', user: 'Випка', color: '#d946ef', parts: T('лови лучи добра ✨') },
+    { roleEx: 'artist', role: 'all', user: 'Художник', parts: T('что нарисовать сегодня?') },
+    { roleEx: 'sub', role: 'sub', user: 'Саб', sub: true, parts: T('ура, стрим!') },
+    { roleEx: 'all', role: 'all', user: 'зритель', reply: { user: 'Саб', text: 'ура, стрим!' }, parts: T('@Саб длинное сообщение переносится на несколько строк и всё равно влезает в окно чата') },
+  ];
+  let last = null;
+  const draw = (animate) => {
+    root.textContent = '';
+    const show = (fn) => { fn(); if (!animate) for (const r of root.children) r.style.animation = 'none'; };
+    const list = [...SAMPLES.map((s) => () => addMessage({ ...s, test: true })),
+      ...Object.entries({ follow: {}, resub: { months: 12, tier: '2000' } }).filter(([k]) => cfg.notices?.[k]).map(([k, v]) => () => addNotice(k, { user: 'Зритель', ...v, test: true }))];
+    clearTimeout(draw.timer);
+    if (!animate) { list.forEach(show); return; }
+    const next = () => { const f = list.shift(); if (!f) { draw.timer = setTimeout(() => { if (root.firstElementChild) removeRow(root.firstElementChild); }, 900); return; } show(f); draw.timer = setTimeout(next, 650); };
+    next();
+  };
+  window.addEventListener('message', (e) => {
+    if (e.origin !== location.origin || e.source !== window.parent || e.data?.type !== 'cw-preview') return;
+    if (e.data.cfg) last = e.data.cfg;
+    if (!last) return;
+    applyCfg({ ...last, enabled: true, limit: 50, theme: { ...last.theme, x: 24, y: 24, maxWidth: 100 } });
+    cfgReady = true;
+    draw(e.data.play === true);
+  });
+  window.parent.postMessage({ type: 'cw-preview-ready' }, location.origin);
+}
 // /chat?demo=1 — превью для редактора раскладки в панели: пара тестовых сообщений
 // (ev.test — показываются и при выключенном виджете); живая лента работает как обычно
 if (new URLSearchParams(location.search).get('demo') === '1') {

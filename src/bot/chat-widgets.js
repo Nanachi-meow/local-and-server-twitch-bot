@@ -514,7 +514,7 @@ export function emotesWithPositions(parts) {
       const name = String(p.name ?? '');
       const len = [...name].length;
       out.push({
-        type: p.seven ? '7tv' : 'twitch', name, id: String(p.id ?? (p.url ? (/\/emote\/([^/]+)\//.exec(p.url)?.[1] ?? '') : '')),
+        type: p.seven ? '7tv' : p.bttv ? 'bttv' : 'twitch', name, id: String(p.id ?? (p.url ? (/\/emote\/([^/]+)\//.exec(p.url)?.[1] ?? '') : '')),
         gif: false, animated: false, urls: emoteUrls(p), start: pos, end: pos + Math.max(0, len - 1),
       });
       pos += len;
@@ -667,6 +667,8 @@ const parseAmount = (v) => {
 export function alertToWidgetEvents(ev) {
   if (!ev || typeof ev !== 'object') return null;
   const user = String(ev.user ?? '').slice(0, 40);
+  const tier = Math.max(1, Math.min(3, Math.round(Number(ev.tier) / 1000) || 1)); // 1 | 2 | 3
+  const seTier = ev.prime === true ? 'prime' : String(tier * 1000);
   const seLatest = (listener, type, obj) => ({
     listener,
     event: {
@@ -679,14 +681,14 @@ export function alertToWidgetEvents(ev) {
     case 'follow':
       return { n: { type: 'follow', data: { user } }, se: seLatest('follower-latest', 'follower', { name: user }) };
     case 'sub':
-      return { n: { type: 'sub', data: { user, months: 1, gifted: false, sender: '' } }, se: seLatest('subscriber-latest', 'subscriber', { name: user, amount: 1 }) };
+      return { n: { type: 'sub', data: { user, months: 1, gifted: false, sender: '', tier } }, se: seLatest('subscriber-latest', 'subscriber', { name: user, amount: 1, tier: seTier }) };
     case 'resub': {
       const months = Math.max(1, Math.floor(Number(ev.months) || 1));
-      return { n: { type: 'sub', data: { user, months, gifted: false, sender: '' } }, se: seLatest('subscriber-latest', 'subscriber', { name: user, amount: months }) };
+      return { n: { type: 'sub', data: { user, months, gifted: false, sender: '', tier } }, se: seLatest('subscriber-latest', 'subscriber', { name: user, amount: months, tier: seTier }) };
     }
     case 'subgift': {
       const to = String(ev.recipient ?? '').slice(0, 40);
-      return { n: { type: 'sub', data: { user: to, months: 1, gifted: true, sender: user } }, se: seLatest('subscriber-latest', 'subscriber', { name: to, amount: 1, gifted: true, sender: user }) };
+      return { n: { type: 'sub', data: { user: to, months: 1, gifted: true, sender: user, tier } }, se: seLatest('subscriber-latest', 'subscriber', { name: to, amount: 1, gifted: true, sender: user, tier: seTier }) };
     }
     case 'raid': {
       const viewers = Math.max(0, Math.floor(Number(ev.viewers) || 0));

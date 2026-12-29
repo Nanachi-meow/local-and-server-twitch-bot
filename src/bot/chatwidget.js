@@ -24,16 +24,34 @@ export function sevenUrl(id) {
 }
 
 /** Читает кеш: { bc, savedAt, emotes: [[name, id], …] } → Map(name → url) или null (нет/битый/чужой канал). */
-export function loadSevenCache(bc, file = SEVEN_CACHE_FILE()) {
+export function loadSevenCache(bc, file = SEVEN_CACHE_FILE(), urlOf = sevenUrl) {
   try {
     const j = JSON.parse(fs.readFileSync(file, 'utf8'));
     if (!j || String(j.bc ?? '') !== String(bc ?? '') || !Array.isArray(j.emotes)) return null;
     const map = new Map();
     for (const e of j.emotes) {
-      if (Array.isArray(e) && e[0] && e[1]) map.set(String(e[0]).slice(0, 60), sevenUrl(e[1]));
+      if (Array.isArray(e) && e[0] && e[1]) map.set(String(e[0]).slice(0, 60), urlOf(e[1]));
     }
     return { map, savedAt: Number(j.savedAt) || 0 };
   } catch { return null; }
+}
+
+/** BTTV: тот же порядок, что у 7TV — список на диске, обновление на старте стрима и кнопкой. */
+export const BTTV_CACHE_FILE = () => path.join(DATA_DIR, 'bttv-cache.json');
+
+export function bttvUrl(id) {
+  return `https://cdn.betterttv.net/emote/${encodeURIComponent(String(id).slice(0, 40))}/2x.webp`;
+}
+
+/** Ответы BTTV (глобальные — массив; канал — {channelEmotes, sharedEmotes}) → [[код, id], …]; канал перекрывает. */
+export function bttvPairs(globalList, user) {
+  const map = new Map();
+  for (const list of [globalList, user?.sharedEmotes, user?.channelEmotes]) {
+    for (const e of (Array.isArray(list) ? list : [])) {
+      if (e?.code && e?.id) map.set(String(e.code).slice(0, 60), String(e.id).slice(0, 40));
+    }
+  }
+  return [...map];
 }
 
 export function saveSevenCache(bc, pairs, file = SEVEN_CACHE_FILE()) {
@@ -78,7 +96,7 @@ export function nickTextColor(userColor, chipBg, fallback) {
 }
 
 /** Приоритет бейджей ролей для чипа (subscriber не нужен — саб уже отмечен звёздочкой темы). */
-export const BADGE_PRIORITY = ['broadcaster', 'lead_moderator', 'moderator', 'vip', 'artist'];
+export const BADGE_PRIORITY = ['broadcaster', 'lead_moderator', 'moderator', 'vip', 'artist-badge', 'artist']; // у Twitch набор называется artist-badge
 
 /** из badges EventSub ([{id}|{set_id}|{setId}]) → топ-2 по приоритету, [{id}]. */
 export function pickBadges(badges = []) {
@@ -147,6 +165,29 @@ export function pickBadgeUrl(versions = {}) {
 /** 7TV: имя смайла → url картинки (глобальный набор + набор канала; чувствительно к регистру). */
 export const sevenTv = { map: new Map() };
 
+/** BTTV: код смайла → url. Пусто, пока в чат-виджете не включена галка «BTTV». */
+export const bttv = { map: new Map() };
+
+/**
+ * Подробная роль для оформления: broadcaster | lead | mod | vip | artist | sub | all.
+ * chatRole остаётся прежней (на неё завязаны команды виджетов и старые темы).
+ */
+export function chatRoleEx(m = {}, broadcasterId = '') {
+  const role = chatRole(m, broadcasterId);
+  const sets = new Set((Array.isArray(m?.badges) ? m.badges : []).map((b) => b?.set_id || b?.setId || b?.id).filter(Boolean));
+  if (role === 'mod') return sets.has('lead_moderator') ? 'lead' : 'mod';
+  if ((role === 'sub' || role === 'all') && (sets.has('artist-badge') || sets.has('artist'))) return 'artist';
+  return role;
+}
+
+/** Ответ на сообщение (EventSub reply) → {user, text} или null. */
+export function chatReply(m = {}) {
+  const r = m?.reply;
+  if (!r || typeof r !== 'object') return null;
+  const user = String(r.parent_user_name || r.parent_user_login || '').slice(0, 40);
+  return user ? { user, text: String(r.parent_message_body ?? '').slice(0, 200) } : null;
+}
+
 /** Роль юзера по бейджам EventSub (channel.chat.message): broadcaster → mod → vip → sub → all. */
 export function chatRole(m = {}, broadcasterId = '') {
   if (m?.chatter_user_id && broadcasterId && String(m.chatter_user_id) === String(broadcasterId)) return 'broadcaster';
@@ -211,6 +252,9 @@ export class ChatWidget {
       user: String(m?.chatter_user_name ?? m?.chatter_user_login ?? login).slice(0, 40),
       login,
       role: chatRole(m, broadcasterId),
+      roleEx: chatRoleEx(m, broadcasterId), // с художником и главным модером — для оформления по ролям
+      reply: chatReply(m),
+      bits: Math.max(0, Math.floor(Number(m?.cheer?.bits) || 0)),
       color: sanitizeHexColor(m?.color), // личный цвет ника юзера из Twitch ('' = дефолтный)
       badges,
       badgeUrls: badgeUrlsFor(badges), // только те, что есть в кеше глобального набора
@@ -316,6 +360,42 @@ export class ChatWidget {
     return this._refreshSevenTv();
   }
 
+  // ---------- BTTV (галка в чат-виджете, из коробки выключено) ----------
+
+  /** Включить/выключить по настройке: есть кеш этого канала — берём его, иначе качаем. */
+  startBttv({ broadcasterId = this._sevenBc, cacheFile } = {}) {
+    this._bttvBc = String(broadcasterId || '');
+    this._bttvFile = cacheFile || BTTV_CACHE_FILE();
+    if (this.cfg().bttv !== true) { bttv.map = new Map(); return; }
+    const cached = loadSevenCache(this._bttvBc, this._bttvFile, bttvUrl);
+    if (cached?.map.size) { bttv.map = cached.map; return; }
+    void this.refreshBttv();
+  }
+
+  async refreshBttv() {
+    if (this.cfg().bttv !== true) return { ok: false, off: true };
+    const bc = this._bttvBc ?? this._sevenBc;
+    const get = async (url) => {
+      const r = await httpRequest(url, { proxy: this.settings?.proxy, timeoutMs: 10_000 });
+      if (r.status === 404) return null; // канала нет в BTTV — остаются глобальные
+      if (r.status !== 200) throw new Error(`HTTP ${r.status}`);
+      return JSON.parse(r.body);
+    };
+    try {
+      const glob = await get('https://api.betterttv.net/3/cached/emotes/global');
+      const user = bc ? await get(`https://api.betterttv.net/3/cached/users/twitch/${encodeURIComponent(bc)}`) : null;
+      if (this.cfg().bttv !== true) return { ok: false, off: true }; // выключили, пока качалось
+      const pairs = bttvPairs(glob, user);
+      bttv.map = new Map(pairs.map(([n, id]) => [n, bttvUrl(id)]));
+      saveSevenCache(bc, pairs, this._bttvFile || BTTV_CACHE_FILE());
+      this._sevenLog(`BTTV: ${pairs.length} смайликов подключено`, 'info');
+      return { ok: true, count: pairs.length };
+    } catch (e) {
+      this._sevenLog(`BTTV не скачался (${e.message})${bttv.map.size ? ` — остаюсь на сохранённых ${bttv.map.size}` : ' — нажми «Обновить смайлы» или дождись старта стрима'}`, 'warn');
+      return { ok: false, cached: bttv.map.size, error: e.message };
+    }
+  }
+
   stopSevenTv() {
     if (this._sevenTimer) { clearInterval(this._sevenTimer); this._sevenTimer = null; }
     if (this._sevenRetry) { clearTimeout(this._sevenRetry); this._sevenRetry = null; }
@@ -367,18 +447,34 @@ export class ChatWidget {
   }
 
   /** Тестовое сообщение из панели (кнопки «тест»: all/mod/vip/sub/broadcaster). */
-  test({ role = 'all', user = 'Тест', text = 'привет стриму! 👋', sub = null, color = '#d946ef', emoteId = '' } = {}) {
+  test({ role = 'all', user = 'Тест', text = 'привет стриму! 👋', sub = null, color = '#d946ef', emoteId = '', reply = false, notice = '' } = {}) {
     if (this.cfg().enabled !== true) return { error: 'виджет выключен' };
+    if (notice) { // уведомление в чате: только на страницу /chat, обычные алерты не трогает
+      const name = String(user).slice(0, 40) || 'Тест';
+      const sample = {
+        follow: {}, raid: { viewers: 42 }, sub: { tier: '1000' }, resub: { months: 12, tier: '2000' },
+        subgift: { recipient: 'Зритель', tier: '1000' }, subbomb: { count: 5, tier: '1000' },
+        cheer: { bits: 100 }, tip: { amount: '300 ₽' },
+      }[notice];
+      if (!sample) return { error: 'нет такого уведомления' };
+      overlay.push({ kind: 'chatnotice', of: notice, user: name, ...sample, test: true });
+      return { ok: true };
+    }
+    // 'lead' и 'artist' есть только в подробной роли; для старых тем это мод и зритель
+    const roleEx = ['broadcaster', 'lead', 'mod', 'vip', 'artist', 'sub', 'all'].includes(role) ? role : 'all';
+    role = { lead: 'mod', artist: 'all' }[roleEx] ?? roleEx;
     const isSub = sub === null ? ['sub', 'broadcaster'].includes(role) : Boolean(sub);
-    const badges = pickBadges(role === 'broadcaster'
-      ? [{ id: 'broadcaster' }, { id: 'vip' }]
-      : [{ id: 'moderator' }, { id: 'vip' }]);
+    const badges = pickBadges({
+      broadcaster: [{ id: 'broadcaster' }], lead: [{ id: 'lead_moderator' }], mod: [{ id: 'moderator' }], vip: [{ id: 'vip' }],
+    }[roleEx] ?? []);
     this.ensureBadges().catch(() => {}); // кеш глобального набора — для следующего теста
     overlay.push({
       kind: 'chat',
       user: String(user).slice(0, 40) || 'Тест',
       login: String(user).toLowerCase().slice(0, 40) || 'тест',
       role,
+      roleEx,
+      reply: reply ? { user: 'Зритель', text: 'а какая это игра?' } : null,
       color: sanitizeHexColor(color),
       badges,
       badgeUrls: badgeUrlsFor(badges),
@@ -407,16 +503,17 @@ export class ChatWidget {
 export function buildParts(message = {}) {
   const frags = Array.isArray(message?.fragments) ? message.fragments : null;
   const stv = sevenTv.map;
+  const btv = bttv.map;
   const emoteWord = (t) => {
-    if (!stv.size) return [{ type: 'text', text: t }];
+    if (!stv.size && !btv.size) return [{ type: 'text', text: t }];
     const out = [];
     let acc = ''; // текст между эмотами копится целиком (пробелы сохраняются)
     for (const w of String(t).split(/(\s+)/)) {
       if (!w) continue;
-      const url = stv.get(w); // только точное совпадение с сохранением регистра
+      const url = stv.get(w) ?? btv.get(w); // только точное совпадение с сохранением регистра; 7TV важнее BTTV
       if (url) {
         if (acc) { out.push({ type: 'text', text: acc }); acc = ''; }
-        out.push({ type: 'emote', seven: true, name: w, url });
+        out.push(stv.has(w) ? { type: 'emote', seven: true, name: w, url } : { type: 'emote', bttv: true, name: w, url });
       } else acc += w;
     }
     if (acc) out.push({ type: 'text', text: acc });
@@ -469,9 +566,48 @@ export const THEME_DEFAULTS = {
   ghost: false,           // призрак у сабов
   webs: false,            // паутинки
   subStar: true,          // звёздочка саба на чипе
-  // анимация появления
-  animIn: 'scale',        // scale | slide | fade
+  // анимации
+  animIn: 'scale',        // см. THEME_ANIM_IN
+  animOut: 'shrink',      // см. THEME_ANIM_OUT
+  animAlert: 'scale',     // появление уведомлений (список как у animIn)
+  animInMs: 450, animOutMs: 400,
+  smooth: false,          // старые сообщения плавно сдвигаются вверх, лишние уходят с анимацией
+  // раскладка и украшения
+  layout: 'chip',         // chip — ник в плашке (как всегда) | plate — ник над плашкой, значок слева
+  badges: true,           // значки ролей из Twitch рядом с ником
+  glow: 0,                // свечение плашек, px
+  sparkle: false,         // искра в углу сообщения
+  // своё оформление каждой роли (выключено — работают цвета выше)
+  roleStyle: false,
+  icons: false,           // значок роли слева от сообщения
+  iconSize: 30,
+  roles: {
+    broadcaster: { bg: '#8a1a4e', bg2: '#c22a6b', text: '#fff2f8', border: '#ff7ebb', glow: '#ff4f9e', icon: 'crown' },
+    lead: { bg: '#5b1f7d', bg2: '#8a35a8', text: '#fbf1ff', border: '#e08bff', glow: '#c65cf0', icon: 'swords' },
+    mod: { bg: '#4d1f73', bg2: '#74329c', text: '#f8f0ff', border: '#c98bff', glow: '#a95cf0', icon: 'shield' },
+    vip: { bg: '#7a2458', bg2: '#a8407a', text: '#fff0f8', border: '#ff9fd2', glow: '#f06ab0', icon: 'gem' },
+    artist: { bg: '#74323f', bg2: '#a54f59', text: '#fff3f0', border: '#ffb3a8', glow: '#f07f78', icon: 'brush' },
+    sub: { bg: '#3c1f57', bg2: '#5d3280', text: '#f5edff', border: '#b48be0', glow: '#8f5cc8', icon: 'star' },
+    all: { bg: '#241a33', bg2: '#35264a', text: '#efe8f8', border: '#ad98cf', glow: '#6f5598', icon: 'heart' },
+  },
+  // уведомления строкой в чате (какие показывать — настройка виджета notices)
+  alertBg: '#ffe3f1', alertBg2: '#e9c8ff', alertText: '#4a1f52', alertBorder: '#ffffff', alertGlow: '#ff9fd2',
+  alertDecor: 'ears',     // ears — кошачьи ушки | sparks — искры | none
 };
+
+export const THEME_ROLES = ['broadcaster', 'lead', 'mod', 'vip', 'artist', 'sub', 'all'];
+export const THEME_ANIM_IN = ['scale', 'slide', 'fade', 'slide-right', 'rise', 'drop', 'flip', 'blur', 'swing'];
+export const THEME_ANIM_OUT = ['shrink', 'fade', 'slide-left', 'slide-right', 'rise', 'flip', 'blur'];
+export const THEME_ICONS = ['none', 'crown', 'swords', 'shield', 'gem', 'brush', 'star', 'heart', 'moon', 'paw', 'bunny', 'flower', 'bolt'];
+/** Свой значок: файл из data/chat-icons (имя — sha1 содержимого, его даёт сервер при загрузке). */
+export const CHAT_ICON_RE = /^file:[0-9a-f]{40}\.(png|gif|webp|jpg)$/;
+/** Уведомления в чате, из коробки все выключены. */
+export const CHAT_NOTICES = ['follow', 'raid', 'sub', 'resub', 'subgift', 'cheer', 'tip'];
+
+/** Патч галок уведомлений: только известные виды, только булевы. */
+export function normalizeNotices(raw = {}, cur = {}) {
+  return Object.fromEntries(CHAT_NOTICES.map((k) => [k, raw?.[k] === undefined ? cur?.[k] === true : raw[k] === true]));
+}
 
 /** Санитизация темы: принимает theme-объект или файл-обёртку {format, version, name, theme}. */
 export function normalizeTheme(raw = {}) {
@@ -481,6 +617,17 @@ export function normalizeTheme(raw = {}) {
     const n = Number(v);
     return Number.isFinite(n) ? Math.max(min, Math.min(max, Math.round(n))) : dflt;
   };
+  const oneOf = (v, list, dflt) => (list.includes(v) ? v : dflt);
+  const roles = {};
+  for (const r of THEME_ROLES) {
+    const d = THEME_DEFAULTS.roles[r];
+    const s = src.roles?.[r] && typeof src.roles[r] === 'object' ? src.roles[r] : {};
+    roles[r] = {
+      bg: hex(s.bg, d.bg), bg2: hex(s.bg2, s.bg ? hex(s.bg, d.bg2) : d.bg2), text: hex(s.text, d.text),
+      border: hex(s.border, d.border), glow: hex(s.glow, d.glow),
+      icon: THEME_ICONS.includes(s.icon) || CHAT_ICON_RE.test(String(s.icon ?? '')) ? s.icon : d.icon,
+    };
+  }
   return {
     name: String(src.name ?? '').slice(0, 40) || THEME_DEFAULTS.name,
     x: num(src.x, 0, 1600, THEME_DEFAULTS.x),
@@ -508,6 +655,25 @@ export function normalizeTheme(raw = {}) {
     ghost: src.ghost === true,
     webs: src.webs === true,
     subStar: src.subStar !== false,
-    animIn: ['scale', 'slide', 'fade'].includes(src.animIn) ? src.animIn : 'scale',
+    animIn: oneOf(src.animIn, THEME_ANIM_IN, 'scale'),
+    animOut: oneOf(src.animOut, THEME_ANIM_OUT, 'shrink'),
+    animAlert: oneOf(src.animAlert, THEME_ANIM_IN, 'scale'),
+    animInMs: num(src.animInMs, 100, 3000, THEME_DEFAULTS.animInMs),
+    animOutMs: num(src.animOutMs, 100, 3000, THEME_DEFAULTS.animOutMs),
+    smooth: src.smooth === true,
+    layout: oneOf(src.layout, ['chip', 'plate'], 'chip'),
+    badges: src.badges !== false,
+    glow: num(src.glow, 0, 40, THEME_DEFAULTS.glow),
+    sparkle: src.sparkle === true,
+    roleStyle: src.roleStyle === true,
+    icons: src.icons === true,
+    iconSize: num(src.iconSize, 12, 96, THEME_DEFAULTS.iconSize),
+    roles,
+    alertBg: hex(src.alertBg, THEME_DEFAULTS.alertBg),
+    alertBg2: hex(src.alertBg2, THEME_DEFAULTS.alertBg2),
+    alertText: hex(src.alertText, THEME_DEFAULTS.alertText),
+    alertBorder: hex(src.alertBorder, THEME_DEFAULTS.alertBorder),
+    alertGlow: hex(src.alertGlow, THEME_DEFAULTS.alertGlow),
+    alertDecor: oneOf(src.alertDecor, ['ears', 'sparks', 'none'], 'ears'),
   };
 }

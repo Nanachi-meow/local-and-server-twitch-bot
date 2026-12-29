@@ -56,8 +56,8 @@ const MEDIA_EXT = {
 
 const ANNOUNCE_COLORS = ['primary', 'blue', 'green', 'orange', 'purple'];
 
-/** Роут /emoteimg: только эти CDN-хосты (Twitch-эмоты + 7TV); всё прочее — отказ. */
-export const EMOTE_HOSTS = new Set(['static-cdn.jtvnw.net', 'cdn.7tv.app']);
+/** Роут /emoteimg: только эти CDN-хосты (Twitch-эмоты + 7TV + BTTV); всё прочее — отказ. */
+export const EMOTE_HOSTS = new Set(['static-cdn.jtvnw.net', 'cdn.7tv.app', 'cdn.betterttv.net']);
 const EMOTE_MAX_BYTES = 1024 * 1024; // 1 МБ на картинку — больше в оверлее не нужно
 
 /**
@@ -237,6 +237,28 @@ async function handleEmoteImg(u, res, { app }) {
   const body = await job;
   if (!body) { send(res, 502, 'emote fetch failed'); return; }
   send(res, 200, body, { 'Content-Type': sniffImageType(body), 'Cache-Control': 'public, max-age=604800' });
+}
+
+/** Свои значки ролей чат-виджета: data/chat-icons/<sha1>.<ext>. Имя — хеш содержимого, тип — по байтам. */
+export const CHAT_ICONS_DIR = () => path.join(DATA_DIR, 'chat-icons');
+const CHAT_ICON_MAX_BYTES = 512 * 1024;
+const CHAT_ICONS_MAX = 200;
+const CHAT_ICON_EXT = { 'image/png': 'png', 'image/gif': 'gif', 'image/webp': 'webp', 'image/jpeg': 'jpg' }; // svg не берём: в нём бывают скрипты
+
+export function saveChatIcon(base64, dir = CHAT_ICONS_DIR()) {
+  const body = Buffer.from(String(base64 ?? '').replace(/^data:[^,]*,/, ''), 'base64');
+  if (!body.length) throw Object.assign(new Error('Файл пустой'), { status: 400 });
+  if (body.length > CHAT_ICON_MAX_BYTES) throw Object.assign(new Error('Значок больше 512 КБ'), { status: 413 });
+  const ext = CHAT_ICON_EXT[sniffImageType(body)];
+  if (!ext) throw Object.assign(new Error('Нужна картинка png, gif, webp или jpg'), { status: 400 });
+  const name = `${crypto.createHash('sha1').update(body).digest('hex')}.${ext}`;
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, name);
+  if (!fs.existsSync(file)) {
+    if (fs.readdirSync(dir).length >= CHAT_ICONS_MAX) throw Object.assign(new Error(`Значков уже ${CHAT_ICONS_MAX} — почисти папку data/chat-icons`), { status: 400 });
+    fs.writeFileSync(file, body);
+  }
+  return `file:${name}`;
 }
 
 function send(res, code, body, headers = {}) {
@@ -608,6 +630,22 @@ export function createHttpServer({ app }) {
     // ---------- смайлы: /emoteimg?u=<url> — прокси-фолбэк для страницы /chat ----------
     if (route === '/emoteimg' && req.method === 'GET') {
       await handleEmoteImg(u, res, { app });
+      return;
+    }
+
+    // ---------- свои значки ролей чат-виджета ----------
+    if (route.startsWith('/chat-icon/') && req.method === 'GET') {
+      const name = route.slice('/chat-icon/'.length);
+      let body = null;
+      if (/^[0-9a-f]{40}\.(png|gif|webp|jpg)$/.test(name)) { try { body = fs.readFileSync(path.join(CHAT_ICONS_DIR(), name)); } catch { /* нет такого */ } }
+      const type = body && sniffImageType(body);
+      if (!type) { send(res, 404, 'нет такого значка', { 'Content-Type': 'text/plain; charset=utf-8' }); return; }
+      send(res, 200, body, { 'Content-Type': type, 'Cache-Control': 'public, max-age=604800', 'X-Content-Type-Options': 'nosniff' });
+      return;
+    }
+    if (route === '/api/chat-icon' && req.method === 'POST') {
+      const body = await readJsonBody(req, 720_000);
+      sendJson(res, 200, { icon: saveChatIcon(body?.data) });
       return;
     }
 

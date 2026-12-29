@@ -5443,11 +5443,81 @@ $('#cw-embed-copy').addEventListener('click', async () => {
   catch { $('#cw-embed-url').select(); toast('Выделила поле — Ctrl+C', true); }
 });
 
-// те же SVG-декорации, что на странице /chat (без внешних картинок)
-const CW_SVG_GEM = (fill) => `<svg class="cw-p-gem" viewBox="0 0 32 32"><path fill="${fill}" d="M28.9 19.7 19.7 28.9a6.2 6.2 0 0 1-8.8 0L2.6 19.7a6.2 6.2 0 0 1 0-8.8l8.3-8.6a6.2 6.2 0 0 1 8.8 0l9.2 8.6a6.2 6.2 0 0 1 0 8.8Z" opacity=".85"/></svg>`;
-const CW_SVG_STAR = `<svg class="cw-p-star" viewBox="0 0 24 24"><path fill="#fff" d="M12 1.6 14.9 8l7 .6-5.3 4.6 1.6 6.8L12 16.5l-6.2 3.5 1.6-6.8L2.1 8.6l7-.6Z"/></svg>`;
-const CW_SVG_WEB = `<svg class="cw-p-web" viewBox="0 0 60 60" fill="none" stroke="rgba(255,255,255,.45)" stroke-width="1.4"><path d="M0 0 L60 60 M0 0 L38 8 M0 0 L8 38 M0 0 L60 22 M0 0 L22 60 M0 0 L60 0 M0 0 L0 60"/><path d="M12 0 Q16 12 0 16 M24 0 Q30 24 0 30 M40 0 Q48 40 0 48" opacity=".8"/></svg>`;
-const CW_SVG_GHOST = `<svg class="cw-p-ghost" viewBox="0 0 40 46"><path fill="#f0f3ff" stroke="#a6a9d3" stroke-width="2" d="M20 3c-8 0-14 6-14 14v20c0 2 2 3 3.6 1.6l3-3.2 3 3.4c1 1.2 2.8 1.2 3.8 0l3-3.4 3 3.4c1 1.2 2.8 1.2 3.8 0l3-3.4 3 3.2C31.9 40 34 39 34 37V17c0-8-6-14-14-14Z"/><ellipse cx="14" cy="19" rx="2.6" ry="3.6" fill="#141520"/><ellipse cx="26" cy="19" rx="2.6" ry="3.6" fill="#141520"/><path d="M16 27q4 3 8 0" stroke="#141520" stroke-width="2" fill="none" stroke-linecap="round"/></svg>`;
+// подробное оформление темы: поле темы → элемент. Простые поля читаются и заполняются по этому списку.
+const CW_ROLES = [['broadcaster', 'стример'], ['lead', 'главный модер'], ['mod', 'модер'], ['vip', 'vip'], ['artist', 'художник'], ['sub', 'саб'], ['all', 'зритель']];
+const CW_ROLE_COLORS = [['bg', 'фон'], ['bg2', 'фон, край'], ['text', 'текст'], ['border', 'рамка'], ['glow', 'свечение']];
+const CW_ICONS = [['none', 'нет'], ['crown', 'корона'], ['swords', 'мечи'], ['shield', 'щит'], ['gem', 'кристалл'], ['brush', 'кисть'], ['star', 'звезда'], ['heart', 'сердце'], ['moon', 'луна'], ['paw', 'лапка'], ['bunny', 'кролик'], ['flower', 'цветок'], ['bolt', 'молния']];
+const CW_NOTICES = [['follow', 'фоллоу'], ['raid', 'рейд'], ['sub', 'подписка'], ['resub', 'продление'], ['subgift', 'подарок'], ['subbomb', 'пачка подарков'], ['cheer', 'битсы'], ['tip', 'донат']];
+const CW_EXTRA = {
+  layout: ['#cw-layout', 'chip'], badges: ['#cw-badges', true], sparkle: ['#cw-sparkle', false], glow: ['#cw-glow', 0],
+  animOut: ['#cw-animout', 'shrink'], animAlert: ['#cw-animalert', 'scale'], animInMs: ['#cw-animinms', 450], animOutMs: ['#cw-animoutms', 400], smooth: ['#cw-smooth', false],
+  roleStyle: ['#cw-rolestyle', false], icons: ['#cw-icons', false], iconSize: ['#cw-iconsize', 30],
+  alertBg: ['#cw-abg', '#ffe3f1'], alertBg2: ['#cw-abg2', '#e9c8ff'], alertText: ['#cw-atext', '#4a1f52'], alertBorder: ['#cw-aborder', '#ffffff'], alertGlow: ['#cw-aglow', '#ff9fd2'], alertDecor: ['#cw-adecor', 'ears'],
+};
+// те же цвета, что THEME_DEFAULTS.roles на сервере (сверяет selftest)
+const CW_ROLE_DEFAULTS = {
+  broadcaster: { bg: '#8a1a4e', bg2: '#c22a6b', text: '#fff2f8', border: '#ff7ebb', glow: '#ff4f9e', icon: 'crown' },
+  lead: { bg: '#5b1f7d', bg2: '#8a35a8', text: '#fbf1ff', border: '#e08bff', glow: '#c65cf0', icon: 'swords' },
+  mod: { bg: '#4d1f73', bg2: '#74329c', text: '#f8f0ff', border: '#c98bff', glow: '#a95cf0', icon: 'shield' },
+  vip: { bg: '#7a2458', bg2: '#a8407a', text: '#fff0f8', border: '#ff9fd2', glow: '#f06ab0', icon: 'gem' },
+  artist: { bg: '#74323f', bg2: '#a54f59', text: '#fff3f0', border: '#ffb3a8', glow: '#f07f78', icon: 'brush' },
+  sub: { bg: '#3c1f57', bg2: '#5d3280', text: '#f5edff', border: '#b48be0', glow: '#8f5cc8', icon: 'star' },
+  all: { bg: '#241a33', bg2: '#35264a', text: '#efe8f8', border: '#ad98cf', glow: '#6f5598', icon: 'heart' },
+};
+// готовые темы: место на экране, ширина и масштаб остаются свои
+const CW_PLATE = { layout: 'plate', badges: false, glow: 9, sparkle: true, smooth: true, roleStyle: true, icons: true, iconSize: 30, animIn: 'rise', animOut: 'blur', animAlert: 'swing', chipCase: false, useTwitchColor: false, msgBorderWidth: 2, msgRadius: 12, gap: 14, fontSize: 18 };
+const CW_WARM = (bg, bg2, border, glow, icon) => ({ bg, bg2, text: '#fff6ec', border, glow, icon });
+const CW_PRESETS = {
+  'сумерки': { ...CW_PLATE, roles: CW_ROLE_DEFAULTS },
+  'закат': {
+    ...CW_PLATE, animIn: 'slide', animOut: 'slide-left', animAlert: 'drop', alertDecor: 'sparks',
+    alertBg: '#fff0d2', alertBg2: '#ffc9a3', alertText: '#5a2314', alertBorder: '#fff8ea', alertGlow: '#ffb067',
+    roles: {
+      broadcaster: CW_WARM('#8f1f38', '#c93f45', '#ff9d8f', '#ff5e57', 'crown'), lead: CW_WARM('#7c2a55', '#a84468', '#ff9cc0', '#e8608f', 'swords'),
+      mod: CW_WARM('#77283f', '#9f4351', '#f79aa4', '#dc5f70', 'shield'), vip: CW_WARM('#8a4a12', '#b97022', '#ffcf7a', '#f2a03a', 'gem'),
+      artist: CW_WARM('#8a3a1c', '#bb5c33', '#ffb58a', '#ee7a45', 'brush'), sub: CW_WARM('#6b2f2c', '#8f4a3c', '#eaa58c', '#c86f55', 'star'),
+      all: CW_WARM('#33211f', '#4a322d', '#cfa796', '#8f6353', 'heart'),
+    },
+  },
+};
+
+$('#cw-roles-table').innerHTML = CW_ROLES.map(([r, label]) => `<div class="cw-role-row"><span>${label}</span>${
+  CW_ROLE_COLORS.map(([k, tip]) => `<input type="color" id="cw-r-${r}-${k}" title="${tip}" />`).join('')
+}<select id="cw-r-${r}-icon" title="значок">${CW_ICONS.map(([v, n]) => `<option value="${v}">${n}</option>`).join('')}</select><button class="act ghost" data-cw-icon="${r}" title="Загрузить свой значок: png, gif, webp или jpg до 512 КБ">📁</button></div>`).join('');
+$('#cw-test-notices').innerHTML = CW_NOTICES.map(([k, n]) => `<button class="act ghost" data-cw-notice="${k}">${n}</button>`).join('');
+
+/** Значок роли в селекте; свой файл добавляется отдельным пунктом. */
+function cwSetIcon(role, icon) {
+  const sel = $(`#cw-r-${role}-icon`);
+  sel.querySelector('[data-own]')?.remove();
+  if (/^file:/.test(icon)) {
+    const o = new Option('свой файл', icon);
+    o.dataset.own = '1';
+    sel.add(o);
+  }
+  sel.value = icon;
+}
+function cwExtraFromForm() {
+  const out = {};
+  for (const [k, [id, dflt]] of Object.entries(CW_EXTRA)) {
+    const el = $(id);
+    const n = Number(el.value);
+    out[k] = typeof dflt === 'boolean' ? el.checked : typeof dflt === 'number' ? (el.value !== '' && Number.isFinite(n) ? Math.max(Number(el.min), Math.min(Number(el.max), n)) : dflt) : el.value;
+  }
+  out.roles = Object.fromEntries(CW_ROLES.map(([r]) => [r, Object.fromEntries([...CW_ROLE_COLORS, ['icon']].map(([k]) => [k, $(`#cw-r-${r}-${k}`).value]))]));
+  return out;
+}
+function cwExtraToForm(t = {}) {
+  for (const [k, [id, dflt]] of Object.entries(CW_EXTRA)) {
+    if (typeof dflt === 'boolean') $(id).checked = t[k] === undefined ? dflt : t[k] === true;
+    else $(id).value = t[k] ?? dflt;
+  }
+  for (const [r] of CW_ROLES) {
+    const v = { ...CW_ROLE_DEFAULTS[r], ...(t.roles?.[r] ?? {}) };
+    for (const [k] of CW_ROLE_COLORS) $(`#cw-r-${r}-${k}`).value = v[k];
+    cwSetIcon(r, String(v.icon));
+  }
+}
 
 // текущие значения полей → объект настроек (для превью и сохранения)
 function cwCurrent() {
@@ -5458,6 +5528,9 @@ function cwCurrent() {
     hideCommands: $('#cw-hidecommands').checked,
     roleColors: $('#cw-rolecolors').checked,
     showPronouns: $('#cw-pronouns').checked,
+    showReplies: $('#cw-replies').checked,
+    bttv: $('#cw-bttv').checked,
+    notices: Object.fromEntries(CW_NOTICES.filter(([k]) => k !== 'subbomb').map(([k]) => [k, $(`#cw-n-${k}`).checked])),
     ignoredUsers: $('#cw-ignored').value.trim(),
     theme: {
       name: $('#cw-name').value.trim() || 'чистая',
@@ -5487,40 +5560,24 @@ function cwCurrent() {
       webs: $('#cw-webs').checked,
       subStar: $('#cw-substar').checked,
       animIn: $('#cw-anim').value,
+      ...cwExtraFromForm(),
     },
   };
 }
 
-// живое превью: три мок-сообщения в стиле страницы /chat
+// живое превью — сама страница /chat (?preview=1): что в рамке, то и на стриме
+let cwPreviewTimer = null;
 function cwPreview() {
-  const c = cwCurrent();
-  const t = c.theme;
-  const box = $('#cw-preview');
-  const colors = { broadcaster: t.colorBroadcaster, moderator: t.colorModerator, vip: t.colorVip, sub: t.chipBg, all: t.chipBg };
-  const mock = [
-    { role: 'broadcaster', sub: true, user: 'Стримерка', text: 'всем привет на стриме!' },
-    { role: 'all', sub: false, user: 'зритель', text: 'классный стрим, огонь 🔥' },
-    { role: 'vip', sub: true, user: 'Випушка', text: 'лови лучи добра ✨', twitch: '#d946ef' },
-  ];
-  box.innerHTML = `<div class="cw-p-wrap" style="transform:scale(${(t.scale / 100).toFixed(2)});font-family:${esc(t.fontFamily || `'Segoe UI', Arial, sans-serif`)}"></div>`;
-  const wrap = box.firstChild;
-  for (const m of mock) {
-    const chipColor = c.roleColors ? colors[m.role] : t.chipBg;
-    const row = document.createElement('div');
-    row.className = 'cw-p-row';
-    row.innerHTML = `
-      <div class="cw-p-name">${t.gem ? CW_SVG_GEM(chipColor) : ''}
-        <div class="cw-p-chip" style="background:${chipColor};color:${m.twitch && t.useTwitchColor !== false ? m.twitch : t.chipColor};border-radius:${t.chipRadius}px;text-transform:${t.chipCase ? 'uppercase' : 'none'};font-size:${t.fontSize}px">${esc(m.user)}${m.sub && t.subStar ? CW_SVG_STAR : ''}</div>
-        ${m.sub && t.ghost ? CW_SVG_GHOST : ''}
-      </div>
-      <div class="cw-p-msg" style="background:${t.msgBg};border:${t.msgBorderWidth}px solid ${t.msgBorder};border-radius:${t.msgRadius}px;color:${t.msgColor};font-size:${t.fontSize}px;${t.msgPaper ? '' : '--cw-p-paper:none;'}">
-        ${t.webs ? CW_SVG_WEB : ''}<p style="display:inline">…</p>
-      </div>`;
-    row.querySelector('.cw-p-msg p').textContent = m.text; // текст — только textContent
-    if (!t.msgPaper) row.querySelector('.cw-p-msg').classList.add('cw-p-nopaper');
-    wrap.appendChild(row);
-  }
+  clearTimeout(cwPreviewTimer);
+  cwPreviewTimer = setTimeout(() => cwPreviewSend(false), 80);
 }
+function cwPreviewSend(play) {
+  $('#cw-preview').contentWindow?.postMessage({ type: 'cw-preview', cfg: cwCurrent(), play }, location.origin);
+}
+window.addEventListener('message', (e) => {
+  if (e.origin === location.origin && e.source === $('#cw-preview').contentWindow && e.data?.type === 'cw-preview-ready') cwPreview();
+});
+$('#cw-play').addEventListener('click', () => cwPreviewSend(true));
 
 // 📚 библиотека именованных тем (settings.chatWidget.themes) + селект «тема» над полем
 // «название темы»: активная, темы библиотеки и действия. Поле cw-name и экспорт/импорт
@@ -5540,11 +5597,46 @@ function cwRenderSelect() {
   } else {
     html += '<option disabled>библиотека пуста</option>';
   }
+  html += '<option disabled>── готовые ──</option>';
+  for (const n of Object.keys(CW_PRESETS)) html += `<option value="__preset__${esc(n)}">✨ ${esc(n)}</option>`;
   html += '<option disabled>── действия ──</option>';
   html += '<option value="__saveas__">💾 Сохранить текущую как…</option>';
   html += `<option value="__del__"${cwSelName && cwThemes[cwSelName] ? '' : ' disabled'}>🗑 Удалить выбранную</option>`;
   sel.innerHTML = html;
   sel.value = '__active__'; // стрелка всегда на активной — повторный выбор темы сработает снова
+}
+
+// тема-объект → поля конструктора (импорт файла и готовые темы)
+function cwThemeToForm(t) {
+  $('#cw-name').value = String(t.name ?? 'чистая').slice(0, 40);
+  $('#cw-x').value = Number(t.x ?? 40);
+  $('#cw-y').value = Number(t.y ?? 40);
+  $('#cw-maxw').value = Number(t.maxWidth) || 80;
+  $('#cw-gap').value = Number(t.gap ?? 24);
+  $('#cw-scale').value = Number(t.scale) || 100;
+  $('#cw-fontsize').value = Number(t.fontSize) || 16;
+  $('#cw-font').innerHTML = fontOptions(String(t.fontFamily ?? ''));
+  if (t.chipBg) $('#cw-chipbg').value = t.chipBg;
+  if (t.chipColor) $('#cw-chiptext').value = t.chipColor;
+  $('#cw-chipradius').value = Number(t.chipRadius ?? 20);
+  $('#cw-case').checked = t.chipCase !== false;
+  $('#cw-twitchcolor').checked = t.useTwitchColor !== false;
+  $('#cw-gem').checked = t.gem === true;
+  if (t.msgBg) $('#cw-msgbg').value = t.msgBg;
+  if (t.msgColor) $('#cw-msgcolor').value = t.msgColor;
+  if (t.msgBorder) $('#cw-msgborder').value = t.msgBorder;
+  $('#cw-msgbw').value = Number(t.msgBorderWidth ?? 2);
+  $('#cw-msgradius').value = Number(t.msgRadius ?? 15);
+  $('#cw-paper').checked = t.msgPaper === true;
+  if (t.colorBroadcaster) $('#cw-cbroad').value = t.colorBroadcaster;
+  if (t.colorModerator) $('#cw-cmod').value = t.colorModerator;
+  if (t.colorVip) $('#cw-cvip').value = t.colorVip;
+  $('#cw-ghost').checked = t.ghost === true;
+  $('#cw-webs').checked = t.webs === true;
+  $('#cw-substar').checked = t.subStar !== false;
+  $('#cw-anim').value = t.animIn ?? 'scale';
+  if (!$('#cw-anim').value) $('#cw-anim').value = 'scale';
+  cwExtraToForm(t);
 }
 
 // загрузка настроек в поля (при старте панели)
@@ -5561,6 +5653,9 @@ async function cwLoad() {
     $('#cw-hidecommands').checked = c.hideCommands !== false;
     $('#cw-rolecolors').checked = c.roleColors !== false;
     $('#cw-pronouns').checked = c.showPronouns === true;
+    $('#cw-replies').checked = c.showReplies === true;
+    $('#cw-bttv').checked = c.bttv === true;
+    for (const [k] of CW_NOTICES) { const el = $(`#cw-n-${k}`); if (el) el.checked = c.notices?.[k] === true; }
     $('#cw-ignored').value = c.ignoredUsers ?? '';
     $('#cw-name').value = t.name ?? 'чистая';
     $('#cw-x').value = t.x ?? 40;
@@ -5588,7 +5683,8 @@ async function cwLoad() {
     $('#cw-ghost').checked = t.ghost === true;
     $('#cw-webs').checked = t.webs === true;
     $('#cw-substar').checked = t.subStar !== false;
-    $('#cw-anim').value = ['scale', 'slide', 'fade'].includes(t.animIn) ? t.animIn : 'scale';
+    $('#cw-anim').value = t.animIn ?? 'scale'; // сервер уже проверил список
+    cwExtraToForm(t);
     cwPreview();
     cwRenderSelect();
   } catch (e) { toast(e.message, true); }
@@ -5600,7 +5696,9 @@ const CW_FIELDS = ['#cw-enabled', '#cw-limit', '#cw-hideafter', '#cw-hidecommand
   '#cw-name', '#cw-x', '#cw-y', '#cw-maxw', '#cw-gap', '#cw-scale', '#cw-fontsize', '#cw-font',
   '#cw-chipbg', '#cw-chiptext', '#cw-chipradius', '#cw-case', '#cw-twitchcolor', '#cw-gem',
   '#cw-msgbg', '#cw-msgcolor', '#cw-msgborder', '#cw-msgbw', '#cw-msgradius', '#cw-paper',
-  '#cw-cbroad', '#cw-cmod', '#cw-cvip', '#cw-ghost', '#cw-webs', '#cw-substar', '#cw-anim'];
+  '#cw-cbroad', '#cw-cmod', '#cw-cvip', '#cw-ghost', '#cw-webs', '#cw-substar', '#cw-anim',
+  '#cw-replies', '#cw-bttv', ...CW_NOTICES.filter(([k]) => k !== 'subbomb').map(([k]) => `#cw-n-${k}`), ...Object.values(CW_EXTRA).map(([id]) => id),
+  ...CW_ROLES.flatMap(([r]) => [...CW_ROLE_COLORS, ['icon']].map(([k]) => `#cw-r-${r}-${k}`))];
 for (const id of CW_FIELDS) {
   $(id)?.addEventListener('input', cwPreview);
   $(id)?.addEventListener('change', cwPreview);
@@ -5653,6 +5751,14 @@ $('#cw-theme-select')?.addEventListener('change', async () => {
       toast('Тема удалена из библиотеки 🗑');
       return;
     }
+    if (v.startsWith('__preset__')) { // готовая тема → в поля конструктора, без сохранения: место и масштаб остаются свои
+      const name = v.slice('__preset__'.length);
+      const { x, y, maxWidth, scale, fontFamily } = cwCurrent().theme;
+      cwThemeToForm({ ...CW_PRESETS[name], name, x, y, maxWidth, scale, fontFamily });
+      cwPreviewSend(true);
+      toast(`Тема „${name}” в конструкторе — понравилась, жми «💾 Сохранить»`);
+      return;
+    }
     if (!cwThemes[v]) return; // разделители/мусорное значение — ничего не делаем
     cwSelName = v;
     await putSettings({ chatWidget: { theme: JSON.parse(JSON.stringify(cwThemes[v])) } }); // копия из библиотеки
@@ -5662,8 +5768,20 @@ $('#cw-theme-select')?.addEventListener('change', async () => {
 });
 
 // экспорт темы: файл в формате docs/CHAT-THEME-SPEC.md (обратно импортируется)
-$('#cw-export').addEventListener('click', () => {
+$('#cw-export').addEventListener('click', async () => {
   const data = { format: 'twitch-bot-chat-theme', version: 1, theme: cwCurrent().theme };
+  // свои значки едут внутри файла: у другого человека их в папке нет
+  const own = [...new Set(Object.values(data.theme.roles).map((r) => r.icon).filter((i) => /^file:/.test(i)))];
+  if (own.length) {
+    data.iconFiles = {};
+    for (const icon of own) {
+      try {
+        const r = await fetch(`/chat-icon/${icon.slice(5)}`);
+        if (!r.ok) throw new Error();
+        data.iconFiles[icon] = await cwFileToBase64(await r.blob());
+      } catch { toast('Один из своих значков не прочитался — в файле темы его не будет', true); }
+    }
+  }
   const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
@@ -5684,45 +5802,64 @@ $('#cw-import-file').addEventListener('change', async () => {
     const theme = (j && j.theme && typeof j.theme === 'object') ? j.theme : j;
     if (!theme || typeof theme !== 'object') throw new Error('в файле нет темы');
     const t = { ...theme }; // сервер дорежет по лимитам при сохранении (normalizeTheme)
-    $('#cw-name').value = String(t.name ?? 'импортированная').slice(0, 40);
-    $('#cw-x').value = Number(t.x) || 40;
-    $('#cw-y').value = Number(t.y) || 40;
-    $('#cw-maxw').value = Number(t.maxWidth) || 80;
-    $('#cw-gap').value = Number(t.gap) ?? 24;
-    $('#cw-scale').value = Number(t.scale) || 100;
-    $('#cw-fontsize').value = Number(t.fontSize) || 16;
-    $('#cw-font').innerHTML = fontOptions(String(t.fontFamily ?? ''));
-    if (t.chipBg) $('#cw-chipbg').value = t.chipBg;
-    if (t.chipColor) $('#cw-chiptext').value = t.chipColor;
-    $('#cw-chipradius').value = Number(t.chipRadius) ?? 20;
-    $('#cw-case').checked = t.chipCase !== false;
-    $('#cw-twitchcolor').checked = t.useTwitchColor !== false;
-    $('#cw-gem').checked = t.gem === true;
-    if (t.msgBg) $('#cw-msgbg').value = t.msgBg;
-    if (t.msgColor) $('#cw-msgcolor').value = t.msgColor;
-    if (t.msgBorder) $('#cw-msgborder').value = t.msgBorder;
-    $('#cw-msgbw').value = Number(t.msgBorderWidth) ?? 2;
-    $('#cw-msgradius').value = Number(t.msgRadius) ?? 15;
-    $('#cw-paper').checked = t.msgPaper === true;
-    if (t.colorBroadcaster) $('#cw-cbroad').value = t.colorBroadcaster;
-    if (t.colorModerator) $('#cw-cmod').value = t.colorModerator;
-    if (t.colorVip) $('#cw-cvip').value = t.colorVip;
-    $('#cw-ghost').checked = t.ghost === true;
-    $('#cw-webs').checked = t.webs === true;
-    $('#cw-substar').checked = t.subStar !== false;
-    if (['scale', 'slide', 'fade'].includes(t.animIn)) $('#cw-anim').value = t.animIn;
+    if (t.roles && typeof t.roles === 'object') { // свои значки из файла → в папку бота
+      const map = {};
+      for (const [icon, b64] of Object.entries(j.iconFiles ?? {}).slice(0, 7)) {
+        try { map[icon] = await cwUploadIcon(b64); } catch { /* битый значок — останется стандартный */ }
+      }
+      t.roles = Object.fromEntries(Object.entries(t.roles).map(([r, v]) => {
+        const icon = String(v?.icon ?? '');
+        const { icon: _drop, ...rest } = v ?? {};
+        return [r, /^file:/.test(icon) ? (map[icon] ? { ...rest, icon: map[icon] } : rest) : { ...v }];
+      }));
+    }
+    cwThemeToForm({ ...t, name: t.name ?? 'импортированная' });
     cwPreview();
     toast('Тема загружена в конструктор — жми «💾 Сохранить»');
   } catch (e) { toast(`Не получилось прочитать тему: ${e.message}`, true); }
   $('#cw-import-file').value = '';
 });
 
+// свой значок роли
+function cwFileToBase64(blob) {
+  return new Promise((res, rej) => {
+    const fr = new FileReader();
+    fr.onload = () => res(String(fr.result).replace(/^data:[^,]*,/, ''));
+    fr.onerror = () => rej(new Error('файл не прочитался'));
+    fr.readAsDataURL(blob);
+  });
+}
+async function cwUploadIcon(b64) {
+  const r = await api('/api/chat-icon', { method: 'POST', body: JSON.stringify({ data: b64 }) });
+  if (r.error) throw new Error(r.error);
+  return r.icon;
+}
+let cwIconRole = '';
+$('#cw-roles-table').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-cw-icon]');
+  if (!b) return;
+  cwIconRole = b.dataset.cwIcon;
+  $('#cw-icon-file').click();
+});
+$('#cw-icon-file').addEventListener('change', async () => {
+  const file = $('#cw-icon-file').files?.[0];
+  $('#cw-icon-file').value = '';
+  if (!file || !cwIconRole) return;
+  try {
+    if (file.size > 512 * 1024) throw new Error('Значок больше 512 КБ');
+    cwSetIcon(cwIconRole, await cwUploadIcon(await cwFileToBase64(file)));
+    $('#cw-icons').checked = true;
+    cwPreview();
+    toast('Значок загружен — не забудь «💾 Сохранить»');
+  } catch (err) { toast(err.message, true); }
+});
+
 // тест-сообщения: уезжают на открытую страницу /chat
-async function cwTest(role) {
+async function cwTest(role, extra = {}) {
   try {
     const r = await api('/api/actions/chattest', {
       method: 'POST',
-      body: JSON.stringify({ role, user: $('#cw-test-user').value.trim() || 'Тест', text: $('#cw-test-text').value.trim() }),
+      body: JSON.stringify({ role, user: $('#cw-test-user').value.trim() || 'Тест', text: $('#cw-test-text').value.trim(), ...extra }),
     });
     if (r.error) { toast(r.error, true); return; }
     toast('Тестовое сообщение отправлено — открой страницу /chat 📺');
@@ -5733,6 +5870,10 @@ $('#cw-test-sub').addEventListener('click', () => cwTest('sub'));
 $('#cw-test-vip').addEventListener('click', () => cwTest('vip'));
 $('#cw-test-mod').addEventListener('click', () => cwTest('mod'));
 $('#cw-test-broad').addEventListener('click', () => cwTest('broadcaster'));
+$('#cw-test-lead').addEventListener('click', () => cwTest('lead'));
+$('#cw-test-artist').addEventListener('click', () => cwTest('artist'));
+$('#cw-test-reply').addEventListener('click', () => cwTest('all', { reply: true }));
+$('#cw-test-notices').addEventListener('click', (e) => { const b = e.target.closest('[data-cw-notice]'); if (b) cwTest('all', { notice: b.dataset.cwNotice }); });
 
 // перерисовка при разворачивании секции (stage был нулевой ширины пока свёрнут)
 (() => {

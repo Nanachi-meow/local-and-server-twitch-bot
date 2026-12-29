@@ -80,7 +80,7 @@ ChatWidget.on('delete', (d) => { /* убрать сообщение d.id */ });
 | `clear-user` | `{userId, login}` — бан / таймаут: убрать все сообщения юзера |
 | `clear` | `{}` — чат очищен (`/clear`) |
 | `follow` | `{user}` |
-| `sub` | `{user, months, gifted, sender}` (подарок: `user` — кому, `sender` — кто) |
+| `sub` | `{user, months, gifted, sender, tier}` (подарок: `user` — кому, `sender` — кто; `tier` — уровень 1, 2 или 3) |
 | `raid` | `{user, viewers}` |
 | `cheer` | `{user, amount, message}` — битсы |
 | `tip` | `{user, amount, amountText, message}` — донат |
@@ -99,7 +99,7 @@ ChatWidget.on('delete', (d) => { /* убрать сообщение d.id */ });
 | `badges` | `[{type, version, url, title}]` — значки (у сабов — по стажу канала) |
 | `isAction` | `/me` |
 | `text` | текст без обёртки `/me` |
-| `parts` | `[{type:'text', text} \| {type:'emote', name, id?, url?, seven?}]` — смайлы Twitch и 7TV |
+| `parts` | `[{type:'text', text} \| {type:'emote', name, id?, url?, seven?}]` — смайлы Twitch, 7TV и BTTV (если включены в настройках чат-виджета; у них `bttv: true`) |
 | `html` | готовый безопасный HTML: текст экранирован, смайлы — `<img class="emote">` |
 | `emotes` | смайлы с позициями (как у SE) |
 | `reply` | ответ на сообщение: `{id, user, login, userId, text}` или `null` |

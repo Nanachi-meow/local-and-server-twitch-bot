@@ -973,9 +973,20 @@
             <label>скрыть через, сек (999 = никогда) <input type="number" id="cw-hideafter" min="3" max="3600" style="width:70px" /></label>
             <label><input type="checkbox" id="cw-hidecommands" /> прятать команды (сообщения с !)</label>
             <label><input type="checkbox" id="cw-rolecolors" /> цвета ролей (стример/мод/vip)</label>
+            <label title="Когда зритель отвечает другому кнопкой «Ответить», над его текстом появится цитата: кому и на что."><input type="checkbox" id="cw-replies" /> цитата в ответах</label>
+            <label title="Смайлы BetterTTV: глобальные и канала. Список качается с betterttv.com и хранится в папке data, обновляется на старте стрима. Если имя есть и в 7TV, берётся 7TV."><input type="checkbox" id="cw-bttv" /> смайлы BTTV</label>
+            <label title="Строка прямо в чате. Обычные алерты бота работают отдельно: если включены и они, событие покажется в двух местах.">уведомления в чате:
+              <label class="hint"><input type="checkbox" id="cw-n-follow" /> фоллоу</label>
+              <label class="hint"><input type="checkbox" id="cw-n-raid" /> рейд</label>
+              <label class="hint"><input type="checkbox" id="cw-n-sub" /> новая подписка</label>
+              <label class="hint"><input type="checkbox" id="cw-n-resub" /> продление</label>
+              <label class="hint" title="Пачка подарков показывается одной строкой."><input type="checkbox" id="cw-n-subgift" /> подарки</label>
+              <label class="hint"><input type="checkbox" id="cw-n-cheer" /> битсы</label>
+              <label class="hint" title="Нужен подключённый донат-сервис и включённые алерты донатов."><input type="checkbox" id="cw-n-tip" /> донаты</label>
+            </label>
             <label><input type="checkbox" id="cw-pronouns" /> местоимения (внешний API pronouns.alejo.io)</label>
             <label>игнор-лист (ники через запятую) <input type="text" id="cw-ignored" class="wide" placeholder="nightbot, streamelements" /></label>
-            <button class="act ghost" id="cw-7tv-refresh" title="Бот помнит список 7TV-смайлов между перезапусками и сам обновляет его на старте стрима. Эта кнопка — обновить прямо сейчас (например, после добавления смайла на 7tv.app).">🔄 Обновить смайлы 7TV</button>
+            <button class="act ghost" id="cw-7tv-refresh" title="Бот помнит список 7TV-смайлов между перезапусками и сам обновляет его на старте стрима. Эта кнопка — обновить прямо сейчас (например, после добавления смайла на 7tv.app).">🔄 Обновить смайлы 7TV / BTTV</button>
           </div>
           <h3>🎨 Конструктор дизайна</h3>
           <div class="evcard">
@@ -1010,10 +1021,67 @@
               <label class="hint"><input type="checkbox" id="cw-webs" /> паутинки</label>
               <label class="hint"><input type="checkbox" id="cw-substar" /> звёздочка саба</label>
             </label>
-            <label>анимация появления
+            <label>раскладка
+              <select id="cw-layout">
+                <option value="chip">ник в плашке</option>
+                <option value="plate">ник над сообщением</option>
+              </select>
+              <label class="hint" title="Меч модера, корона стримера и другие значки самого Twitch рядом с ником."><input type="checkbox" id="cw-badges" /> значки Twitch у ника</label>
+              <label class="hint"><input type="checkbox" id="cw-sparkle" /> искры</label>
+              свечение <input type="number" id="cw-glow" min="0" max="40" style="width:52px" /> px
+            </label>
+            <label>анимация: появление
               <select id="cw-anim">
                 <option value="scale">масштаб (пружина)</option>
                 <option value="slide">выезд слева</option>
+                <option value="slide-right">выезд справа</option>
+                <option value="rise">подъём снизу</option>
+                <option value="drop">падение сверху</option>
+                <option value="flip">переворот</option>
+                <option value="blur">из размытия</option>
+                <option value="swing">качели</option>
+                <option value="fade">появление</option>
+              </select>
+              <input type="number" id="cw-animinms" min="100" max="3000" step="50" style="width:64px" /> мс,
+              уход
+              <select id="cw-animout">
+                <option value="shrink">уменьшение</option>
+                <option value="fade">исчезновение</option>
+                <option value="slide-left">уезд влево</option>
+                <option value="slide-right">уезд вправо</option>
+                <option value="rise">улёт вверх</option>
+                <option value="flip">переворот</option>
+                <option value="blur">в размытие</option>
+              </select>
+              <input type="number" id="cw-animoutms" min="100" max="3000" step="50" style="width:64px" /> мс
+              <label class="hint" title="Старые сообщения плавно едут вверх, а лишние уходят с анимацией, а не пропадают сразу."><input type="checkbox" id="cw-smooth" /> плавный сдвиг</label>
+            </label>
+            <div class="cw-roles">
+              <label title="Включено: у каждой роли свои цвета из таблицы. Выключено: работают обычные цвета чипа и ролей выше."><input type="checkbox" id="cw-rolestyle" /> свои цвета каждой роли</label>
+              <label title="Рисунок слева от сообщения."><input type="checkbox" id="cw-icons" /> значки ролей</label>
+              <label>размер значка <input type="number" id="cw-iconsize" min="12" max="96" style="width:56px" /> px</label>
+              <div id="cw-roles-table"></div>
+              <input type="file" id="cw-icon-file" class="hidden" accept=".png,.gif,.webp,.jpg,.jpeg" />
+            </div>
+            <label>уведомления: фон <input type="color" id="cw-abg" style="width:42px" />
+              → <input type="color" id="cw-abg2" style="width:42px" />
+              текст <input type="color" id="cw-atext" style="width:42px" />
+              рамка <input type="color" id="cw-aborder" style="width:42px" />
+              свечение <input type="color" id="cw-aglow" style="width:42px" />
+              украшение <select id="cw-adecor">
+                <option value="ears">ушки</option>
+                <option value="sparks">искры</option>
+                <option value="none">нет</option>
+              </select>
+              появление <select id="cw-animalert">
+                <option value="scale">масштаб (пружина)</option>
+                <option value="slide">выезд слева</option>
+                <option value="slide-right">выезд справа</option>
+                <option value="rise">подъём снизу</option>
+                <option value="drop">падение сверху</option>
+                <option value="flip">переворот</option>
+                <option value="blur">из размытия</option>
+                <option value="swing">качели</option>
                 <option value="fade">появление</option>
               </select>
             </label>
@@ -1026,7 +1094,8 @@
             <p class="hint">Импорт принимает темы, собранные по спецификации <code>docs/CHAT-THEME-SPEC.md</code> (подходит для генерации ИИ и ручного редактирования).</p>
           </div>
           <h3>👁 Живое превью</h3>
-          <div id="cw-preview"></div>
+          <button class="act ghost" id="cw-play" title="Показать сообщения по одному, с анимацией появления и ухода">▶ Проиграть анимацию</button>
+          <iframe id="cw-preview" title="превью чата" src="/chat?preview=1"></iframe>
           <h3>🧪 Тест</h3>
           <div class="evcard">
             <div class="dt-manual-row">
@@ -1039,8 +1108,12 @@
               <button class="act ghost" id="cw-test-vip">vip</button>
               <button class="act ghost" id="cw-test-mod">мод</button>
               <button class="act ghost" id="cw-test-broad">стример</button>
+              <button class="act ghost" id="cw-test-lead">главный мод</button>
+              <button class="act ghost" id="cw-test-artist">художник</button>
+              <button class="act ghost" id="cw-test-reply">ответ</button>
               <span class="hint">отправляется на открытую страницу /chat</span>
             </div>
+            <div class="dt-manual-row" id="cw-test-notices"></div>
           </div>
           <!-- 🧩 свои чат-виджеты (HTML/CSS/JS + совместимость со StreamElements): разметку рисует /chat-widgets-panel.js -->
           <div id="ccw-card"></div>
